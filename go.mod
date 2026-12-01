@@ -6,7 +6,7 @@ require (
 	github.com/ergochat/webpush-go/v2 v2.0.0
 	github.com/shopspring/decimal v1.6.0
 	go.yaml.in/yaml/v3 v3.0.6
-	modernc.org/sqlite v1.62.0
+	modernc.org/sqlite v1.63.0
 )
 
 require (
