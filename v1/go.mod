@@ -3,7 +3,7 @@ module github.com/alexherrero/sherwood
 go 1.26.0
 
 require (
-	github.com/adshao/go-binance/v2 v2.8.13
+	github.com/adshao/go-binance/v2 v2.8.14
 	github.com/go-chi/chi/v5 v5.5.0
 	github.com/go-chi/httprate v0.16.1
 	github.com/go-playground/validator/v10 v10.30.6
