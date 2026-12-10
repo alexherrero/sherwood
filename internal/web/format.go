@@ -93,3 +93,12 @@ func day(t time.Time) string {
 func when(t time.Time) string {
 	return t.In(clock.Eastern).Format("Mon 2 Jan 2006, 3:04 pm") + " ET"
 }
+
+// whenOn words a moment under a trading day's heading: only its time when it
+// fell on that day in New York, in full when it did not.
+func whenOn(t, date time.Time) string {
+	if t.In(clock.Eastern).Format(clock.DateLayout) == date.Format(clock.DateLayout) {
+		return t.In(clock.Eastern).Format("3:04 pm") + " ET"
+	}
+	return when(t)
+}

@@ -42,14 +42,18 @@ func TestActivityListsOrdersAndJobRunsByDayNewestFirst(t *testing.T) {
 	if got := dayHeads(body); strings.Join(got, "|") != "Tue 17 Nov 2026|Mon 16 Nov 2026" {
 		t.Fatalf("day headings %q, want the 17th then the 16th, once each", got)
 	}
-	newest := body[strings.Index(body, "Tue 17 Nov 2026"):strings.Index(body, "Mon 16 Nov 2026")]
+	// Slice by the headings: an order's history also names dates.
+	tue, mon := `<h2 class="day-head">Tue 17 Nov 2026</h2>`, `<h2 class="day-head">Mon 16 Nov 2026</h2>`
+	newest := body[strings.Index(body, tue):strings.Index(body, mon)]
 	wantIn(t, newest, "AAA · Buy", "10 shares", "Day limit $12.00", "Waiting for approval",
 		"after-close", "made-up skip reason", "Skipped", "backup", "made-up failure", "Failed")
+	// Job runs show their start time only, under their own day.
+	wantIn(t, newest, "2:00 am ET · made-up failure", "4:30 pm ET · made-up skip reason")
 	// The backup started before the after-close run, so it is listed first.
 	if strings.Index(newest, "backup") > strings.Index(newest, "after-close") {
 		t.Error("the day's job runs are not in the order they started")
 	}
-	wantIn(t, body[strings.Index(body, "Mon 16 Nov 2026"):], "made-up summary one", "Succeeded")
+	wantIn(t, body[strings.Index(body, mon):], "made-up summary one", "Succeeded")
 	// The order's history opens without JavaScript.
 	wantIn(t, newest, "<details>", "Made by the proposal: Proposed")
 	// The All filter is the current one.
@@ -129,4 +133,11 @@ func TestOrdersSendsYouToActivity(t *testing.T) {
 	if w := f.do(req{method: http.MethodGet, path: "/orders", noLogin: true}); w.Code == http.StatusSeeOther {
 		t.Error("the redirect answered a request with no tailnet login")
 	}
+}
+
+func TestActivityNamesTheFullDateOfARunStartedOnAnotherDay(t *testing.T) {
+	f := newFixture(t)
+	// A catch-up run for the 17th that started on the 19th.
+	f.recordJob("after-close", "2026-11-17", "succeeded", "2026-11-19T15:00:00Z", "2026-11-19T15:01:00Z", "made-up catch-up")
+	wantIn(t, f.page("/activity"), "Thu 19 Nov 2026, 10:00 am ET · made-up catch-up")
 }
