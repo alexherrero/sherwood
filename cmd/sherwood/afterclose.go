@@ -82,10 +82,10 @@ type afterClose struct {
 // newPriceSources builds the two price sources from the settings, or returns
 // nils when either key is unset.
 func newPriceSources(keys config.PriceKeys) (primary, check prices.Source) {
-	if keys.TiingoToken.IsZero() || keys.StooqAPIKey.IsZero() {
+	if keys.TiingoToken.IsZero() || keys.TwelveDataAPIKey.IsZero() {
 		return nil, nil
 	}
-	return &prices.Tiingo{Token: keys.TiingoToken}, &prices.Stooq{Key: keys.StooqAPIKey}
+	return &prices.Tiingo{Token: keys.TiingoToken}, &prices.TwelveData{Key: keys.TwelveDataAPIKey}
 }
 
 // registerAfterClose registers the after-close job's attempts. Without both
@@ -101,7 +101,7 @@ func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys
 	primary, check := build(keys)
 	if primary == nil || check == nil {
 		logger.Warn("after-close job is off: no prices or signals will be recorded",
-			"reason", "prices.tiingo_token and prices.stooq_api_key must both be set in the settings file")
+			"reason", "prices.tiingo_token and prices.twelvedata_api_key must both be set in the settings file")
 		return nil
 	}
 	a := &afterClose{store: db, clock: e.clock, calendar: clock.NYSE(), log: logger, strategy: strategy,

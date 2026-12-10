@@ -92,8 +92,21 @@ type WebPush struct {
 type PriceKeys struct {
 	// TiingoToken is the primary source's API token.
 	TiingoToken secret.Secret `yaml:"tiingo_token"`
-	// StooqAPIKey is the cross-check source's API key.
-	StooqAPIKey secret.Secret `yaml:"stooq_api_key"`
+	// TwelveDataAPIKey is the cross-check source's API key.
+	TwelveDataAPIKey secret.Secret `yaml:"twelvedata_api_key"`
+	// RetiredStooqKey notes a stooq_api_key line left over from before
+	// Twelve Data replaced Stooq, so start-up can say what to do instead of
+	// naming an unknown field. Its value is never kept.
+	RetiredStooqKey retiredField `yaml:"stooq_api_key"`
+}
+
+// retiredField records only that a retired setting is present.
+type retiredField struct{ present bool }
+
+// UnmarshalYAML notes the field and drops its value.
+func (r *retiredField) UnmarshalYAML(func(any) error) error {
+	r.present = true
+	return nil
 }
 
 // LoadSettings reads and validates the app settings file at path.
@@ -176,6 +189,10 @@ func ParseSettings(data []byte) (*Settings, error) {
 		s.Backup.Keep = DefaultBackupKeep
 	case s.Backup.Keep < 0 || s.Backup.Keep > MaxBackupKeep:
 		p.add("backup.keep is %d, but it must be from 1 to %d", s.Backup.Keep, MaxBackupKeep)
+	}
+	if s.Prices.RetiredStooqKey.present {
+		p.add("prices.stooq_api_key is no longer used: Twelve Data replaced Stooq as the cross-check; " +
+			"delete that line and set prices.twelvedata_api_key")
 	}
 
 	if err := p.err(); err != nil {

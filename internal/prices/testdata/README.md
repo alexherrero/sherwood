@@ -8,8 +8,9 @@ it was downloaded from a source.
   split taking effect on the last date.
 - `tiingo_not_found.json`: the body Tiingo sends with a 404 for an unknown
   ticker.
-- `stooq_daily.csv`: Stooq's daily CSV download.
-- `stooq_no_data.txt`: Stooq's answer for an unknown symbol or empty range.
-- `stooq_limit.txt`: Stooq's answer once the daily request limit is reached.
-- `stooq_no_key.html`: a stand-in for the web page Stooq sends instead of CSV
-  when the API key is missing or wrong.
+- `twelvedata_daily.json`: Twelve Data's daily time series, oldest first.
+- `twelvedata_no_data.json`: Twelve Data's error answer when it has no bars
+  for the dates asked.
+- `twelvedata_bad_key.json`: its answer when the API key is missing or wrong.
+- `twelvedata_limit.json`: its answer once the per-minute or daily request
+  limit is reached.

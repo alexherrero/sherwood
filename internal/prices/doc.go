@@ -3,7 +3,7 @@
 //
 // A Source returns split-adjusted daily bars for one stock over a range of
 // trading dates. Sherwood has two: Tiingo, the primary, whose bars the rules
-// use, and Stooq, the cross-check. The Fetcher asks both for each held or
+// use, and Twelve Data, the cross-check. The Fetcher asks both for each held or
 // watched stock on one trading date and fails closed:
 //
 //   - If either source gives no bar for that date for any stock, the day is

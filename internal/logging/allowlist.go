@@ -39,7 +39,7 @@ var allowedKeys = []string{
 	"from_state",    // order state before a change
 
 	// Prices.
-	"price_source", // price source name, such as tiingo or stooq
+	"price_source", // price source name, such as tiingo or twelvedata
 
 	// Halts, resets and mode.
 	"mode",          // paper or live

@@ -55,7 +55,7 @@ func writeExamples(t *testing.T, editSettings, editStrategy func(string) string)
 	// With no price keys the after-close job stays off, so no test reaches a
 	// price source; tests that want the job supply fake sources instead.
 	settings = replaceOnce(t, settings, "tiingo_token: \"replace-me-with-your-tiingo-token\"\n", "tiingo_token: \"\"\n")
-	settings = replaceOnce(t, settings, "stooq_api_key: \"replace-me-with-your-stooq-key\"\n", "stooq_api_key: \"\"\n")
+	settings = replaceOnce(t, settings, "twelvedata_api_key: \"replace-me-with-your-twelvedata-key\"\n", "twelvedata_api_key: \"\"\n")
 	strategy := readRepoFile(t, "strategy.example.yaml")
 	if editSettings != nil {
 		settings = editSettings(settings)

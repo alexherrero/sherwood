@@ -53,7 +53,7 @@ Then edit `settings.yaml`:
 - Set `tailnet_login` to your tailnet login, exactly as Tailscale reports it, letter case included.
 - Under `approval_devices`, put your phone's tailnet address in place of `100.64.0.10`.
 - Replace `feed_token` with at least 32 random characters, for example the output of `openssl rand -base64 32`.
-- Put your own Tiingo and Stooq keys under `prices`. Without them sherwood stores no prices and makes no signals.
+- Put your own Tiingo token and Twelve Data API key under `prices`. Both are free: sign up on each site and copy the token or key it shows you in your account. Without them sherwood stores no prices and makes no signals.
 - Leave `mode: paper`.
 - Leave the VAPID keys for now. Step 7 fills them in. Until then sherwood starts with notifications off.
 
