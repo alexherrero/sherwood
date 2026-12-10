@@ -594,11 +594,11 @@ func TestAfterCloseIsOffWithoutBothKeys(t *testing.T) {
 		t.Errorf("log:\n%s", out.String())
 	}
 
-	p, c := newPriceSources(config.PriceKeys{TiingoToken: secret.New("a"), StooqAPIKey: secret.New("b")})
-	if p == nil || c == nil || p.Name() != "tiingo" || c.Name() != "stooq" {
+	p, c := newPriceSources(config.PriceKeys{TiingoToken: secret.New("a"), TwelveDataAPIKey: secret.New("b")})
+	if p == nil || c == nil || p.Name() != "tiingo" || c.Name() != "twelvedata" {
 		t.Errorf("newPriceSources with both keys = %v, %v", p, c)
 	}
-	for _, k := range []config.PriceKeys{{}, {TiingoToken: secret.New("a")}, {StooqAPIKey: secret.New("b")}} {
+	for _, k := range []config.PriceKeys{{}, {TiingoToken: secret.New("a")}, {TwelveDataAPIKey: secret.New("b")}} {
 		if p, c := newPriceSources(k); p != nil || c != nil {
 			t.Errorf("newPriceSources without both keys gave sources")
 		}

@@ -115,8 +115,8 @@ func TestParseTiingoRefusesBadShapes(t *testing.T) {
 	}
 }
 
-func TestParseStooq(t *testing.T) {
-	bars, err := ParseStooq("AAPL", fixture(t, "stooq_daily.csv"))
+func TestParseTwelveData(t *testing.T) {
+	bars, err := ParseTwelveData("AAPL", fixture(t, "twelvedata_daily.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,37 +129,39 @@ func TestParseStooq(t *testing.T) {
 	}
 }
 
-func TestParseStooqRefusesOtherAnswers(t *testing.T) {
+func TestParseTwelveDataRefusesOtherAnswers(t *testing.T) {
+	good := `{"datetime":"2026-01-05","open":"1.0","high":"2.0","low":"1.0","close":"1.5","volume":"10"}`
+	series := func(values string) []byte { return []byte(`{"values":[` + values + `],"status":"ok"}`) }
 	tests := []struct {
 		name string
 		body []byte
 		want error
 	}{
-		{"no data", fixture(t, "stooq_no_data.txt"), ErrNoData},
-		{"empty", nil, ErrNoData},
-		{"header only", []byte("Date,Open,High,Low,Close,Volume\n"), ErrNoData},
-		{"daily limit", fixture(t, "stooq_limit.txt"), ErrBadResponse},
-		{"web page", fixture(t, "stooq_no_key.html"), ErrBadResponse},
-		{"wrong header", []byte("Date,Open,High,Low,Close\n2026-01-05,1,2,1,1.5\n"), ErrBadResponse},
-		{"short row", []byte("Date,Open,High,Low,Close,Volume\n2026-01-05,1,2,1,1.5\n"), ErrBadResponse},
-		{"exponent", []byte("Date,Open,High,Low,Close,Volume\n2026-01-05,1,2,1,1.5e1,10\n"), ErrBadResponse},
-		{"bad date", []byte("Date,Open,High,Low,Close,Volume\n05/01/2026,1,2,1,1.5,10\n"), ErrBadResponse},
-		{"out of order", []byte("Date,Open,High,Low,Close,Volume\n2026-01-06,1,2,1,1.5,10\n2026-01-05,1,2,1,1.5,10\n"), ErrBadResponse},
+		{"no data", fixture(t, "twelvedata_no_data.json"), ErrNoData},
+		{"unknown symbol", []byte(`{"code":404,"message":"symbol not found","status":"error"}`), ErrNoData},
+		{"empty values", series(""), ErrNoData},
+		{"bad key", fixture(t, "twelvedata_bad_key.json"), ErrBadResponse},
+		{"limit", fixture(t, "twelvedata_limit.json"), ErrBadResponse},
+		{"other error", []byte(`{"code":500,"message":"x","status":"error"}`), ErrBadResponse},
+		{"no status", []byte(`{"values":[` + good + `]}`), ErrBadResponse},
+		{"empty", nil, ErrBadResponse},
+		{"web page", []byte("<!DOCTYPE html><html></html>"), ErrBadResponse},
+		{"number not string", series(strings.Replace(good, `"close":"1.5"`, `"close":1.5`, 1)), ErrBadResponse},
+		{"exponent", series(strings.Replace(good, `"close":"1.5"`, `"close":"1.5e1"`, 1)), ErrBadResponse},
+		{"negative", series(strings.Replace(good, `"low":"1.0"`, `"low":"-1.0"`, 1)), ErrBadResponse},
+		{"missing volume", series(strings.Replace(good, `,"volume":"10"`, ``, 1)), ErrBadResponse},
+		{"bad date", series(strings.Replace(good, `2026-01-05`, `2026-13-05`, 1)), ErrBadResponse},
+		{"date with time", series(strings.Replace(good, `2026-01-05`, `2026-01-05 09:30:00`, 1)), ErrBadResponse},
+		{"out of order", series(good + `,` + good), ErrBadResponse},
+		{"trailing data", append(series(good), []byte(` {}`)...), ErrBadResponse},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := ParseStooq("AAPL", tt.body)
+			_, err := ParseTwelveData("AAPL", tt.body)
 			if !errors.Is(err, tt.want) {
 				t.Errorf("err = %v, want %v", err, tt.want)
 			}
 		})
-	}
-}
-
-func TestParseStooqAcceptsByteOrderMark(t *testing.T) {
-	body := append([]byte("\ufeff"), fixture(t, "stooq_daily.csv")...)
-	if _, err := ParseStooq("AAPL", body); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -209,15 +211,15 @@ func TestTiingoStatuses(t *testing.T) {
 	}
 }
 
-func TestStooqRequest(t *testing.T) {
-	var gotPath string
+func TestTwelveDataRequest(t *testing.T) {
+	var gotPath, gotAuth string
 	var gotQuery map[string][]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotQuery = r.URL.Path, r.URL.Query()
-		_, _ = w.Write(fixture(t, "stooq_daily.csv"))
+		gotPath, gotAuth, gotQuery = r.URL.Path, r.Header.Get("Authorization"), r.URL.Query()
+		_, _ = w.Write(fixture(t, "twelvedata_daily.json"))
 	}))
 	defer srv.Close()
-	src := &Stooq{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client()}
+	src := &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client(), MinInterval: time.Nanosecond}
 	bars, err := src.DailyBars(context.Background(), "BRK.B", day(t, "2026-01-05"), day(t, "2026-01-07"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,29 +227,89 @@ func TestStooqRequest(t *testing.T) {
 	if len(bars) != 3 || bars[2].Symbol != "BRK.B" {
 		t.Errorf("bars = %v", barText(bars))
 	}
-	if gotPath != "/q/d/l/" {
+	if gotPath != "/time_series" {
 		t.Errorf("path = %q", gotPath)
 	}
-	want := "map[apikey:[" + madeUpKey + "] d1:[20260105] d2:[20260107] i:[d] s:[brk-b.us]]"
+	if gotAuth != "apikey "+madeUpKey {
+		t.Errorf("Authorization = %q", gotAuth)
+	}
+	// The end date is the day after the last one asked for: Twelve Data's is
+	// exclusive.
+	want := "map[end_date:[2026-01-08] interval:[1day] order:[asc] start_date:[2026-01-05] symbol:[BRK.B]]"
 	if fmt.Sprint(gotQuery) != want {
-		t.Errorf("query = %v, want %v", gotQuery, want)
+		t.Errorf("query = %v, want %v (the key must not be in it)", gotQuery, want)
 	}
 }
 
-func TestStooqErrorsNeverCarryTheKey(t *testing.T) {
+func TestTwelveDataStatuses(t *testing.T) {
+	status, body := http.StatusOK, fixture(t, "twelvedata_bad_key.json")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write(body)
+	}))
+	defer srv.Close()
+	src := &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client(), MinInterval: time.Nanosecond}
+	d := day(t, "2026-01-05")
+	// Twelve Data may send an error answer with HTTP status 200.
+	if _, err := src.DailyBars(context.Background(), "AAPL", d, d); !errors.Is(err, ErrBadResponse) || strings.Contains(err.Error(), madeUpKey) {
+		t.Errorf("bad key: err = %v", err)
+	}
+	status, body = http.StatusTooManyRequests, fixture(t, "twelvedata_limit.json")
+	if _, err := src.DailyBars(context.Background(), "AAPL", d, d); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("429: err = %v", err)
+	}
+	// A good-looking series with a failing HTTP status is still refused.
+	status, body = http.StatusInternalServerError, fixture(t, "twelvedata_daily.json")
+	if _, err := src.DailyBars(context.Background(), "AAPL", d, d); err == nil || !strings.Contains(err.Error(), "500") {
+		t.Errorf("500: err = %v", err)
+	}
+}
+
+func TestTwelveDataPacesRequests(t *testing.T) {
+	var times []time.Time
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		times = append(times, time.Now())
+		_, _ = w.Write(fixture(t, "twelvedata_daily.json"))
+	}))
+	defer srv.Close()
+	gap := 60 * time.Millisecond
+	src := &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client(), MinInterval: gap}
+	d := day(t, "2026-01-07")
+	for range 3 {
+		if _, err := src.DailyBars(context.Background(), "AAPL", d, d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 1; i < len(times); i++ {
+		if got := times[i].Sub(times[i-1]); got < gap {
+			t.Errorf("request %d came %v after the one before, want at least %v", i, got, gap)
+		}
+	}
+	// A context that ends while waiting stops the wait.
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	src.MinInterval = time.Hour
+	if _, err := src.DailyBars(ctx, "AAPL", d, d); !errors.Is(err, context.Canceled) {
+		t.Errorf("canceled: err = %v", err)
+	}
+	if len(times) != 3 {
+		t.Errorf("%d requests sent, want 3", len(times))
+	}
+}
+
+func TestTwelveDataErrorsNeverCarryTheKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
 	}))
-	src := &Stooq{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client()}
+	src := &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client(), MinInterval: time.Nanosecond}
 	d := day(t, "2026-01-05")
 	_, err := src.DailyBars(context.Background(), "AAPL", d, d)
 	if err == nil || strings.Contains(err.Error(), madeUpKey) {
 		t.Errorf("HTTP 500: err = %v", err)
 	}
-	// A closed server gives a transport error, whose URL would carry the key.
 	srv.Close()
 	_, err = src.DailyBars(context.Background(), "AAPL", d, d)
-	if err == nil || strings.Contains(err.Error(), madeUpKey) || strings.Contains(err.Error(), "apikey") {
+	if err == nil || strings.Contains(err.Error(), madeUpKey) {
 		t.Errorf("transport error: err = %v", err)
 	}
 	var ue *url.Error
@@ -262,12 +324,12 @@ func TestSourcesRefuseWithoutKeyOrGoodSymbol(t *testing.T) {
 	}))
 	defer srv.Close()
 	d := day(t, "2026-01-05")
-	for _, src := range []Source{&Tiingo{BaseURL: srv.URL}, &Stooq{BaseURL: srv.URL}} {
+	for _, src := range []Source{&Tiingo{BaseURL: srv.URL}, &TwelveData{BaseURL: srv.URL}} {
 		if _, err := src.DailyBars(context.Background(), "AAPL", d, d); err == nil {
 			t.Errorf("%s: no key should be refused", src.Name())
 		}
 	}
-	for _, src := range []Source{&Tiingo{Token: secret.New(madeUpKey), BaseURL: srv.URL}, &Stooq{Key: secret.New(madeUpKey), BaseURL: srv.URL}} {
+	for _, src := range []Source{&Tiingo{Token: secret.New(madeUpKey), BaseURL: srv.URL}, &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL}} {
 		if _, err := src.DailyBars(context.Background(), "aapl/../x", d, d); err == nil {
 			t.Errorf("%s: a bad symbol should be refused", src.Name())
 		}
