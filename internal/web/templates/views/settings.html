@@ -111,7 +111,7 @@
 <li class="row"><span class="row-label">Orders filled<span class="row-meta">{{.Fills}} fills in all</span></span><span class="row-value">{{.Filled}}</span></li>
 <li class="row"><span class="row-label">Orders approved or open</span><span class="row-value">{{.Open}}</span></li>
 <li class="row"><span class="row-label">Orders waiting for approval</span><span class="row-value">{{.Waiting}}</span></li>
-<li class="row"><span class="row-label">Orders that did not trade<span class="row-meta">Declined, blocked, cancelled, rejected or expired. <a href="/orders">Open Orders</a></span></span><span class="row-value">{{.NoTrade}}</span></li>
+<li class="row"><span class="row-label">Orders that did not trade<span class="row-meta">Declined, blocked, cancelled, rejected or expired. <a href="/activity?show=orders">See them in Activity</a></span></span><span class="row-value">{{.NoTrade}}</span></li>
 </ul>
 {{- else -}}
 <div class="empty-state">

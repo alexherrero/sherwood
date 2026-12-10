@@ -3,33 +3,9 @@ package web
 import (
 	"context"
 	"database/sql"
-	"fmt"
-	"net/http"
-	"time"
 
-	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/orders"
 )
-
-// ordersPath is the Orders view's address.
-const ordersPath = "/orders"
-
-// ordersDays is how many trading days Orders lists, newest first.
-const ordersDays = 30
-
-// ordersData is what the Orders view shows.
-type ordersData struct {
-	Days []orderDay
-	// Limit is ordersDays; More is true when older days were left out.
-	Limit int
-	More  bool
-}
-
-// orderDay is one trading day's orders.
-type orderDay struct {
-	Date   string
-	Orders []orderView
-}
 
 // orderView is one order with its whole history and its fills. Every figure
 // is text already formatted from the money types.
@@ -106,69 +82,6 @@ func actorOf(a orders.Actor) string {
 		return w
 	}
 	return string(a)
-}
-
-// loadOrders reads the newest trading days' orders, with each order's
-// history and fills, in one read transaction.
-func loadOrders(s *Server, r *http.Request) (any, error) {
-	ctx := r.Context()
-	tx, err := s.store.Reader().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	dates, more, err := orderDates(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
-	d := ordersData{Limit: ordersDays, More: more}
-	for _, date := range dates {
-		list, err := orders.ForDate(ctx, tx, date)
-		if err != nil {
-			return nil, err
-		}
-		od := orderDay{Date: day(date)}
-		for _, o := range list {
-			v, err := orderRow(ctx, tx, o)
-			if err != nil {
-				return nil, err
-			}
-			od.Orders = append(od.Orders, v)
-		}
-		d.Days = append(d.Days, od)
-	}
-	return d, nil
-}
-
-// orderDates lists the newest trading days that have orders, and whether
-// there are older ones.
-func orderDates(ctx context.Context, tx *sql.Tx) ([]time.Time, bool, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT trading_date FROM orders ORDER BY trading_date DESC LIMIT ?`, ordersDays+1)
-	if err != nil {
-		return nil, false, fmt.Errorf("web: reading order dates: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []time.Time
-	for rows.Next() {
-		var s string
-		if err := rows.Scan(&s); err != nil {
-			return nil, false, fmt.Errorf("web: reading order dates: %w", err)
-		}
-		t, err := time.ParseInLocation(clock.DateLayout, s, clock.Eastern)
-		if err != nil {
-			return nil, false, fmt.Errorf("web: reading order dates: %w", err)
-		}
-		out = append(out, t)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, false, fmt.Errorf("web: reading order dates: %w", err)
-	}
-	if len(out) > ordersDays {
-		return out[:ordersDays], true, nil
-	}
-	return out, false, nil
 }
 
 func orderRow(ctx context.Context, tx *sql.Tx, o orders.Order) (orderView, error) {

@@ -1,0 +1,89 @@
+{{define "content" -}}
+{{with .Data -}}
+<header class="page-head">
+<h1>Activity</h1>
+</header>
+<nav class="segments" aria-label="Show">
+<ul>
+{{- range .Filters}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+{{if .Days -}}
+{{- range .Days}}
+<section class="day" aria-label="{{.Date}}">
+<h2 class="day-head">{{.Date}}</h2>
+<ul class="card timeline">
+{{- range .Jobs}}
+<li class="event event--job">
+<span class="event-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>
+<span class="event-text">
+<span class="event-title">{{.Name}}</span>
+<span class="event-meta">Started {{.Started}}{{if .Finished}}, finished {{.Finished}}{{end}}.</span>
+{{- if .Detail}}<span class="event-meta">{{.Detail}}</span>{{end}}
+</span>
+<span class="badge {{.Badge}}">{{.Outcome}}</span>
+</li>
+{{- end}}
+{{- range .Orders}}
+<li class="event event--order">
+<details>
+<summary>
+<span class="event-icon {{.Badge}}" aria-hidden="true">{{if eq .Badge "badge--add"}}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>{{else}}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M17 8v9H8"/></svg>{{end}}</span>
+<span class="event-text">
+<span class="event-title">{{.Symbol}} · {{.Action}}</span>
+<span class="event-meta">{{.Shares}} shares · {{.Price}} · {{.Strategy}}{{if .Filled}} · Filled {{.Filled}}{{end}}</span>
+</span>
+<span class="badge {{.StateBox}}">{{.State}}</span>
+</summary>
+<div class="event-body stack">
+<p class="field-hint">Why the rule proposed it: {{.Reason}}</p>
+<h3 class="field-label">History</h3>
+<ul class="rows">
+{{- range .History}}
+<li class="row"><span class="row-label">{{.Change}}<span class="row-meta">{{.At}}</span><span class="row-meta">{{.Reason}}</span></span></li>
+{{- end}}
+</ul>
+<h3 class="field-label">Fills</h3>
+{{if .Fills -}}
+<ul class="rows">
+{{- range .Fills}}
+<li class="row"><span class="row-label">{{.Shares}} shares at {{.Price}}<span class="row-meta">On {{.Date}}, recorded {{.At}}.</span><span class="row-meta">{{.Reason}}</span></span><span class="row-value">{{.Value}}</span></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="field-hint">No fills.</p>
+{{- end}}
+{{if .Verdict -}}
+<h3 class="field-label">Latest risk check</h3>
+<ul class="rows">
+{{- range .Verdict}}
+<li class="row"><span class="row-label">{{.Text}}</span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
+{{- end}}
+</ul>
+{{- end}}
+</div>
+</details>
+</li>
+{{- end}}
+</ul>
+</section>
+{{- end}}
+{{if .Older}}<p class="older"><a class="button button--secondary" href="{{.Older}}">Older</a></p>{{end}}
+{{- else -}}
+<section class="card empty-state" aria-label="Activity">
+{{if eq .Show "orders" -}}
+<p class="empty-title">No orders yet.</p>
+<p class="empty-body">Each order the rules propose shows here by trading day, with its full history and its fills.</p>
+{{- else if eq .Show "jobs" -}}
+<p class="empty-title">No job has run yet.</p>
+<p class="empty-body">Each scheduled job's runs show here by trading day, newest first.</p>
+{{- else -}}
+<p class="empty-title">Nothing has happened yet.</p>
+<p class="empty-body">Each order the rules propose and each scheduled job's run show here by trading day, newest first.</p>
+{{- end}}
+</section>
+{{- end}}
+{{- end}}
+{{- end}}

@@ -46,7 +46,7 @@ var switchResults = map[string]notice{
 	"on": {Class: "notice--warning", Title: "The stop switch is on.",
 		Body: "Buys waiting for approval are declined and open buys are cancelled at the broker. Protective stops stay in place. Nothing is sent until you reset the switch; rules still run and record their signals."},
 	"on_partly": {Class: "notice--warning", Title: "The stop switch is on, but not every buy could be stopped.",
-		Body: "Nothing is sent until you reset the switch. Some buy could not be declined or cancelled; the halts below say which, and the Orders view shows each order's state."},
+		Body: "Nothing is sent until you reset the switch. Some buy could not be declined or cancelled; the halts below say which, and Activity shows each order's state."},
 	"on_nobroker": {Class: "notice--warning", Title: "The stop switch is on.",
 		Body: "Buys waiting for approval are declined. No broker is connected in this mode, so open orders could not be cancelled here; cancel them in the broker's own app."},
 	"stops": {Class: "notice--warning", Title: "The protective stops are cancelled.",

@@ -67,7 +67,7 @@ var views = []view{
 	{path: approvalsPath, name: "Approvals", content: "approvals", load: loadApprovals},
 	{path: "/portfolio", name: "Portfolio", content: "portfolio", load: loadPortfolio},
 	{path: "/feed", name: "Feed", content: "feed", load: loadFeed},
-	{path: ordersPath, name: "Orders", content: "orders", load: loadOrders},
+	{path: activityPath, name: "Activity", content: "activity", load: loadActivity},
 	{path: settingsPath, name: "Settings", content: "settings", load: loadSettings},
 }
 
@@ -210,6 +210,9 @@ func (s *Server) mountShell() {
 	for _, v := range views {
 		s.HandleRead(v.pattern(), s.viewHandler(v))
 	}
+	// The old Orders address is a redirect, not a page, so it is not listed
+	// with the read routes; the guards still wrap it.
+	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))
 	s.HandleRead(staticPattern, http.HandlerFunc(serveStatic))
 	s.HandleRead(workerPath, http.HandlerFunc(serveWorker))
 }
