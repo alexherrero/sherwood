@@ -97,7 +97,7 @@ tailscale serve --bg http://127.0.0.1:8080
 
 This serves sherwood at `https://<nas-name>.<tailnet-name>.ts.net/`. If something else on the NAS already uses Serve's default port, add `--https=<port>` and use that port in the address. `tailscale serve status` shows what is being served. Never use `tailscale funnel` for sherwood: Funnel puts a site on the public internet.
 
-From your phone, open `https://<nas-name>.<tailnet-name>.ts.net/health`. It should say `ok`. Then open the address without `/health` and you should see the Today view. `docker logs sherwood` gains a `request` line for each, with the route and status but no address or login.
+From your phone, open `https://<nas-name>.<tailnet-name>.ts.net/health`. It should say `ok`. Then open the address without `/health` and you should see Home. `docker logs sherwood` gains a `request` line for each, with the route and status but no address or login.
 
 ### Why the port must stay on loopback
 

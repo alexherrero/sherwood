@@ -57,7 +57,7 @@ Do this outside market hours, the evening or weekend before the first live day.
    ```
 
 3. Check the log with `docker logs sherwood`. You should see `sherwood started` with `"mode":"live"`, then a warning, `orders are not sent`, with the reasons. Live trading is still off, so nothing is sent yet.
-4. Open Today. The banner says "Live trading is off" and why. Open Settings and find the **Live mode** card. It lists the three conditions:
+4. Open Home. The banner says "Live trading is off" and why. Open Settings and find the **Live mode** card. It lists the three conditions:
    - **The settings file names live mode:** Yes.
    - **Confirmed in the app:** No.
    - **Paper record long enough:** Yes, with the weeks so far.
@@ -81,7 +81,7 @@ Any other device sees the card but is refused with "Only an approval device can 
    ```
 
 2. The log now says `live trading is on`.
-3. Today's banner says "Live trading: orders you approve are placed with the broker and use real money." The Live mode card on Settings shows **On: real orders**.
+3. Home's banner says "Live trading: orders you approve are placed with the broker and use real money." The Live mode card on Settings shows **On: real orders**.
 
 Sherwood reads the three conditions only when it starts, which is why the confirmation takes this second restart. From now on, these jobs run on every trading day: the reconciliation at 09:00, the send at 09:35, the two checks every 15 minutes during market hours, and a reconciliation at the end of the after-close run. The [runbook](../operational/runbook#the-live-jobs-and-the-15-minute-checks) describes each one.
 
@@ -90,12 +90,12 @@ Sherwood reads the three conditions only when it starts, which is why the confir
 ### The evening before
 
 - The after-close run proposes the next day's orders. Approve no more than you mean to try: one small buy is enough for a first day. Approvals' risk check now also checks that the broker is answering.
-- At the end of the after-close run, a reconciliation compares sherwood with the broker. On Today it should have succeeded, and the log says `reconciled with the broker`.
+- At the end of the after-close run, a reconciliation compares sherwood with the broker. In Activity's Jobs list it should have succeeded, and the log says `reconciled with the broker`.
 - Check when the broker session ends. It lasts about a day. If it ends before tomorrow's close, log in again in the morning before 09:00, as in [Log in to the broker on the NAS](log-in-to-the-broker-on-the-nas#1-log-in).
 
 ### At 09:00
 
-The `reconcile` job compares holdings, cash and open orders with the broker. On Today it should succeed, with `reconciled with the broker` in the log. If it halts, the details name the difference: see [Reconciliation differences](../operational/runbook#reconciliation-differences) before you reset anything.
+The `reconcile` job compares holdings, cash and open orders with the broker. In Activity's Jobs list it should succeed, with `reconciled with the broker` in the log. If it halts, the details name the difference: see [Reconciliation differences](../operational/runbook#reconciliation-differences) before you reset anything.
 
 ### At 09:35
 
@@ -104,13 +104,13 @@ The `send-orders` job sends the approved orders and places the protective stops.
 - In Activity, under Orders, each approved order is accepted, or filled at once with the broker's price.
 - Each holding with a stop rule has one resting stop.
 - The broker's app shows the same orders, and no others.
-- No "Trading halted" notification arrived. If one did, read the halt on Today and turn to the [runbook](../operational/runbook#halts-and-their-reset).
+- No "Trading halted" notification arrived. If one did, read the halt on Home and turn to the [runbook](../operational/runbook#halts-and-their-reset).
 
 ### Every 15 minutes
 
 From 09:30 until 15:45, the `open-orders-check` and `daily-loss-check` jobs run in each slot.
 
-- Today shows both succeeding, with the start times moving on every 15 minutes.
+- Activity's Jobs list shows both succeeding, with the start times moving on every 15 minutes.
 - The log says `open orders agree with the broker` and `daily loss under the limit`.
 - When a resting order fills during the day, the next check finds it, and Orders shows the fill "by reconciliation". Portfolio's holdings and cash move with it.
 - When an order that had already partly filled fills further, the next check halts with `reconciliation`, because the broker gives only an average price for the whole order. Read the new shares' price in the broker's app and record them with `sherwood settle-order`, as in [A partial fill that grows](../operational/runbook#a-partial-fill-that-grows), then reset.
@@ -119,13 +119,13 @@ You don't need to watch every slot. A notification reaches you if a check halts 
 
 ### After the close
 
-- The after-close run fetches prices, runs the rules and proposes the next day's orders, then reconciles with the broker. On Today it should succeed.
+- The after-close run fetches prices, runs the rules and proposes the next day's orders, then reconciles with the broker. In Activity's Jobs list it should succeed.
 - Compare Portfolio with the broker's app: every holding, the shares, the cash, and each fill's price on Orders.
 - Read the checklist below and note what you found.
 
 ## 6. How to stop
 
-- **To stop sending orders at once,** press **Stop all trading** on Today. Waiting buys are declined, open buys are cancelled at the broker, and nothing more is sent until you reset the switch. Resting stops stay, so your holdings stay protected.
+- **To stop sending orders at once,** press **Stop all trading** on Home. Waiting buys are declined, open buys are cancelled at the broker, and nothing more is sent until you reset the switch. Resting stops stay, so your holdings stay protected.
 - **To take the stops off as well,** tick the box on the **Protective stops** card and press **Cancel protective stops too**. Every resting stop is cancelled at the broker, and no new one goes out until you reset.
 - **To go back to paper mode,** follow [Going back to paper mode](../operational/runbook#going-back-to-paper-mode) in the runbook. Cancel the orders resting at the broker *before* you switch: paper mode has no broker connection, so it can neither see nor cancel them.
 
@@ -135,7 +135,7 @@ These checks need the real account, so they are yours. Note what you find for ea
 
 ### Turning it on
 
-- [ ] With `mode: live` and no confirmation, the log says `orders are not sent` and Today says why.
+- [ ] With `mode: live` and no confirmation, the log says `orders are not sent` and Home says why.
 - [ ] Confirming from the phone and restarting gives `live trading is on` in the log.
 - [ ] Confirming from a device that is not an approval device is refused.
 

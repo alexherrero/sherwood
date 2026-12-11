@@ -175,9 +175,9 @@ the settings file says `dir: /backup`. The container's user (10001, unless you s
 
 Sherwood never creates the backup folder. If the share is not mounted, the backup fails and tells you, rather than quietly writing copies onto the container's own disk.
 
-If you leave `backup` out, or leave out `dir`, sherwood still starts. It logs a warning at start-up, and every nightly backup then fails, so the Today view shows the backup job as failed and your phone gets "The nightly backup failed" once a night until you set the folder. `keep` defaults to 7 copies.
+If you leave `backup` out, or leave out `dir`, sherwood still starts. It logs a warning at start-up, and every nightly backup then fails, so Activity's Jobs list shows the backup job as failed and your phone gets "The nightly backup failed" once a night until you set the folder. `keep` defaults to 7 copies.
 
-When a backup fails for any reason, your phone gets one "The nightly backup failed" notification for that night, however many times it is retried, and the Today view shows what went wrong in the backup job's last run. To restore from a copy, follow the [runbook](../operational/runbook#restoring-a-backup).
+When a backup fails for any reason, your phone gets one "The nightly backup failed" notification for that night, however many times it is retried, and Activity's Jobs list shows what went wrong in the backup job's last run. To restore from a copy, follow the [runbook](../operational/runbook#restoring-a-backup).
 
 - `backup.dir is "backup", but it must be an absolute path`
 - `backup.keep is 400, but it must be from 1 to 366`
