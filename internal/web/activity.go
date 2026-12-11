@@ -133,29 +133,35 @@ func loadActivity(s *Server, r *http.Request) (any, error) {
 	return d, nil
 }
 
+// The trading dates each filter lists, newest first: one query per filter, so
+// no SQL is built from parts.
+const (
+	activityDatesAll = `SELECT DISTINCT trading_date FROM (
+		SELECT trading_date FROM orders UNION SELECT trading_date FROM job_runs)
+		WHERE trading_date < ? ORDER BY trading_date DESC LIMIT ?`
+	activityDatesOrders = `SELECT DISTINCT trading_date FROM orders
+		WHERE trading_date < ? ORDER BY trading_date DESC LIMIT ?`
+	activityDatesJobs = `SELECT DISTINCT trading_date FROM job_runs
+		WHERE trading_date < ? ORDER BY trading_date DESC LIMIT ?`
+)
+
 // activityDates lists the newest trading days, before the given date when it
 // is not zero, that have something the filter shows, and whether there are
 // older ones.
 func activityDates(ctx context.Context, tx *sql.Tx, show string, before time.Time) ([]time.Time, bool, error) {
-	var parts []string
-	if show != showJobs {
-		parts = append(parts, `SELECT trading_date FROM orders`)
-	}
-	if show != showOrders {
-		parts = append(parts, `SELECT trading_date FROM job_runs`)
-	}
-	union := parts[0]
-	for _, p := range parts[1:] {
-		union += " UNION " + p
+	query := activityDatesAll
+	switch show {
+	case showOrders:
+		query = activityDatesOrders
+	case showJobs:
+		query = activityDatesJobs
 	}
 	// The far-future bound stands in for "no bound", so one query serves both.
 	bound := "9999-12-31"
 	if !before.IsZero() {
 		bound = before.Format(clock.DateLayout)
 	}
-	rows, err := tx.QueryContext(ctx,
-		`SELECT DISTINCT trading_date FROM (`+union+`) WHERE trading_date < ?
-		 ORDER BY trading_date DESC LIMIT ?`, bound, activityDays+1)
+	rows, err := tx.QueryContext(ctx, query, bound, activityDays+1)
 	if err != nil {
 		return nil, false, fmt.Errorf("web: reading activity dates: %w", err)
 	}
