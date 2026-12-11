@@ -15,8 +15,9 @@ import (
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
-// todayData is what the Today view shows.
-type todayData struct {
+// homeData is what the Home view shows, top to bottom: whether anything is
+// wrong or waiting, what the portfolio is worth, and what runs next.
+type homeData struct {
 	// Live is true in live mode. The banner says which mode in words.
 	Live bool
 	// Gate is the live-mode gate: in live mode, the banner says whether
@@ -26,14 +27,40 @@ type todayData struct {
 	Result *notice
 	// Switch is the stop switch: on or off, and the halts that turned it on.
 	Switch switchView
-	// Waiting counts the orders waiting for your approval; the banner links
-	// to Approvals when there are any.
-	Waiting int
+	// Waiting counts the orders waiting for your approval, and Cards holds
+	// each one as Approvals shows it; ApproveBy is the first one's deadline.
+	Waiting   int
+	Cards     []approvalCard
+	ApproveBy string
 	// PricesChecked is the date of the latest price check, or "" if prices
 	// have never been checked.
 	PricesChecked string
-	// Jobs is the last run of each job that has ever run, by name.
-	Jobs []jobView
+	// Portfolio is the Portfolio view's own data; Home shows its summary.
+	Portfolio portfolioData
+	// Next is the job that runs next, and LastClose the latest after-close
+	// run (nil before the first).
+	Next      nextView
+	LastClose *jobView
+}
+
+// nextView is the job that runs next, in words.
+type nextView struct {
+	// Known is false when no schedule was given or it could not say.
+	Known bool
+	Name  string
+	At    string
+}
+
+// jobWords names each scheduled job in plain words; a job not listed shows
+// its own name.
+var jobWords = map[string]string{
+	"after-close":         "After-close: check prices and run the rules",
+	"after-close-retry-1": "After-close, second try",
+	"after-close-retry-2": "After-close, last try",
+	"reconcile":           "Reconcile holdings with the broker",
+	"send-orders":         "Send approved orders",
+	"backup":              "Nightly backup",
+	"check-orders":        "Check open orders",
 }
 
 // jobView is one job's last run.
@@ -61,9 +88,9 @@ var outcomes = map[string]struct{ words, badge string }{
 	"running":   {"Running now", "badge--hold"},
 }
 
-// loadToday reads Today's data in one read transaction, so every part of the
+// loadHome reads Home's data in one read transaction, so every part of the
 // page comes from the same moment.
-func loadToday(s *Server, r *http.Request) (any, error) {
+func loadHome(s *Server, r *http.Request) (any, error) {
 	ctx := r.Context()
 	tx, err := s.store.Reader().BeginTx(ctx, nil)
 	if err != nil {
@@ -71,7 +98,7 @@ func loadToday(s *Server, r *http.Request) (any, error) {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	d := todayData{Live: s.mode == config.ModeLive}
+	d := homeData{Live: s.mode == config.ModeLive}
 	if d.Live {
 		if d.Gate, err = s.loadLive(ctx, tx); err != nil {
 			return nil, err
@@ -100,13 +127,67 @@ func loadToday(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	d.Waiting = len(waiting)
+	now := s.clock.Now()
+	for _, o := range waiting {
+		c, err := s.card(ctx, tx, o, now)
+		if err != nil {
+			return nil, err
+		}
+		d.Cards = append(d.Cards, c)
+	}
+	if len(d.Cards) > 0 {
+		d.ApproveBy = d.Cards[0].Deadline
+	}
 	if d.PricesChecked, err = latestPriceCheck(ctx, tx); err != nil {
 		return nil, err
 	}
-	if d.Jobs, err = lastRuns(ctx, tx); err != nil {
+	if d.Portfolio, err = s.portfolioIn(ctx, tx); err != nil {
 		return nil, err
 	}
+	if d.LastClose, err = lastAfterClose(ctx, tx); err != nil {
+		return nil, err
+	}
+	d.Next = s.nextRun(now)
 	return d, nil
+}
+
+// nextRun asks the schedule which job runs next. A schedule that cannot say
+// leaves Home saying so rather than failing the page.
+func (s *Server) nextRun(now time.Time) nextView {
+	if s.schedule == nil {
+		return nextView{}
+	}
+	name, at, err := s.schedule.NextRun(now)
+	if err != nil || name == "" {
+		return nextView{}
+	}
+	words, ok := jobWords[name]
+	if !ok {
+		words = name
+	}
+	return nextView{Known: true, Name: words, At: whenOn(at, clock.DateOf(now))}
+}
+
+// lastAfterClose reads the newest run of the after-close job or its retries.
+func lastAfterClose(ctx context.Context, tx *sql.Tx) (*jobView, error) {
+	var name, date, outcome, started, detail string
+	var finished sql.NullString
+	err := tx.QueryRowContext(ctx,
+		`SELECT job_name, trading_date, outcome, started_at, finished_at, detail
+		 FROM job_runs WHERE job_name IN ('after-close', 'after-close-retry-1', 'after-close-retry-2')
+		 ORDER BY trading_date DESC, started_at DESC, id DESC LIMIT 1`).
+		Scan(&name, &date, &outcome, &started, &finished, &detail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("web: reading the last after-close run: %w", err)
+	}
+	v, err := jobRow(name, date, outcome, started, finished, detail)
+	if err != nil {
+		return nil, err
+	}
+	return &v, nil
 }
 
 // latestPriceCheck reads the date of the latest price check. A disagreement
@@ -127,38 +208,6 @@ func latestPriceCheck(ctx context.Context, tx *sql.Tx) (string, error) {
 		return "", fmt.Errorf("web: reading the latest price check: %w", err)
 	}
 	return day(at), nil
-}
-
-// lastRuns reads the newest run of each job, by trading date and then start
-// time.
-func lastRuns(ctx context.Context, tx *sql.Tx) ([]jobView, error) {
-	rows, err := tx.QueryContext(ctx,
-		`SELECT job_name, trading_date, outcome, started_at, finished_at, detail
-		 FROM job_runs AS j
-		 WHERE id = (SELECT k.id FROM job_runs AS k WHERE k.job_name = j.job_name
-		             ORDER BY k.trading_date DESC, k.started_at DESC, k.id DESC LIMIT 1)
-		 ORDER BY job_name`)
-	if err != nil {
-		return nil, fmt.Errorf("web: reading job runs: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var out []jobView
-	for rows.Next() {
-		var name, date, outcome, started, detail string
-		var finished sql.NullString
-		if err := rows.Scan(&name, &date, &outcome, &started, &finished, &detail); err != nil {
-			return nil, fmt.Errorf("web: reading job runs: %w", err)
-		}
-		v, err := jobRow(name, date, outcome, started, finished, detail)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, v)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("web: reading job runs: %w", err)
-	}
-	return out, nil
 }
 
 func jobRow(name, date, outcome, started string, finished sql.NullString, detail string) (jobView, error) {

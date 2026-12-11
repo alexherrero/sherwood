@@ -1,0 +1,151 @@
+{{define "content" -}}
+{{with .Data -}}
+{{if .Live -}}
+<section class="mode-banner mode-banner--live" aria-label="Trading mode">
+<span class="mode-tag">Live</span>
+{{if .Gate.On -}}
+<p>Live trading: orders you approve are placed with the broker and use real money.</p>
+{{- else if .Gate.Restart -}}
+<p>Live mode is confirmed, but live trading is not on yet: restart sherwood on the NAS to start it. Until then nothing is sent to the broker.</p>
+{{- else -}}
+<p>Live trading is off: nothing is sent to the broker until all three of the live-mode conditions hold.{{range .Gate.Reasons}} {{.}}{{end}} <a href="/settings#live">Open Settings</a></p>
+{{- end}}
+</section>
+{{- end}}
+<header class="page-head">
+<h1>Home</h1>
+<a class="stop-link" href="#stop">Stop</a>
+</header>
+{{with .Result -}}
+<section class="notice {{.Class}}" role="status" aria-label="Stop switch result">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
+{{- end}}
+{{if .Switch.On -}}
+<section class="notice notice--halt" aria-label="Halt">
+<p class="notice-title"><strong>Trading is halted.</strong></p>
+<p>Nothing is sent to the broker until you reset the stop switch. Rules still run and record their signals, so you can see what they would have done.</p>
+<ul class="rows">
+{{- range .Switch.Halts}}
+<li class="row"><span class="row-label">{{.Cause}}<span class="row-meta">{{.At}}</span><span class="row-meta">{{.Evidence}}</span></span></li>
+{{- end}}
+</ul>
+</section>
+{{template "stop-card" $}}
+<section class="card" aria-labelledby="protective-stops">
+<div class="card-head">
+<h2 class="card-title" id="protective-stops">Protective stops</h2>
+<span class="badge {{if .Switch.StopsCancelled}}badge--blocked{{else}}badge--passed{{end}}">{{if .Switch.StopsCancelled}}Cancelled{{else}}In place{{end}}</span>
+</div>
+{{if .Switch.StopsCancelled -}}
+<div class="card-body stack">
+<p>You cancelled the protective stops. {{if .Switch.Resting}}{{if eq .Switch.Resting 1}}1 stop is{{else}}{{.Switch.Resting}} stops are{{end}} still open at the broker; the halts above say why.{{else}}Your holdings have no stop orders.{{end}} No stop is placed until you reset the switch.</p>
+</div>
+{{- else -}}
+<form class="card-body stack" method="post" action="/stop-switch/stops">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<p>{{if eq .Switch.Resting 0}}No protective stop is resting at the broker.{{else if eq .Switch.Resting 1}}1 protective stop is resting at the broker.{{else}}{{.Switch.Resting}} protective stops are resting at the broker.{{end}} They stay in place while the switch is on, so your holdings stay protected. Cancel them only if you mean to leave every holding without a stop.</p>
+<div class="field">
+<label class="field-label" for="confirm-stops"><input type="checkbox" id="confirm-stops" name="confirm" value="yes" required> I understand my holdings will have no stop orders until I reset the switch.</label>
+</div>
+<button type="submit" class="button button--destructive button--full">Cancel protective stops too</button>
+</form>
+{{- end}}
+</section>
+{{- else -}}
+<section class="status-strip" aria-label="Status">
+<span class="status-dot" aria-hidden="true"></span>
+<p><strong>Active.</strong> Nothing is halted. {{if .PricesChecked}}Prices were last checked for {{.PricesChecked}}.{{else}}Prices have not been checked yet.{{end}}</p>
+</section>
+{{- end}}
+<section class="card home-card{{if .Waiting}} home-card--waiting{{end}}" aria-labelledby="needs-approval">
+<div class="card-head">
+<h2 class="card-title" id="needs-approval">Needs approval</h2>
+{{if .Waiting}}<span class="badge badge--waiting">{{.Waiting}} waiting</span>{{end}}
+</div>
+{{if .Waiting -}}
+<p class="home-lead">{{if eq .Waiting 1}}1 order is{{else}}{{.Waiting}} orders are{{end}} waiting for your approval. <span class="home-deadline">Approve by {{.ApproveBy}}.</span></p>
+<ul class="rows">
+{{- range .Cards}}
+<li class="row home-order"><span class="badge {{.Badge}}">{{.Action}}</span><span class="row-label"><strong>{{.Symbol}}</strong><span class="row-meta">{{.Shares}} shares · {{.Price}}</span></span><span class="row-value">{{.Amount}}</span></li>
+{{- end}}
+</ul>
+<a class="button button--primary button--full" href="/approvals">Review</a>
+{{- else -}}
+<p class="home-quiet">Nothing waits for you.</p>
+{{- end}}
+</section>
+<section class="card home-card" aria-labelledby="home-portfolio">
+<div class="card-head">
+<h2 class="card-title" id="home-portfolio">Portfolio</h2>
+<a href="/portfolio">Open</a>
+</div>
+{{with .Portfolio -}}
+{{if not .Imported -}}
+<p class="home-quiet">Holdings not imported yet.</p>
+{{- else -}}
+{{if .Unpriced -}}
+<p class="home-quiet">Not every holding has a checked closing price yet, so no value is shown.</p>
+{{- else -}}
+<p class="home-value">{{.Value}}<span class="row-meta">Value at the latest close</span></p>
+<p class="home-gain"><span class="gain-pill delta {{.Gain.Class}}">{{.Gain.Text}}</span></p>
+{{- end}}
+<p class="row-meta">Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
+{{- end}}
+{{- end}}
+</section>
+<section class="card home-card" aria-labelledby="up-next">
+<div class="card-head">
+<h2 class="card-title" id="up-next">Up next</h2>
+<a href="/activity?show=jobs">All jobs</a>
+</div>
+<p class="home-next"><svg class="home-next-icon" aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>{{if .Next.Known}}<span><strong>{{.Next.Name}}</strong><span class="row-meta">{{.Next.At}}</span></span>{{else}}<span>The schedule is not known.</span>{{end}}</p>
+{{with .LastClose -}}
+<p class="home-last">Last after-close, for {{.Date}}: <span class="badge {{.Badge}}">{{.Outcome}}</span>{{if .Detail}}<span class="row-meta">{{.Detail}}</span>{{end}}</p>
+{{- else -}}
+<p class="home-last">No job has run yet.</p>
+{{- end}}
+</section>
+{{if not .Live -}}
+<section class="mode-banner mode-banner--paper" aria-label="Trading mode">
+<span class="mode-tag">Paper</span>
+<p>Paper trading: no real money moves. Orders are simulated against stored prices.</p>
+</section>
+{{- end}}
+{{if not .Switch.On}}{{template "stop-card" $}}{{end}}
+{{- end}}
+{{- end}}
+
+{{/* stop-card is the stop switch: expanded at the top while it is on,
+     compact near the bottom while it is off. */}}
+{{define "stop-card" -}}
+{{with .Data -}}
+<section class="card stop-card" id="stop" aria-labelledby="stop-switch">
+<div class="card-head">
+<h2 class="card-title" id="stop-switch">Stop switch</h2>
+<span class="badge {{if .Switch.On}}badge--blocked{{else}}badge--passed{{end}}">{{if .Switch.On}}On: trading halted{{else}}Off{{end}}</span>
+</div>
+{{if .Switch.On -}}
+<form class="card-body stack" method="post" action="/stop-switch/reset">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="through" value="{{.Switch.Newest}}">
+<p>Reset the switch only once you have looked at every halt above. The reset is recorded with your reason and this device.</p>
+<div class="field">
+<label class="field-label" for="reset-reason">Why you are resetting it</label>
+<textarea class="field-input" id="reset-reason" name="reason" rows="3" maxlength="500" required></textarea>
+<p class="field-hint">Required. Only an approval device can reset the switch.</p>
+</div>
+<button type="submit" class="button button--primary button--full">Reset the stop switch</button>
+</form>
+{{- else -}}
+<form class="card-body stack" method="post" action="/stop-switch/on">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<p>Stop all trading halts every strategy: nothing is sent to the broker until you reset the switch. Only an approval device can throw it.</p>
+{{with .Switch.LastReset}}<p class="field-hint">Last reset {{.At}} from {{.Device}}: {{.Reason}}</p>{{end}}
+<button type="submit" class="button button--destructive button--full">Stop all trading</button>
+</form>
+{{- end}}
+</section>
+{{- end}}
+{{- end}}

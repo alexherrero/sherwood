@@ -408,10 +408,11 @@ func TestAPortfolioWithAnUnpricedHoldingIsValuedAtZero(t *testing.T) {
 	}
 }
 
-func TestTodayLinksToWaitingApprovals(t *testing.T) {
+func TestHomeLinksToWaitingApprovals(t *testing.T) {
 	f := newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
-	wantIn(t, f.page("/"), "1 order is waiting for your approval.", `<a href="/approvals">Open Approvals</a>`)
+	// Home's Needs approval card ends in a Review button to Approvals.
+	wantIn(t, f.page("/"), "1 order is waiting for your approval.", `<a class="button button--primary button--full" href="/approvals">Review</a>`)
 	f.propose(signals.KindTrim, "BBB", "4", "")
 	wantIn(t, f.page("/"), "2 orders are waiting for your approval.")
 }

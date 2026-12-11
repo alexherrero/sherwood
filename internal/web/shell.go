@@ -56,7 +56,7 @@ const shellCacheControl = "private, no-cache"
 // defining "content", point the view's content at it, and give it a load
 // function that reads the view's data fresh for each request.
 type view struct {
-	// path is the view's address; Today is the home page.
+	// path is the view's address; Home is "/".
 	path string
 	// name is the navigation label and the page title.
 	name string
@@ -70,7 +70,7 @@ type view struct {
 }
 
 var views = []view{
-	{path: "/", name: "Today", content: "today", load: loadToday},
+	{path: "/", name: "Home", content: "home", load: loadHome},
 	{path: approvalsPath, name: "Approvals", content: "approvals", load: loadApprovals},
 	{path: "/portfolio", name: "Portfolio", content: "portfolio", load: loadPortfolio},
 	{path: "/feed", name: "Feed", content: "feed", tab: "/portfolio", load: loadFeed},

@@ -187,7 +187,7 @@ func TestAResetFromAPageThatMissedANewerHaltIsRefused(t *testing.T) {
 	}
 }
 
-func TestTodayIgnoresAnUnknownResult(t *testing.T) {
+func TestHomeIgnoresAnUnknownResult(t *testing.T) {
 	body := newFixture(t).page("/?switch=%3Cscript%3E")
 	wantNotIn(t, body, `role="status" aria-label="Stop switch result"`, "<script>")
 }

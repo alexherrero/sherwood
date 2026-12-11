@@ -118,13 +118,19 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
+	return s.portfolioIn(ctx, tx)
+}
+
+// portfolioIn reads the Portfolio view's data inside tx. Home's portfolio
+// card reads its summary from here too, so the two never disagree.
+func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, error) {
 
 	d := portfolioData{Limit: holdings.Limit}
 	cash, err := holdings.LatestCash(ctx, tx)
 	switch {
 	case errors.Is(err, holdings.ErrNone):
 	case err != nil:
-		return nil, err
+		return portfolioData{}, err
 	default:
 		d.HasCash = true
 		d.Cash = cents(cash.Amount)
@@ -137,7 +143,7 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 		return d, nil
 	}
 	if err != nil {
-		return nil, err
+		return portfolioData{}, err
 	}
 	d.Imported = true
 	d.AsOf = when(set.AsOf)
@@ -147,11 +153,11 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 
 	closes, err := latestCloses(ctx, tx)
 	if err != nil {
-		return nil, err
+		return portfolioData{}, err
 	}
 	suggestions, err := latestSuggestions(ctx, tx)
 	if err != nil {
-		return nil, err
+		return portfolioData{}, err
 	}
 	held := make([]string, 0, len(set.Holdings))
 	for _, h := range set.Holdings {
@@ -159,11 +165,11 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 	}
 	notes, err := feed.LatestNotes(ctx, tx, held)
 	if err != nil {
-		return nil, err
+		return portfolioData{}, err
 	}
 	up, err := feed.LatestUpload(ctx, tx)
 	if err != nil {
-		return nil, err
+		return portfolioData{}, err
 	}
 	now := s.clock.Now()
 	d.FeedStale = up == nil || !feed.Fresh(up.At, now)
