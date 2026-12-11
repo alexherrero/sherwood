@@ -27,7 +27,7 @@
 </svg>
 <span class="brand">Sherwood</span>
 </span>
-<span class="bar-tagline">Personal investing</span>
+{{if .Live}}<span class="mode-pill mode-pill--live">LIVE</span>{{else}}<span class="mode-pill mode-pill--paper">PAPER</span>{{end}}
 </div>
 </header>
 <main id="main">
@@ -36,13 +36,25 @@
 <nav class="views" aria-label="Views">
 <ul>
 {{- range .Nav}}
-<li><a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}><span class="views-label">{{.Name}}</span></a></li>
+<li><a href="{{.Path}}"{{if .Current}} aria-current="page"{{end}}{{if .Waiting}} aria-label="{{.Name}}, {{.Waiting}} waiting"{{end}}><span class="views-icon">{{template "icon" .Icon}}{{if .Waiting}}<span class="views-badge" aria-hidden="true">{{.Waiting}}</span>{{end}}</span><span class="views-label">{{.Name}}</span></a></li>
 {{- end}}
 </ul>
 </nav>
 </body>
 </html>
 {{end}}
+
+{{/* icon draws a navigation tab's line icon. It is decoration: the tab's
+     label names it. */}}
+{{define "icon" -}}
+<svg class="views-svg" aria-hidden="true" focusable="false" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+{{- if eq . "home"}}<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9v11h5v-6h4v6h5V9"/>
+{{- else if eq . "approve"}}<path d="M12 3 4.5 6v5.5c0 4.6 3.2 8.3 7.5 9.5 4.3-1.2 7.5-4.9 7.5-9.5V6z"/><path d="m8.5 12 2.5 2.5 4.5-5"/>
+{{- else if eq . "portfolio"}}<path d="M21 12A9 9 0 1 1 12 3v9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/>
+{{- else if eq . "activity"}}<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>
+{{- else if eq . "settings"}}<path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/>
+{{- end}}</svg>
+{{- end}}
 
 {{/* sources lists a feed item's source links. The titles, links and domains
      are untrusted text from the research feed: they go through the template's

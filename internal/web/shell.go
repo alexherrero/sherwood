@@ -13,6 +13,9 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/orders"
 )
 
 // The app's shell: templates rendered on the server, and the static files a
@@ -45,7 +48,8 @@ const (
 // whether it changed before using it. Data responses keep no-store.
 const shellCacheControl = "private, no-cache"
 
-// view is one of the app's six views, in navigation order.
+// view is one of the app's views. Five are tabs in the navigation bar; the
+// rest sit under one of them (see tab).
 //
 // A view not built yet renders the "placeholder" template with a sentence
 // saying what it will show. To build one, add templates/views/<name>.html
@@ -58,6 +62,9 @@ type view struct {
 	name string
 	// content names the template in templates/views that fills the layout.
 	content string
+	// tab is the path of the tab this view sits under, when it is not a tab
+	// itself: that tab is marked current while the view is open.
+	tab string
 	// load returns what content renders, read fresh on every request.
 	load func(s *Server, r *http.Request) (any, error)
 }
@@ -66,9 +73,34 @@ var views = []view{
 	{path: "/", name: "Today", content: "today", load: loadToday},
 	{path: approvalsPath, name: "Approvals", content: "approvals", load: loadApprovals},
 	{path: "/portfolio", name: "Portfolio", content: "portfolio", load: loadPortfolio},
-	{path: "/feed", name: "Feed", content: "feed", load: loadFeed},
+	{path: "/feed", name: "Feed", content: "feed", tab: "/portfolio", load: loadFeed},
 	{path: activityPath, name: "Activity", content: "activity", load: loadActivity},
 	{path: settingsPath, name: "Settings", content: "settings", load: loadSettings},
+}
+
+// tab is one link in the navigation bar.
+type tab struct {
+	path  string
+	label string
+	// icon names the inline SVG the layout draws above the label.
+	icon string
+}
+
+// tabs are the navigation bar's links, in order. Each is a view's path.
+var tabs = []tab{
+	{path: "/", label: "Home", icon: "home"},
+	{path: approvalsPath, label: "Approve", icon: "approve"},
+	{path: "/portfolio", label: "Portfolio", icon: "portfolio"},
+	{path: activityPath, label: "Activity", icon: "activity"},
+	{path: settingsPath, label: "Settings", icon: "settings"},
+}
+
+// tabOf is the path of the tab marked current while v is open.
+func (v view) tabOf() string {
+	if v.tab != "" {
+		return v.tab
+	}
+	return v.path
 }
 
 // pattern is the mux pattern for a view's path. The home page matches "/"
@@ -84,15 +116,20 @@ func (v view) pattern() string {
 type navItem struct {
 	Path    string
 	Name    string
+	Icon    string
 	Current bool
+	// Waiting is how many orders wait for approval, on the Approve tab only.
+	Waiting int
 }
 
 // page is what the layout renders.
 type page struct {
 	// Title is the view's name.
 	Title string
-	// Nav lists the six views, with the current one marked.
+	// Nav lists the five tabs, with the current one marked.
 	Nav []navItem
+	// Live is true in live mode; the header names the mode in words.
+	Live bool
 	// Token goes in a hidden csrf_token field on every form.
 	Token string
 	// Data is what the view's load function returned.
@@ -205,7 +242,7 @@ func etagOf(b []byte) string {
 	return `"` + hex.EncodeToString(sum[:])[:32] + `"`
 }
 
-// mountShell registers the six views, the static files and the worker.
+// mountShell registers the views, the static files and the worker.
 func (s *Server) mountShell() {
 	for _, v := range views {
 		s.HandleRead(v.pattern(), s.viewHandler(v))
@@ -231,12 +268,21 @@ func (s *Server) viewHandler(v view) http.Handler {
 				"This page could not be loaded. Try again.")
 			return
 		}
-		nav := make([]navItem, len(views))
-		for i, n := range views {
-			nav[i] = navItem{Path: n.path, Name: n.name, Current: n.path == v.path}
+		waiting, err := s.waitingCount(r)
+		if err != nil {
+			refuse(w, r, "the view failed", http.StatusInternalServerError,
+				"This page could not be loaded. Try again.")
+			return
+		}
+		nav := make([]navItem, len(tabs))
+		for i, tb := range tabs {
+			nav[i] = navItem{Path: tb.path, Name: tb.label, Icon: tb.icon, Current: tb.path == v.tabOf()}
+			if tb.path == approvalsPath {
+				nav[i].Waiting = waiting
+			}
 		}
 		var buf bytes.Buffer
-		err = t.ExecuteTemplate(&buf, "layout", page{Title: v.name, Nav: nav, Token: Token(r), Data: data})
+		err = t.ExecuteTemplate(&buf, "layout", page{Title: v.name, Nav: nav, Live: s.mode == config.ModeLive, Token: Token(r), Data: data})
 		if err != nil {
 			refuse(w, r, "the view failed", http.StatusInternalServerError,
 				"This page could not be loaded. Try again.")
@@ -245,6 +291,18 @@ func (s *Server) viewHandler(v view) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = buf.WriteTo(w)
 	})
+}
+
+// waitingCount is how many orders wait for approval, read fresh for the
+// Approve tab's badge on every page.
+func (s *Server) waitingCount(r *http.Request) (int, error) {
+	var n int
+	err := s.store.Reader().QueryRowContext(r.Context(),
+		`SELECT count(*) FROM orders WHERE state = ?`, string(orders.AwaitingApproval)).Scan(&n)
+	if err != nil {
+		return 0, fmt.Errorf("web: counting orders waiting for approval: %w", err)
+	}
+	return n, nil
 }
 
 func serveStatic(w http.ResponseWriter, r *http.Request) {

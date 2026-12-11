@@ -67,6 +67,9 @@
   --gain-bg: #dcfce7;
   --warn: #78350f;
   --warn-bg: #fef3c7;
+  /* The Approve tab's count: amber with a dark number in both themes */
+  --badge: #f59e0b;
+  --on-badge: #1c1203;
   --danger: #8b1e1e;
   --danger-bg: #fceeee;
 
@@ -103,6 +106,7 @@
     --gain-bg: #132a1c;
     --warn: #fcd34d;
     --warn-bg: #2b1d09;
+    --badge: #fcd34d;
     --danger: #fca5a5;
     --danger-bg: #2d1416;
   }
@@ -167,11 +171,23 @@ body {
   letter-spacing: 0.01em;
 }
 
-.bar-tagline {
-  font-size: 0.875rem;
-  font-weight: 500;
+/* The trading mode, as a word in an outlined pill: never colour alone */
+.mode-pill {
+  display: inline-block;
+  padding: 0.0625rem var(--space-2);
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
   color: var(--on-brand);
-  opacity: 0.92;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  line-height: 1.5;
+}
+
+.mode-pill--live {
+  background: var(--on-brand);
+  color: var(--brand);
+  border-color: var(--on-brand);
 }
 
 /* Main reading column */
@@ -622,14 +638,16 @@ textarea {
   margin: 0;
 }
 
-/* Bottom thumb-reach navigation bar */
+/* Bottom thumb-reach navigation bar: five equal tabs, an icon above each
+   label. The current tab is marked by colour, a bolder label and a bar above
+   the icon, so it never relies on colour alone. */
 .views {
   position: sticky;
   bottom: 0;
   z-index: 10;
   background: var(--surface-card);
-  border-top: 2px solid var(--line);
-  padding: var(--space-1) calc(var(--space-2) + env(safe-area-inset-right)) calc(var(--space-1) + env(safe-area-inset-bottom)) calc(var(--space-2) + env(safe-area-inset-left));
+  border-top: 1px solid var(--line-subtle);
+  padding: 0 calc(var(--space-1) + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(var(--space-1) + env(safe-area-inset-left));
 }
 
 .views ul {
@@ -638,14 +656,7 @@ textarea {
   padding: 0;
   max-width: var(--col-max);
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: var(--space-1);
-}
-
-@media (min-width: 40rem) {
-  .views ul {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
+  grid-template-columns: repeat(5, minmax(0, 1fr));
 }
 
 .views li {
@@ -656,31 +667,60 @@ textarea {
   position: relative;
   flex: 1;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: var(--tap);
+  gap: 0.125rem;
+  min-height: 3.5rem;
   min-width: var(--tap);
-  padding: var(--space-1) var(--space-2);
-  border: 2px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 0.9375rem;
-  font-weight: 600;
+  padding: var(--space-2) 0 var(--space-1);
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 500;
   line-height: 1.2;
   text-align: center;
   text-decoration: none;
-  overflow-wrap: anywhere;
 }
 
-/* Current view is marked by solid fill, border, bold weight, and underline */
 .views a[aria-current="page"] {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  color: var(--accent);
   font-weight: 700;
-  text-decoration: underline;
-  text-decoration-thickness: 0.14em;
-  text-underline-offset: 0.24em;
+}
+
+.views a[aria-current="page"]::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 30%;
+  right: 30%;
+  height: 3px;
+  border-radius: 0 0 3px 3px;
+  background: currentColor;
+}
+
+.views-icon {
+  position: relative;
+  display: inline-flex;
+}
+
+.views-svg {
+  display: block;
+}
+
+.views-badge {
+  position: absolute;
+  top: -0.375rem;
+  right: -0.625rem;
+  min-width: 1.125rem;
+  height: 1.125rem;
+  padding: 0 0.25rem;
+  border-radius: 999px;
+  background: var(--badge);
+  color: var(--on-badge);
+  font-size: 0.6875rem;
+  font-weight: 700;
+  line-height: 1.125rem;
+  text-align: center;
 }
 
 /* 10. Feed Text & Sources */
