@@ -638,6 +638,16 @@ textarea {
   margin: 0;
 }
 
+/* A link in a page's heading row, such as Portfolio's Research feed */
+.page-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  margin-left: auto;
+  color: var(--accent);
+  font-weight: 600;
+}
+
 /* Bottom thumb-reach navigation bar: five equal tabs, an icon above each
    label. The current tab is marked by colour, a bolder label and a bar above
    the icon, so it never relies on colour alone. */

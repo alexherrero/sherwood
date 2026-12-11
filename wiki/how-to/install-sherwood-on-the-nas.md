@@ -128,7 +128,7 @@ Sherwood is a web app you can install. Installing it is what makes it open full 
 2. From the ⋮ menu, choose **Install app** (on some phones, **Add to Home screen**, then **Install**).
 3. Open sherwood from the launcher. It opens on its own, with no address bar.
 
-Tap through the six views at the bottom. Each opens, with the current one highlighted. If the phone leaves the tailnet, the app says "Sherwood can't reach the NAS" rather than showing an old page, because it never keeps your data on the phone.
+Tap through the five tabs at the bottom: Home, Approve, Portfolio, Activity and Settings. Each opens, with the current one highlighted, and the header shows PAPER. If the phone leaves the tailnet, the app says "Sherwood can't reach the NAS" rather than showing an old page, because it never keeps your data on the phone.
 
 ## 7. Turn on notifications
 

@@ -30,7 +30,7 @@ The switch comes on in one of two ways: you press **Stop all trading** on the To
 
 When you press **Stop all trading**, sherwood also clears the way for nothing to buy:
 
-- Every buy waiting for your approval is declined, and every approved buy not yet sent is called off. The Orders view shows each one as stopped by the stop switch.
+- Every buy waiting for your approval is declined, and every approved buy not yet sent is called off. Activity's order list shows each one as stopped by the stop switch.
 - Every open buy at the broker is cancelled, with one call each. If the broker does not confirm a cancellation, that order becomes unknown and trading halts for it too (see `unknown_order` below); sherwood never tries the call again.
 - Sells waiting for approval are left alone. Nothing is sent while the switch is on, and they expire with their trading day.
 - Resting protective stops stay in place, so your holdings stay protected.
@@ -48,10 +48,10 @@ The same failure seen again while the switch is already on is recorded only once
 | Today says | Cause | What to check before you reset |
 |---|---|---|
 | You pressed Stop all trading | `operator` | Nothing more than why you pressed it. The halt names the device you pressed it from. |
-| The broker failed | `broker_error` | Live mode only. Read the details on Today. If they start "The broker session has expired or was refused", follow [Logging in again](#logging-in-again). Otherwise run `docker logs sherwood` and look for `broker helper failed` or the failed call: the helper crashed or would not start, the network or the broker failed, or the broker answered in a shape the helper does not know. A broker answer listing two open orders under one of sherwood's references halts here too, because that order may have been sent twice: check the broker's app for a duplicate before anything else. An order the broker refused when it was sent halts with this cause as well, and the Orders view shows it as rejected with the broker's reason. Fix the helper or wait out the outage, then reset. Sherwood never retries a broker call. |
+| The broker failed | `broker_error` | Live mode only. Read the details on Today. If they start "The broker session has expired or was refused", follow [Logging in again](#logging-in-again). Otherwise run `docker logs sherwood` and look for `broker helper failed` or the failed call: the helper crashed or would not start, the network or the broker failed, or the broker answered in a shape the helper does not know. A broker answer listing two open orders under one of sherwood's references halts here too, because that order may have been sent twice: check the broker's app for a duplicate before anything else. An order the broker refused when it was sent halts with this cause as well, and Activity's order list shows it as rejected with the broker's reason. Fix the helper or wait out the outage, then reset. Sherwood never retries a broker call. |
 | The price sources disagree on a stock you hold | `price_disagreement` | The details name each stock and both sources' prices for that date. Look the close up somewhere you trust. The rules made no signal for that stock that day, and the next trading day's prices are checked again from scratch. |
 | An order was asked to make a change that is not allowed | `illegal_transition` | This is a bug in sherwood, not something at the broker. The details name the order and the change it was asked to make. Leave the switch on, keep the log, and get the bug fixed before you reset. |
-| An order's state at the broker is unknown | `unknown_order` | Sherwood sent an order, or a cancellation, and cannot tell what the broker did with it. That happens when the call failed or timed out, when the answer was about another order, when the broker answered with a status sherwood does not expect, or when it reported a fill sherwood cannot record (no price, more shares than ordered, or "filled" for only part of the order). A failed cancel of a resting stop, and a failed lookup of an unknown order during reconciliation, land here too. The order shows as unknown on the Orders view. Look it up in the broker's own app, and never place a replacement by hand until you know what happened to the first one. The next reconciliation, or the next 15-minute check in live mode, looks it up once and settles it. Reset once Orders shows it settled. |
+| An order's state at the broker is unknown | `unknown_order` | Sherwood sent an order, or a cancellation, and cannot tell what the broker did with it. That happens when the call failed or timed out, when the answer was about another order, when the broker answered with a status sherwood does not expect, or when it reported a fill sherwood cannot record (no price, more shares than ordered, or "filled" for only part of the order). A failed cancel of a resting stop, and a failed lookup of an unknown order during reconciliation, land here too. The order shows as unknown in Activity's order list. Look it up in the broker's own app, and never place a replacement by hand until you know what happened to the first one. The next reconciliation, or the next 15-minute check in live mode, looks it up once and settles it. Reset once Activity shows it settled. |
 | Sherwood's records and the broker's differ | `reconciliation` | See [Reconciliation differences](#reconciliation-differences), which lists the live-mode differences one by one, including lost stops and foreign orders. A partial fill that grew halts again at every check until you record it with `settle-order`, as in [A partial fill that grows](#a-partial-fill-that-grows); a reset alone does not clear it. |
 | The daily loss limit was reached | `daily_loss` | Live mode only. The 15-minute check read the account's value from the broker, and its fall since the previous close reached the daily loss limit in force. The details give the value now, the previous close's value from sherwood's own records, the loss and the limit. Nothing more is sent until you reset, apart from protective stops, which stay at the broker. Look at what moved before you decide anything. If the previous close's value looks wrong, the records may lag the account: compare Portfolio with the broker's app. If you reset the same day and the loss still reaches the limit, the next check halts again. |
 | You cancelled the protective stops | `stops_cancelled` | You confirmed, a second time, that the resting stops are cancelled. No stop is placed while it is active. Once you reset, the next 09:35 send places a stop on every holding again; reset only when you want them back. |
@@ -93,7 +93,7 @@ In paper mode the broker is sherwood's own paper book, so a difference points at
 Live mode runs no paper settlement. A fill reaches sherwood in one of two ways:
 
 - **When the order is placed.** If the broker answers the 09:35 send with a fill straight away, sherwood records it then, by the broker.
-- **Later, by lookup.** An order that fills while it rests at the broker is found by the next 15-minute check or reconciliation, looked up, and recorded by reconciliation. The Orders view shows these fills "by reconciliation".
+- **Later, by lookup.** An order that fills while it rests at the broker is found by the next 15-minute check or reconciliation, looked up, and recorded by reconciliation. Activity's order list shows these fills "by reconciliation".
 
 Either way the fill price is the broker's average price for the order, to the cent, and the holdings and cash move with the fill in the same step, as a new snapshot with the source `fills`. Sherwood never copies the broker's holdings over its own here; it applies the fill to its own records, so a real difference still shows.
 
@@ -116,7 +116,7 @@ When a resting stop is gone from the broker without filling, the holding has no 
 
 1. Look at the stock in the broker's app and decide whether you are happy for a new stop to go out at 09:35 at that price.
 2. If you cancelled the stop on purpose and want the holding left without one, use the stop switch's second confirmation (**Cancel protective stops too**), which stops the 09:35 send placing any stop until you reset.
-3. Otherwise reset the switch with a reason, and check at 09:35 that the new stop rests on the Orders view.
+3. Otherwise reset the switch with a reason, and check at 09:35 that the new stop rests in Activity's order list.
 
 ### A partial fill that grows
 
@@ -126,7 +126,7 @@ You record them by hand, with the prices the broker's app shows:
 
 1. Leave the switch on while you look. Your holdings keep their protective stops, which still go out at 09:35.
 2. Find the order number in the halt's details: they start `Order N (...)`.
-3. In the broker's app, open that order and read its executions: how many shares have filled in all, and the price of each execution after the ones sherwood already has. The Orders view shows the fills sherwood has recorded.
+3. In the broker's app, open that order and read its executions: how many shares have filled in all, and the price of each execution after the ones sherwood already has. Activity's order list shows the fills sherwood has recorded.
 4. On the NAS, record the new shares:
 
    ```bash
@@ -142,7 +142,7 @@ You record them by hand, with the prices the broker's app shows:
 ### When you see a reconciliation halt
 
 1. Read the details on Today. They name the stock, the order or the amount that differs.
-2. Compare them with the broker's own app (in live mode) or with the Orders view and the holdings sherwood shows (in paper mode). Check for an order that filled while sherwood was down, a fill the broker reported late, a transfer, a dividend paid as cash, fees on a sell, or a corporate action such as a split.
+2. Compare them with the broker's own app (in live mode) or with Activity's order list and the holdings sherwood shows (in paper mode). Check for an order that filled while sherwood was down, a fill the broker reported late, a transfer, a dividend paid as cash, fees on a sell, or a corporate action such as a split.
 3. If the broker is right, record its holdings and cash with `docker exec -it sherwood sherwood import-holdings`, as in [Log in to the broker on the NAS](../how-to/log-in-to-the-broker-on-the-nas). That reads the broker, records a new snapshot of your holdings and cash, and changes no order. Re-import only once you understand the difference; an import hides it for good. In paper mode there is no broker to read, so look for the cause in the details instead: most often a holdings import that landed after the close.
 4. If you cannot explain the difference, leave the switch on. Trading waits; your holdings stay protected by their resting stops.
 5. Reset the switch with a reason that says what the difference was and what you did about it.
@@ -243,8 +243,8 @@ In live mode, the broker kept trading your account after the copy was made, and 
 
 So, after step 5 and with the switch on:
 
-1. Open the broker's app and list its open orders. Compare them with the Orders view.
-2. Cancel, in the broker's app and before the next 09:35, every open order the Orders view doesn't show as open. That includes protective stops: the 09:35 send puts a stop back on every holding.
+1. Open the broker's app and list its open orders. Compare them with Activity's order list.
+2. Cancel, in the broker's app and before the next 09:35, every open order Activity's order list doesn't show as open. That includes protective stops: the 09:35 send puts a stop back on every holding.
 3. Let the next check settle the orders the copy thinks are open. Outside market hours that is the 09:00 reconciliation, which runs while the switch is on.
 4. Then, if the holdings or cash still differ, re-import them with `docker exec -it sherwood sherwood import-holdings`. Import only after step 3, so a fill isn't counted twice.
 5. Reset once a reconciliation finds no difference, and check at 09:35 that each holding has one resting stop.

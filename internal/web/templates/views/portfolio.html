@@ -3,6 +3,7 @@
 <header class="page-head">
 <h1>Portfolio</h1>
 {{if .Imported}}<span class="badge">{{.Count}} {{if eq .Count 1}}holding{{else}}holdings{{end}}</span>{{end}}
+<a class="page-link" href="/feed">Research feed</a>
 </header>
 {{if not .Imported -}}
 <section class="card empty-state" aria-label="Holdings">

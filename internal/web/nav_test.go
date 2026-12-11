@@ -101,3 +101,8 @@ func TestEveryPageNamesTheModeInTheHeader(t *testing.T) {
 		}
 	}
 }
+
+func TestPortfolioLinksToTheResearchFeed(t *testing.T) {
+	f := newFixture(t)
+	wantIn(t, f.page("/portfolio"), `<a class="page-link" href="/feed">Research feed</a>`)
+}
