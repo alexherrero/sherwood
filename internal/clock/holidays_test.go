@@ -39,6 +39,9 @@ func TestTableFollowsTheExchangeRules(t *testing.T) {
 			want[d.Date+half(d.HalfDay)] = true
 		}
 	}
+	for _, d := range unscheduledClosures {
+		want[d+half(false)] = true
+	}
 	for _, k := range slices.Sorted(maps.Keys(want)) {
 		if !got[k] {
 			t.Errorf("the rules give %s, missing from the table", k)
@@ -49,6 +52,12 @@ func TestTableFollowsTheExchangeRules(t *testing.T) {
 			t.Errorf("the table lists %s, which the rules do not give", k)
 		}
 	}
+}
+
+// unscheduledClosures are the one-off closures no standing rule gives, each
+// announced by the exchange on its own: a national day of mourning, a storm.
+var unscheduledClosures = []string{
+	"2025-01-09", // National Day of Mourning for former President Carter
 }
 
 func half(h bool) string {

@@ -26,9 +26,23 @@ func utc(t *testing.T, s string) time.Time {
 	return d
 }
 
-// The full-day closures as published by NYSE Group on 23 December 2025,
-// typed in again here so a slip in the table cannot pass its own test.
+// The full-day closures as published by NYSE Group (2025 on 8 November 2024,
+// with 9 January 2025 added on 30 December 2024; 2026 and 2027 on 23
+// December 2025), typed in again here so a slip in the table cannot pass its
+// own test.
 var publishedClosures = map[string]string{
+	"2025-01-01": "New Year's Day",
+	"2025-01-09": "National Day of Mourning",
+	"2025-01-20": "Martin Luther King, Jr. Day",
+	"2025-02-17": "Washington's Birthday",
+	"2025-04-18": "Good Friday",
+	"2025-05-26": "Memorial Day",
+	"2025-06-19": "Juneteenth",
+	"2025-07-04": "Independence Day",
+	"2025-09-01": "Labor Day",
+	"2025-11-27": "Thanksgiving Day",
+	"2025-12-25": "Christmas Day",
+
 	"2026-01-01": "New Year's Day",
 	"2026-01-19": "Martin Luther King, Jr. Day",
 	"2026-02-16": "Washington's Birthday",
@@ -53,7 +67,7 @@ var publishedClosures = map[string]string{
 }
 
 // The published 1:00 p.m. early closes.
-var publishedHalfDays = []string{"2026-11-27", "2026-12-24", "2027-11-26"}
+var publishedHalfDays = []string{"2025-07-03", "2025-11-28", "2025-12-24", "2026-11-27", "2026-12-24", "2027-11-26"}
 
 func TestEasternIsNewYork(t *testing.T) {
 	if Eastern.String() != "America/New_York" {
@@ -96,9 +110,14 @@ func TestPublishedHalfDays(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: Session: %v", date, err)
 		}
-		// All three half days are in standard time (UTC-5).
-		wantOpen := utc(t, date+"T14:30:00Z")
-		wantClose := utc(t, date+"T18:00:00Z")
+		// 9:30 a.m. to 1:00 p.m. Eastern; 3 July is in daylight time, the
+		// rest in standard time.
+		offset := "05"
+		if date[5:7] == "07" {
+			offset = "04"
+		}
+		wantOpen := utc(t, date+"T09:30:00-"+offset+":00")
+		wantClose := utc(t, date+"T13:00:00-"+offset+":00")
 		if !s.HalfDay || s.Name == "" || !s.Open.Equal(wantOpen) || !s.Close.Equal(wantClose) {
 			t.Errorf("%s: Session = %+v; want half day %v to %v", date, s, wantOpen, wantClose)
 		}
@@ -106,7 +125,8 @@ func TestPublishedHalfDays(t *testing.T) {
 }
 
 // Every weekday not published as a closure or half day is a full session,
-// and the totals match the exchange's year: 251 sessions in each.
+// and the totals match the exchange's years: 250 sessions in 2025 (with the
+// day of mourning) and 251 in each of 2026 and 2027.
 func TestEveryOtherWeekdayIsARegularSession(t *testing.T) {
 	cal := NYSE()
 	half := map[string]bool{}
@@ -114,7 +134,7 @@ func TestEveryOtherWeekdayIsARegularSession(t *testing.T) {
 		half[d] = true
 	}
 	sessions := map[int]int{}
-	for d := day(t, "2026-01-01"); d.Year() <= 2027; d = d.AddDate(0, 0, 1) {
+	for d := day(t, "2025-01-01"); d.Year() <= 2027; d = d.AddDate(0, 0, 1) {
 		date := d.Format(DateLayout)
 		ok, err := cal.IsTradingDay(d)
 		if err != nil {
@@ -146,9 +166,9 @@ func TestEveryOtherWeekdayIsARegularSession(t *testing.T) {
 			t.Errorf("%s: session lasts %v, want %v", date, got, wantLen)
 		}
 	}
-	for _, y := range []int{2026, 2027} {
-		if sessions[y] != 251 {
-			t.Errorf("%d has %d sessions, want 251", y, sessions[y])
+	for y, want := range map[int]int{2025: 250, 2026: 251, 2027: 251} {
+		if sessions[y] != want {
+			t.Errorf("%d has %d sessions, want %d", y, sessions[y], want)
 		}
 	}
 }
@@ -156,6 +176,9 @@ func TestEveryOtherWeekdayIsARegularSession(t *testing.T) {
 func TestDaysThatLookLikeHolidaysButTrade(t *testing.T) {
 	cal := NYSE()
 	for _, date := range []string{
+		"2025-01-08", // the days either side of the day of mourning
+		"2025-01-10",
+		"2025-12-26", // federal offices closed by executive order; the exchange traded
 		"2026-07-02", // before Independence Day (observed Friday): no early close
 		"2027-07-02", // before Independence Day (observed Monday)
 		"2027-12-23", // before Christmas (observed Friday)
@@ -260,6 +283,9 @@ func TestNextAndPreviousTradingDay(t *testing.T) {
 		{"from a holiday", cal.NextTradingDay, "2026-11-26", "2026-11-27"},
 		{"over the July weekend", cal.NextTradingDay, "2027-07-02", "2027-07-06"},
 		{"back over New Year's Day into 2026", cal.PreviousTradingDay, "2027-01-04", "2026-12-31"},
+		{"back over New Year's Day into 2025", cal.PreviousTradingDay, "2026-01-02", "2025-12-31"},
+		{"over the day of mourning", cal.NextTradingDay, "2025-01-08", "2025-01-10"},
+		{"back over Christmas to its half day", cal.PreviousTradingDay, "2025-12-26", "2025-12-24"},
 		{"back over Independence Day", cal.PreviousTradingDay, "2027-07-06", "2027-07-02"},
 		{"back over Juneteenth", cal.PreviousTradingDay, "2027-06-21", "2027-06-17"},
 		{"back from a Sunday", cal.PreviousTradingDay, "2026-03-08", "2026-03-06"},
@@ -278,7 +304,7 @@ func TestNextAndPreviousTradingDay(t *testing.T) {
 
 func TestUncoveredYearsAreRefused(t *testing.T) {
 	cal := NYSE()
-	for _, date := range []string{"2025-12-31", "2028-01-03"} {
+	for _, date := range []string{"2024-12-31", "2028-01-03"} {
 		d := day(t, date)
 		if _, err := cal.IsTradingDay(d); !errors.Is(err, ErrNotCovered) {
 			t.Errorf("%s: IsTradingDay error = %v, want ErrNotCovered", date, err)
@@ -297,8 +323,8 @@ func TestUncoveredYearsAreRefused(t *testing.T) {
 	if _, err := cal.NextTradingDay(day(t, "2027-12-31")); !errors.Is(err, ErrNotCovered) {
 		t.Errorf("NextTradingDay(2027-12-31) error = %v, want ErrNotCovered", err)
 	}
-	if _, err := cal.PreviousTradingDay(day(t, "2026-01-02")); !errors.Is(err, ErrNotCovered) {
-		t.Errorf("PreviousTradingDay(2026-01-02) error = %v, want ErrNotCovered", err)
+	if _, err := cal.PreviousTradingDay(day(t, "2025-01-02")); !errors.Is(err, ErrNotCovered) {
+		t.Errorf("PreviousTradingDay(2025-01-02) error = %v, want ErrNotCovered", err)
 	}
 }
 
@@ -314,7 +340,7 @@ func TestCheckCoverage(t *testing.T) {
 		{"2027-12-01T04:59:59Z", true},  // still 30 November Eastern
 		{"2027-12-01T05:00:00Z", false}, // 1 December Eastern and 2028 is missing
 		{"2028-01-03T15:00:00Z", false}, // a year the table does not cover
-		{"2026-01-01T04:59:59Z", false}, // still 2025 Eastern
+		{"2025-01-01T04:59:59Z", false}, // still 2024 Eastern
 	}
 	for _, c := range cases {
 		err := cal.CheckCoverage(utc(t, c.at))
