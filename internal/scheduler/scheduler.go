@@ -484,17 +484,36 @@ func (s *Scheduler) sessionOn(date time.Time) (clock.Session, error) {
 
 // next returns the earliest time after now that a job falls due.
 func (s *Scheduler) next(jobs []Job, now time.Time) (time.Time, error) {
+	_, at, err := s.nextJob(jobs, now)
+	return at, err
+}
+
+// NextRun returns the name of the job that falls due first after now, and
+// when. Two jobs due at the same moment give the one registered first. With
+// no jobs registered, name is "" and at is zero. It reads only the calendar,
+// never the clock, so a caller passes its own clock's now.
+func (s *Scheduler) NextRun(now time.Time) (name string, at time.Time, err error) {
+	s.mu.Lock()
+	jobs := s.jobs
+	s.mu.Unlock()
+	j, at, err := s.nextJob(jobs, now)
+	return j.Name, at, err
+}
+
+// nextJob returns the job that falls due first after now, and when.
+func (s *Scheduler) nextJob(jobs []Job, now time.Time) (Job, time.Time, error) {
 	today := clock.DateOf(now)
 	open, err := s.cal.IsTradingDay(today)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("scheduler: %w", err)
+		return Job{}, time.Time{}, fmt.Errorf("scheduler: %w", err)
 	}
 	following, err := s.cal.NextTradingDay(today)
 	if err != nil {
-		return time.Time{}, fmt.Errorf("scheduler: next trading day: %w", err)
+		return Job{}, time.Time{}, fmt.Errorf("scheduler: next trading day: %w", err)
 	}
 	tomorrow := clock.DateOf(today.AddDate(0, 0, 1))
 	var best time.Time
+	var first Job
 	for _, j := range jobs {
 		at := atTime(following, j)
 		if t := atTime(today, j); open && t.After(now) {
@@ -502,7 +521,7 @@ func (s *Scheduler) next(jobs []Job, now time.Time) (time.Time, error) {
 		}
 		if j.Every > 0 {
 			if at, err = s.nextSlot(j.Every, today, open, following, now); err != nil {
-				return time.Time{}, err
+				return Job{}, time.Time{}, err
 			}
 		}
 		if j.EveryDay {
@@ -512,10 +531,10 @@ func (s *Scheduler) next(jobs []Job, now time.Time) (time.Time, error) {
 			}
 		}
 		if best.IsZero() || at.Before(best) {
-			best = at
+			best, first = at, j
 		}
 	}
-	return best, nil
+	return first, best, nil
 }
 
 // todaysSession returns now's session when now's date is a trading day, and

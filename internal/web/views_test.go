@@ -157,9 +157,9 @@ func (f *fixture) recordHoldings(asOf, cash string, hs ...holdings.Holding) {
 	}
 }
 
-// --- Today ---
+// --- Home ---
 
-func TestTodayBannerSaysTheModeInWords(t *testing.T) {
+func TestHomeBannerSaysTheModeInWords(t *testing.T) {
 	paper := newFixtureMode(t, config.ModePaper).page("/")
 	wantIn(t, paper,
 		`<section class="mode-banner mode-banner--paper" aria-label="Trading mode">`,
@@ -182,7 +182,7 @@ func TestTodayBannerSaysTheModeInWords(t *testing.T) {
 	wantNotIn(t, off, "orders you approve are placed with the broker")
 }
 
-func TestTodayWithNothingRecorded(t *testing.T) {
+func TestHomeWithNothingRecorded(t *testing.T) {
 	body := newFixture(t).page("/")
 	wantIn(t, body,
 		"Nothing is halted.",
@@ -195,31 +195,23 @@ func TestTodayWithNothingRecorded(t *testing.T) {
 	wantNotIn(t, body, "notice--halt", "/stop-switch/reset", "Last reset", `role="status"`)
 }
 
-func TestTodayShowsTheLastRunOfEachJob(t *testing.T) {
+// Home shows the latest after-close run, not every job's last run: the full
+// list moved to Activity's Jobs filter (activity_test.go).
+func TestHomeShowsTheLastAfterCloseRunNotEveryJob(t *testing.T) {
 	f := newFixture(t)
-	f.recordJob("close-job", "2026-11-12", "succeeded", "2026-11-12T21:30:00Z", "2026-11-12T21:31:00Z", "an older run")
-	f.recordJob("close-job", "2026-11-13", "failed", "2026-11-13T21:30:00Z", "2026-11-13T21:30:05Z", "the price source timed out")
+	f.recordJob("after-close", "2026-11-12", "succeeded", "2026-11-12T21:30:00Z", "2026-11-12T21:31:00Z", "an older run")
+	f.recordJob("after-close-retry-1", "2026-11-13", "failed", "2026-11-13T23:00:00Z", "2026-11-13T23:00:05Z", "the price source timed out")
+	f.recordJob("after-close", "2026-11-13", "skipped", "2026-11-13T21:30:00Z", "2026-11-13T21:30:05Z", "made-up skip")
 	f.recordJob("morning-job", "2026-11-16", "running", "2026-11-16T14:00:00Z", "", "")
-	f.recordJob("weekly-job", "2026-11-16", "skipped", "2026-11-16T14:05:00Z", "2026-11-16T14:05:00Z", "the market is closed")
 	body := f.page("/")
 	wantIn(t, body,
-		// close-job's newest run, with its outcome in words and the times in
-		// Eastern.
-		"close-job<span class=\"row-meta\">For Fri 13 Nov 2026. Started Fri 13 Nov 2026, 4:30 pm ET, finished Fri 13 Nov 2026, 4:30 pm ET.</span>",
+		`Last after-close, for Fri 13 Nov 2026: <span class="badge badge--blocked">Failed</span>`,
 		"the price source timed out",
-		`<span class="badge badge--blocked">Failed</span>`,
-		// A run still going has no finish.
-		"morning-job<span class=\"row-meta\">For Mon 16 Nov 2026. Started Mon 16 Nov 2026, 9:00 am ET.</span>",
-		`<span class="badge badge--hold">Running now</span>`,
-		`<span class="badge badge--hold">Skipped</span>`,
-		"the market is closed")
-	wantNotIn(t, body, "an older run", "Thu 12 Nov", "No job has run yet.")
-	if i, j := strings.Index(body, "close-job"), strings.Index(body, "weekly-job"); i < 0 || j < i {
-		t.Error("the jobs are not in name order")
-	}
+		`<a href="/activity?show=jobs">All jobs</a>`)
+	wantNotIn(t, body, "an older run", "made-up skip", "morning-job", "Scheduled jobs", "No job has run yet.")
 }
 
-func TestTodayShowsAHaltAndItsCause(t *testing.T) {
+func TestHomeShowsAHaltAndItsCause(t *testing.T) {
 	f := newFixture(t)
 	// A disagreement in the price record is not itself the halt: the
 	// after-close job throws the switch for it, with the evidence.

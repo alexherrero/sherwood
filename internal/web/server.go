@@ -104,6 +104,15 @@ type Config struct {
 	// start-up, so approved orders are sent to the broker. In live mode
 	// while it is false, Settings and Today say why.
 	LiveTrading bool
+	// Schedule says which job runs next, for Home's Up next card: the
+	// scheduler outside tests. Leave it nil and Home says the schedule is
+	// not known.
+	Schedule NextRunner
+}
+
+// NextRunner names the job that falls due first after now, and when.
+type NextRunner interface {
+	NextRun(now time.Time) (name string, at time.Time, err error)
 }
 
 // Server is the phone app's HTTP server.
@@ -124,6 +133,7 @@ type Server struct {
 	brokerHealthy func(context.Context) bool
 	orders        OrderCanceller
 	liveTrading   bool
+	schedule      NextRunner
 	feedToken     secret.Secret
 	// machine holds the mux patterns registered with HandleMachine.
 	machine map[string]bool
@@ -179,6 +189,7 @@ func New(cfg Config) (*Server, error) {
 		brokerHealthy: cfg.BrokerHealthy,
 		orders:        cfg.Orders,
 		liveTrading:   cfg.LiveTrading,
+		schedule:      cfg.Schedule,
 		feedToken:     cfg.FeedToken,
 		machine:       map[string]bool{},
 		mux:           http.NewServeMux(),

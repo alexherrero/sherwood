@@ -81,6 +81,8 @@ type approvalCard struct {
 	// Value is what the order is worth at its limit, or at the last close
 	// for a sell; "" when there is no close to value it at.
 	Value string
+	// Amount is the value alone, for Home's short rows; "" when unknown.
+	Amount string
 	// Session is the order's trading day, and Deadline when an approval has
 	// to land by. Late is true once that time has passed.
 	Session  string
@@ -186,13 +188,16 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 	switch {
 	case o.Type == orders.DayLimitBuy && o.Price != nil:
 		c.Price = "Day limit " + dollars(o.Price.Money())
-		c.Value = cents(o.Price.Mul(o.Quantity)) + " at the limit"
+		c.Amount = cents(o.Price.Mul(o.Quantity))
+		c.Value = c.Amount + " at the limit"
 	case o.Type == orders.Stop && o.Price != nil:
 		c.Price = "Stop at " + dollars(o.Price.Money())
-		c.Value = cents(o.Price.Mul(o.Quantity)) + " at the stop"
+		c.Amount = cents(o.Price.Mul(o.Quantity))
+		c.Value = c.Amount + " at the stop"
 	default:
 		c.Price = "At the open"
 		if last, ok := snap.LastCloses[o.Symbol]; ok {
+			c.Amount = "about " + cents(last.Mul(o.Quantity))
 			c.Value = "About " + cents(last.Mul(o.Quantity)) + " at the last close of " + dollars(last.Money())
 		}
 	}

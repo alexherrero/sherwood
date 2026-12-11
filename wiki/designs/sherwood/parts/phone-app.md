@@ -19,7 +19,7 @@ estimated_scope: M
 
 ## Scope
 
-This part puts sherwood on your phone. The Go application serves an installable web app (manifest, icon, a service worker that caches only the shell) through Tailscale Serve, with the port bound to the host's loopback. It checks the Serve identity header against the allowed login, guards every change with an anti-forgery token, and supports the approval-device allowlist. It ships the Today and Portfolio views and the web push channel. The broker helper gains its one-time login command and two read-only calls, holdings and cash, so your holdings can be imported read-only.
+This part puts sherwood on your phone. The Go application serves an installable web app (manifest, icon, a service worker that caches only the shell) through Tailscale Serve, with the port bound to the host's loopback. It checks the Serve identity header against the allowed login, guards every change with an anti-forgery token, and supports the approval-device allowlist. It ships the Today (now Home) and Portfolio views and the web push channel. The broker helper gains its one-time login command and two read-only calls, holdings and cash, so your holdings can be imported read-only.
 
 ## Dependencies
 

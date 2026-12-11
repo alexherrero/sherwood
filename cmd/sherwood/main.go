@@ -298,6 +298,7 @@ func run(ctx context.Context, e env) (err error) {
 		FeedToken:       settings.FeedToken,
 		Orders:          canceller,
 		LiveTrading:     tr.live,
+		Schedule:        sched,
 	})
 	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)

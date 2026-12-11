@@ -13,9 +13,9 @@ Your phone only ever gets a few fixed words, never a stock, an amount or a reaso
 | Notification | What it means | Where to look |
 |---|---|---|
 | Trading halted | The stop switch is on. | [Halts and their reset](#halts-and-their-reset) |
-| A scheduled job failed | A job's run ended in an error. You get one for each job and date, however many times it is retried, and the after-close job and its two retries count as one. | Today, under the job's last run, which says what went wrong |
-| Scheduled jobs ran late | Sherwood was not running when some jobs were due, so it is making them up now. You get one for each start that finds runs to make up, but not on the very first start of a new database. | Today, to see the made-up runs finish |
-| The nightly backup failed | Last night's backup was not made, or the copy failed its check. You get one per night. | Today, under the backup job, then [Restoring a backup](#restoring-a-backup) if you need one |
+| A scheduled job failed | A job's run ended in an error. You get one for each job and date, however many times it is retried, and the after-close job and its two retries count as one. | Activity's Jobs list, under the job's run, which says what went wrong |
+| Scheduled jobs ran late | Sherwood was not running when some jobs were due, so it is making them up now. You get one for each start that finds runs to make up, but not on the very first start of a new database. | Activity's Jobs list, to see the made-up runs finish |
+| The nightly backup failed | Last night's backup was not made, or the copy failed its check. You get one per night. | Activity's Jobs list, under the backup job, then [Restoring a backup](#restoring-a-backup) if you need one |
 | Broker login needed | The broker session has expired or the broker refused it. You get one for each stretch of refused calls, not one per call. | [Logging in again](#logging-in-again) |
 
 In paper mode nothing calls the broker on a schedule, so the broker login notification arrives only in live mode. When live trading is on and the session lapses, expect three notifications close together: "Trading halted", "Broker login needed", and one "A scheduled job failed" for the day's checks.
@@ -26,7 +26,7 @@ In paper mode nothing calls the broker on a schedule, so the broker login notifi
 
 A halt turns the stop switch on. While it is on, sherwood sends no buys and no ordinary sells to the broker. Protective stops are still placed and raised, because they only ever cut a loss. The rules still run after the close and record their signals, so nothing is lost while you look into it. Orders that were approved but not sent while the switch was on expire at that evening's after-close run; they are never sent late.
 
-The switch comes on in one of two ways: you press **Stop all trading** on the Today view, or sherwood throws it itself when something is in doubt. Either way you get one "Trading halted" notification, and Today lists every active halt with its cause, what sherwood saw, and when.
+The switch comes on in one of two ways: you press **Stop all trading** on Home, or sherwood throws it itself when something is in doubt. Either way you get one "Trading halted" notification, and Home lists every active halt with its cause, what sherwood saw, and when.
 
 When you press **Stop all trading**, sherwood also clears the way for nothing to buy:
 
@@ -35,7 +35,7 @@ When you press **Stop all trading**, sherwood also clears the way for nothing to
 - Sells waiting for approval are left alone. Nothing is sent while the switch is on, and they expire with their trading day.
 - Resting protective stops stay in place, so your holdings stay protected.
 
-While the switch is on, Today shows a **Protective stops** card. Tick its box and press **Cancel protective stops too** only if you mean to leave every holding without a stop. This second, separate confirmation cancels each resting stop at the broker, sets aside any stop not yet sent, and adds a halt of its own (`stops_cancelled`), so the 09:35 send places no new stop until you reset the switch. When you reset, the next 09:35 send puts a stop back on every holding.
+While the switch is on, Home shows a **Protective stops** card. Tick its box and press **Cancel protective stops too** only if you mean to leave every holding without a stop. This second, separate confirmation cancels each resting stop at the broker, sets aside any stop not yet sent, and adds a halt of its own (`stops_cancelled`), so the 09:35 send places no new stop until you reset the switch. When you reset, the next 09:35 send puts a stop back on every holding.
 
 In paper mode the cancellations go to sherwood's own paper book. In live mode they go to the broker, but only once live trading is on. In live mode before then (see [Run the first live session](../how-to/run-the-first-live-session)), sherwood has no broker connection to cancel through: it declines the waiting buys and tells you to cancel any open orders in the broker's own app.
 
@@ -45,10 +45,10 @@ The same failure seen again while the switch is already on is recorded only once
 
 ### What each cause means and what to check
 
-| Today says | Cause | What to check before you reset |
+| Home says | Cause | What to check before you reset |
 |---|---|---|
 | You pressed Stop all trading | `operator` | Nothing more than why you pressed it. The halt names the device you pressed it from. |
-| The broker failed | `broker_error` | Live mode only. Read the details on Today. If they start "The broker session has expired or was refused", follow [Logging in again](#logging-in-again). Otherwise run `docker logs sherwood` and look for `broker helper failed` or the failed call: the helper crashed or would not start, the network or the broker failed, or the broker answered in a shape the helper does not know. A broker answer listing two open orders under one of sherwood's references halts here too, because that order may have been sent twice: check the broker's app for a duplicate before anything else. An order the broker refused when it was sent halts with this cause as well, and Activity's order list shows it as rejected with the broker's reason. Fix the helper or wait out the outage, then reset. Sherwood never retries a broker call. |
+| The broker failed | `broker_error` | Live mode only. Read the details on Home. If they start "The broker session has expired or was refused", follow [Logging in again](#logging-in-again). Otherwise run `docker logs sherwood` and look for `broker helper failed` or the failed call: the helper crashed or would not start, the network or the broker failed, or the broker answered in a shape the helper does not know. A broker answer listing two open orders under one of sherwood's references halts here too, because that order may have been sent twice: check the broker's app for a duplicate before anything else. An order the broker refused when it was sent halts with this cause as well, and Activity's order list shows it as rejected with the broker's reason. Fix the helper or wait out the outage, then reset. Sherwood never retries a broker call. |
 | The price sources disagree on a stock you hold | `price_disagreement` | The details name each stock and both sources' prices for that date. Look the close up somewhere you trust. The rules made no signal for that stock that day, and the next trading day's prices are checked again from scratch. |
 | An order was asked to make a change that is not allowed | `illegal_transition` | This is a bug in sherwood, not something at the broker. The details name the order and the change it was asked to make. Leave the switch on, keep the log, and get the bug fixed before you reset. |
 | An order's state at the broker is unknown | `unknown_order` | Sherwood sent an order, or a cancellation, and cannot tell what the broker did with it. That happens when the call failed or timed out, when the answer was about another order, when the broker answered with a status sherwood does not expect, or when it reported a fill sherwood cannot record (no price, more shares than ordered, or "filled" for only part of the order). A failed cancel of a resting stop, and a failed lookup of an unknown order during reconciliation, land here too. The order shows as unknown in Activity's order list. Look it up in the broker's own app, and never place a replacement by hand until you know what happened to the first one. The next reconciliation, or the next 15-minute check in live mode, looks it up once and settles it. Reset once Activity shows it settled. |
@@ -60,12 +60,12 @@ The same failure seen again while the switch is already on is recorded only once
 
 Reset the switch only once you understand every active halt. Resetting clears all of them at once.
 
-1. Open Today on one of your approval devices, the devices named in `approval_devices`. Any other device sees the page but gets "Only an approval device can do this" when it tries to reset.
+1. Open Home on one of your approval devices, the devices named in `approval_devices`. Any other device sees the page but gets "Only an approval device can do this" when it tries to reset.
 2. Read every halt listed on the card.
 3. Write why you are resetting it in the reason box, in 500 characters or fewer, and press **Reset**. The reason is kept with the reset, together with the device's address, and is never written to the log.
-4. Today then says "The stop switch is reset." and shows your reason under the last reset.
+4. Home then says "The stop switch is reset." and shows your reason under the last reset.
 
-A reset can be refused, and Today says which way:
+A reset can be refused, and Home says which way:
 
 - **No reason.** The reason box is required. Write one and try again.
 - **Trading halted again after this page was loaded.** A new halt arrived while you were reading. Sherwood never clears a halt you have not seen, so it refused the reset. Read the newest halt, which is now on the page, and reset again if you are still sure.
@@ -141,7 +141,7 @@ You record them by hand, with the prices the broker's app shows:
 
 ### When you see a reconciliation halt
 
-1. Read the details on Today. They name the stock, the order or the amount that differs.
+1. Read the details on Home. They name the stock, the order or the amount that differs.
 2. Compare them with the broker's own app (in live mode) or with Activity's order list and the holdings sherwood shows (in paper mode). Check for an order that filled while sherwood was down, a fill the broker reported late, a transfer, a dividend paid as cash, fees on a sell, or a corporate action such as a split.
 3. If the broker is right, record its holdings and cash with `docker exec -it sherwood sherwood import-holdings`, as in [Log in to the broker on the NAS](../how-to/log-in-to-the-broker-on-the-nas). That reads the broker, records a new snapshot of your holdings and cash, and changes no order. Re-import only once you understand the difference; an import hides it for good. In paper mode there is no broker to read, so look for the cause in the details instead: most often a holdings import that landed after the close.
 4. If you cannot explain the difference, leave the switch on. Trading waits; your holdings stay protected by their resting stops.
@@ -149,7 +149,7 @@ You record them by hand, with the prices the broker's app shows:
 
 ## The live jobs and the 15-minute checks
 
-Once live trading is on, sherwood runs these jobs on every trading day, all in US Eastern time. Today shows each one's last run.
+Once live trading is on, sherwood runs these jobs on every trading day, all in US Eastern time. Activity's Jobs list shows each one's runs.
 
 | Job | When | What it does |
 |---|---|---|
@@ -167,7 +167,7 @@ While the broker helper is down or the session has lapsed, sherwood treats the b
 
 ## Logging in again
 
-The broker decides how long a session lasts, about a day, and sherwood never logs in on its own. When the session expires or the broker refuses it, every broker call fails the same way until you log in again. You get "Trading halted", one "Broker login needed", and one "A scheduled job failed" for the day's checks. Today's halt says "The broker session has expired or was refused: log in again with the broker helper's login command on the NAS, then reset the switch." Your resting stops stay at the broker meanwhile, but no new or raised stop goes out until the session works.
+The broker decides how long a session lasts, about a day, and sherwood never logs in on its own. When the session expires or the broker refuses it, every broker call fails the same way until you log in again. You get "Trading halted", one "Broker login needed", and one "A scheduled job failed" for the day's checks. Home's halt says "The broker session has expired or was refused: log in again with the broker helper's login command on the NAS, then reset the switch." Your resting stops stay at the broker meanwhile, but no new or raised stop goes out until the session works.
 
 1. Log in again from a shell on the NAS, as in [Log in to the broker on the NAS](../how-to/log-in-to-the-broker-on-the-nas#1-log-in):
 
@@ -179,7 +179,7 @@ The broker decides how long a session lasts, about a day, and sherwood never log
 
 2. You don't need to restart sherwood. The next broker call uses the new session.
 3. Reset the switch with a reason such as "Logged in again after the session expired".
-4. Watch the next 15-minute slot on Today: both checks should succeed. If the halt came before 09:35 and the send failed, the day's approved buys expire that evening, as every unsent approval does.
+4. Watch the next 15-minute slot in Activity's Jobs list: both checks should succeed. If the halt came before 09:35 and the send failed, the day's approved buys expire that evening, as every unsent approval does.
 
 If the session lapses every day, plan to log in each morning before 09:00.
 
@@ -231,7 +231,7 @@ To restore:
    You should see `database ready`, then `sherwood started`. If the image is newer than the copy, `database ready` reports the migrations it applied to bring the copy up to date, which is expected.
 
 6. If you are in live mode, press **Stop all trading** as soon as the app answers, then follow [Restoring in live mode](#restoring-in-live-mode).
-7. On Today, check that the made-up job runs finish and the halts listed are the ones you expect. Once you are happy, you can delete the `.before-restore` files.
+7. In Activity's Jobs list, check that the made-up job runs finish, and on Home that the halts listed are the ones you expect. Once you are happy, you can delete the `.before-restore` files.
 
 ### Restoring in live mode
 
@@ -291,16 +291,16 @@ Go back to paper when live trading is not behaving as you expect and you want sh
 
 Orders resting at the broker stay there when you switch. Paper mode builds no broker connection, so sherwood can neither see nor cancel them, and a protective stop left behind could still sell real shares without sherwood knowing. Cancel them while live trading is still on:
 
-1. On Today, from an approval device, press **Stop all trading**. That declines every buy waiting for approval and cancels every open buy at the broker.
+1. On Home, from an approval device, press **Stop all trading**. That declines every buy waiting for approval and cancels every open buy at the broker.
 2. On the **Protective stops** card, tick the box and press **Cancel protective stops too**. That cancels every resting stop at the broker.
-3. Check the broker's app: no order sherwood placed should still be open. Cancel any that is, and check Today for an `unknown_order` halt, which means a cancellation was not confirmed.
+3. Check the broker's app: no order sherwood placed should still be open. Cancel any that is, and check Home for an `unknown_order` halt, which means a cancellation was not confirmed.
 4. Set `mode: paper` in the settings file on the NAS, and restart:
 
    ```sh
    docker compose restart sherwood
    ```
 
-5. Check the log for `sherwood started` with `"mode":"paper"`, and Today for the Paper banner. The live jobs and checks no longer run.
+5. Check the log for `sherwood started` with `"mode":"paper"`, and Home for the PAPER pill in the header. The live jobs and checks no longer run.
 6. Reset the switch with a reason such as "Back to paper mode". In paper mode the next 09:35 send places paper stops in the paper book, not at the broker.
 
 If sherwood can't start in live mode, or live trading was never on, the stop switch can't cancel at the broker: cancel every open order in the broker's app before you switch instead.
