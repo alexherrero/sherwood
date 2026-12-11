@@ -573,3 +573,44 @@ func TestNewRefusesMissingParts(t *testing.T) {
 		t.Errorf("catch-up days = %d, want %d", s.catchUp, DefaultCatchUpDays)
 	}
 }
+
+func TestNextRunNamesTheJobDueFirst(t *testing.T) {
+	st := openStore(t)
+	clk := clock.NewFake(et(2026, 11, 20, 22, 0))
+	rec := &recorder{}
+	r := newRig(t, st, clk, Config{CatchUpDays: 1},
+		rec.job("reconcile", 9, 0), rec.job("after-close", 16, 30))
+
+	for _, tc := range []struct {
+		name string
+		now  time.Time
+		job  string
+		at   time.Time
+	}{
+		// Friday after the close: the weekend is skipped.
+		{"Friday night", et(2026, 11, 20, 22, 0), "reconcile", et(2026, 11, 23, 9, 0)},
+		// Monday between the two jobs.
+		{"Monday midday", et(2026, 11, 23, 12, 0), "after-close", et(2026, 11, 23, 16, 30)},
+		// The day before Thanksgiving, after the close: the holiday is skipped.
+		{"before a holiday", et(2026, 11, 25, 17, 0), "reconcile", et(2026, 11, 27, 9, 0)},
+		// On the holiday itself.
+		{"on the holiday", et(2026, 11, 26, 10, 0), "reconcile", et(2026, 11, 27, 9, 0)},
+	} {
+		job, at, err := r.s.NextRun(tc.now)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if job != tc.job || !at.Equal(tc.at) {
+			t.Errorf("%s: next is %s at %s, want %s at %s", tc.name, job, at, tc.job, tc.at)
+		}
+	}
+}
+
+func TestNextRunWithNoJobs(t *testing.T) {
+	st := openStore(t)
+	r := newRig(t, st, clock.NewFake(et(2026, 11, 20, 22, 0)), Config{})
+	job, at, err := r.s.NextRun(et(2026, 11, 20, 22, 0))
+	if err != nil || job != "" || !at.IsZero() {
+		t.Errorf("NextRun with no jobs = %q, %s, %v", job, at, err)
+	}
+}
