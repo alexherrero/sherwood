@@ -316,7 +316,7 @@ func TestAnApprovalAfterExpiryIsRefused(t *testing.T) {
 		t.Error("approving an expired order threw the stop switch")
 	}
 	// Orders shows what happened.
-	wantIn(t, f.page("/orders"), "Waiting for approval to Declined, by expiry",
+	wantIn(t, f.page("/activity?show=orders"), "Waiting for approval to Declined, by expiry",
 		"It was not approved by the end of its trading day, 2026-11-17.")
 }
 
@@ -350,7 +350,7 @@ func TestAnApprovedOrderNeverSentExpires(t *testing.T) {
 	if got := f.order(o.ID); got.State != orders.Expired {
 		t.Fatalf("state %s, want expired", got.State)
 	}
-	wantIn(t, f.page("/orders"), "Waiting for approval to Approved, by you", "Approved to Expired, by expiry")
+	wantIn(t, f.page("/activity?show=orders"), "Waiting for approval to Approved, by you", "Approved to Expired, by expiry")
 }
 
 func TestAnUnknownOrderIsNotChanged(t *testing.T) {
@@ -418,7 +418,7 @@ func TestTodayLinksToWaitingApprovals(t *testing.T) {
 
 func TestOrdersListsEachOrderWithItsHistoryAndFills(t *testing.T) {
 	f := newFixture(t)
-	wantIn(t, f.page("/orders"), "No orders yet.")
+	wantIn(t, f.page("/activity?show=orders"), "No orders yet.")
 
 	o := f.propose(signals.KindBuy, "AAA", "1500", "12.35", orders.Approved, orders.Submitted, orders.Accepted)
 	ctx := context.Background()
@@ -433,7 +433,7 @@ func TestOrdersListsEachOrderWithItsHistoryAndFills(t *testing.T) {
 	}
 	f.propose(signals.KindTrim, "BBB", "4", "")
 
-	body := f.page("/orders")
+	body := f.page("/activity?show=orders")
 	wantIn(t, body,
 		"Tue 17 Nov 2026", "AAA", "BBB", "Partly filled", "Waiting for approval",
 		"Day limit $12.35", "1500",

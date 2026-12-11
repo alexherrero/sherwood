@@ -47,6 +47,8 @@ type jobView struct {
 	// Started and Finished are when it ran; Finished is "" while running.
 	Started  string
 	Finished string
+	// At is when it started, as a time only when that was on its trading date.
+	At string
 	// Detail is what went wrong or what the run did, as the job recorded it.
 	Detail string
 }
@@ -172,7 +174,7 @@ func jobRow(name, date, outcome, started string, finished sql.NullString, detail
 	if err != nil {
 		return jobView{}, fmt.Errorf("web: job %s start: %w", name, err)
 	}
-	v := jobView{Name: name, Date: day(on), Outcome: o.words, Badge: o.badge, Started: when(st), Detail: detail}
+	v := jobView{Name: name, Date: day(on), Outcome: o.words, Badge: o.badge, Started: when(st), At: whenOn(st, on), Detail: detail}
 	if finished.Valid {
 		ft, err := store.ParseTime(finished.String)
 		if err != nil {
