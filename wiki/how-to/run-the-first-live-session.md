@@ -101,7 +101,7 @@ The `reconcile` job compares holdings, cash and open orders with the broker. On 
 
 The `send-orders` job sends the approved orders and places the protective stops.
 
-- On the Orders view, each approved order is accepted, or filled at once with the broker's price.
+- In Activity, under Orders, each approved order is accepted, or filled at once with the broker's price.
 - Each holding with a stop rule has one resting stop.
 - The broker's app shows the same orders, and no others.
 - No "Trading halted" notification arrived. If one did, read the halt on Today and turn to the [runbook](../operational/runbook#halts-and-their-reset).

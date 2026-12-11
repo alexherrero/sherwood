@@ -1,0 +1,108 @@
+package web
+
+import (
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/signals"
+)
+
+// Every symbol and amount below is made up.
+
+var (
+	navRE     = regexp.MustCompile(`(?s)<nav class="views" aria-label="Views">.*?</nav>`)
+	navLinkRE = regexp.MustCompile(`(?s)<a href="([^"]*)"[^>]*>(.*?)</a>`)
+	labelRE   = regexp.MustCompile(`<span class="views-label">([^<]*)</span>`)
+)
+
+// navOf returns the page's navigation bar.
+func navOf(t *testing.T, path, body string) string {
+	t.Helper()
+	nav := navRE.FindString(body)
+	if nav == "" {
+		t.Fatalf("%s has no navigation bar", path)
+	}
+	return nav
+}
+
+func TestEveryPageHasTheFiveTabsInOrder(t *testing.T) {
+	f := newFixture(t)
+	want := []struct{ path, label string }{
+		{"/", "Home"}, {"/approvals", "Approve"}, {"/portfolio", "Portfolio"},
+		{"/activity", "Activity"}, {"/settings", "Settings"},
+	}
+	for _, v := range views {
+		nav := navOf(t, v.path, f.page(v.path))
+		links := navLinkRE.FindAllStringSubmatch(nav, -1)
+		if len(links) != len(want) {
+			t.Fatalf("%s's navigation has %d links, want %d", v.path, len(links), len(want))
+		}
+		for i, l := range links {
+			label := labelRE.FindStringSubmatch(l[2])
+			if l[1] != want[i].path || label == nil || label[1] != want[i].label {
+				t.Errorf("%s: tab %d is %s %q, want %s %q", v.path, i+1, l[1], label, want[i].path, want[i].label)
+			}
+			// The icon is decoration: the label names the tab.
+			if !strings.Contains(l[2], `<svg class="views-svg" aria-hidden="true" focusable="false"`) {
+				t.Errorf("%s: tab %s has no hidden icon", v.path, l[1])
+			}
+		}
+		// Feed and Orders are no longer tabs.
+		wantNotIn(t, nav, `href="/feed"`, `href="/orders"`)
+	}
+}
+
+func TestTheFeedSitsUnderPortfolio(t *testing.T) {
+	f := newFixture(t)
+	nav := navOf(t, "/feed", f.page("/feed"))
+	wantIn(t, nav, `<a href="/portfolio" aria-current="page">`)
+}
+
+func TestTheApproveTabCountsWaitingOrders(t *testing.T) {
+	f := newFixture(t)
+	for _, v := range views {
+		nav := navOf(t, v.path, f.page(v.path))
+		wantIn(t, nav, `<a href="/approvals"`)
+		wantNotIn(t, nav, "views-badge", "waiting")
+	}
+
+	f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	f.propose(signals.KindBuy, "BBB", "5", "20.00")
+	for _, v := range views {
+		nav := navOf(t, v.path, f.page(v.path))
+		wantIn(t, nav, `aria-label="Approve, 2 waiting"`, `<span class="views-badge" aria-hidden="true">2</span>`)
+	}
+	// On the Approve tab itself the badge stays, beside the current mark.
+	wantIn(t, navOf(t, "/approvals", f.page("/approvals")),
+		`<a href="/approvals" aria-current="page" aria-label="Approve, 2 waiting">`)
+}
+
+func TestEveryPageNamesTheModeInTheHeader(t *testing.T) {
+	for _, tc := range []struct {
+		mode      config.Mode
+		word, not string
+	}{
+		{config.ModePaper, `<span class="mode-pill mode-pill--paper">PAPER</span>`, ">LIVE<"},
+		{config.ModeLive, `<span class="mode-pill mode-pill--live">LIVE</span>`, ">PAPER<"},
+	} {
+		f := newFixtureMode(t, tc.mode)
+		for _, v := range views {
+			w := f.do(req{method: http.MethodGet, path: v.path})
+			if w.Code != http.StatusOK {
+				t.Fatalf("%s mode: GET %s = %d", tc.mode, v.path, w.Code)
+			}
+			body := w.Body.String()
+			header := body[strings.Index(body, `<header class="bar">`):strings.Index(body, "</header>")]
+			wantIn(t, header, tc.word)
+			wantNotIn(t, header, tc.not, "Personal investing")
+		}
+	}
+}
+
+func TestPortfolioLinksToTheResearchFeed(t *testing.T) {
+	f := newFixture(t)
+	wantIn(t, f.page("/portfolio"), `<a class="page-link" href="/feed">Research feed</a>`)
+}

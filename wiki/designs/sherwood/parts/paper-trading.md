@@ -19,7 +19,7 @@ estimated_scope: L
 
 ## Scope
 
-This part lets sherwood trade on paper, with every safety rail in place. It adds the order record and its state machine with an append-only history, the idempotency key with its unique constraint, and the mandatory risk check with every limit in the design. It adds the paper broker adapter and its fill model, the execution layer and its send windows, the protective-sell path, and the Approvals and Orders views. It adds the stop switch, the automatic halts and their reset, tightening limits from the app, reconciliation, notifications for waiting buys and halts, and the nightly checked backup.
+This part lets sherwood trade on paper, with every safety rail in place. It adds the order record and its state machine with an append-only history, the idempotency key with its unique constraint, and the mandatory risk check with every limit in the design. It adds the paper broker adapter and its fill model, the execution layer and its send windows, the protective-sell path, and the Approvals and Orders views (the Orders view is now part of Activity). It adds the stop switch, the automatic halts and their reset, tightening limits from the app, reconciliation, notifications for waiting buys and halts, and the nightly checked backup.
 
 ## Dependencies
 

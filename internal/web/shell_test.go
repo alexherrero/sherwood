@@ -287,14 +287,15 @@ func TestEveryViewRendersInTheLayout(t *testing.T) {
 		if v.content == "placeholder" && !strings.Contains(body, "Not built yet.") {
 			t.Errorf("%s does not say it isn't built yet", v.path)
 		}
-		// Every view links to all six, and marks only itself as current.
-		for _, n := range views {
+		// Every view links to the five tabs, and marks only its own tab as
+		// current: its own path, or the tab it sits under.
+		for _, n := range tabs {
 			if !strings.Contains(body, `<a href="`+n.path+`"`) {
 				t.Errorf("%s has no link to %s", v.path, n.path)
 			}
 		}
 		cur := currentRE.FindAllStringSubmatch(body, -1)
-		if len(cur) != 1 || cur[0][1] != v.path {
+		if len(cur) != 1 || cur[0][1] != v.tabOf() {
 			t.Errorf("%s marks %v as current", v.path, cur)
 		}
 		// The CSP forbids inline script and style, so the page has none.
