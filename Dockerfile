@@ -50,7 +50,7 @@ RUN PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 \
 # manager and no pip. Nothing is ever run inside the container but sherwood
 # and its broker helper (`docker exec ... sherwood ...` and
 # `docker exec ... python3 -m brokerhelper ...` both still work).
-FROM gcr.io/distroless/python3-debian13@sha256:7fa0d47901299aa0017c9ef24b8306f72567889977242dce2316b5cb81a06a1f
+FROM gcr.io/distroless/python3-debian13@sha256:60f43344eca65b633376f99f3113aed332f18d2413c86338c0e5c05ae24a852b
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
