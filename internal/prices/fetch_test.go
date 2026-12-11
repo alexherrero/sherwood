@@ -395,6 +395,76 @@ func TestHistoryWindow(t *testing.T) {
 	}
 }
 
+// A history window reaching back into a year the calendar does not cover
+// starts on 1 January of its first covered year instead, so the trading
+// date's check is not lost to history bars the calendar cannot judge. This
+// is how every after-close run skipped in December 2026, when 460 days of
+// history reached 2025 and the table started at 2026.
+func TestHistoryWindowStopsAtTheCalendarsFirstYear(t *testing.T) {
+	h := newHarness(t)
+	first, _ := clock.NYSE().Years()
+	h.f.HistoryDays = 460 // from 2026-01-07, reaches back to 2024-10-04
+	if first != 2025 {
+		t.Fatalf("this test assumes the table starts in 2025, not %d", first)
+	}
+	h.both(aapl)
+	// The source has history on both sides of 1 January 2025. 2024's bars
+	// are real sessions, but the calendar cannot vouch for them.
+	h.primary.Add(
+		pricestest.Bar("AAPL", "2024-12-31", "80.00", "81.00", "79.00", "80.50", 10),
+		pricestest.Bar("AAPL", "2025-01-02", "81.00", "82.00", "80.00", "81.50", 10),
+		pricestest.Bar("AAPL", "2025-12-31", "90.00", "95.00", "89.00", "94.00", 10),
+	)
+	d, err := h.f.FetchDay(context.Background(), at(t, "2026-01-07", 0, 0), prices.Stocks{Watched: []string{"AAPL"}}, tolerance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := checkOf(t, d, "AAPL"); c.Outcome != prices.Agreed || !d.Usable || d.Detail != "" {
+		t.Fatalf("AAPL = %+v, day usable %v: %s", c, d.Usable, d.Detail)
+	}
+	if got := h.usable(t, "2026-01-07"); !slices.Equal(got, []string{"AAPL 103.00"}) {
+		t.Errorf("usable = %v", got)
+	}
+	if c := h.primary.Calls()[0]; c.From != "2025-01-01" || c.To != "2026-01-07" {
+		t.Errorf("primary asked for %+v, want 2025-01-01 to 2026-01-07", c)
+	}
+	hist, err := prices.History(context.Background(), h.store.Reader(), "primary", "AAPL", at(t, "2024-01-01", 0, 0), at(t, "2026-01-07", 0, 0))
+	var dates []string
+	for _, b := range hist {
+		dates = append(dates, b.DateString())
+	}
+	if err != nil || !slices.Equal(dates, []string{"2025-01-02", "2025-12-31", "2026-01-07"}) {
+		t.Errorf("stored history = %v, %v", dates, err)
+	}
+	if !strings.Contains(h.logs.String(), "price history starts at the exchange calendar's first year") {
+		t.Errorf("the shortened window was not logged:\n%s", h.logs.String())
+	}
+}
+
+// A calendar that starts later than the window shortens it the same way: the
+// rule follows the calendar's own years, not 2025.
+func TestHistoryWindowFollowsTheCalendarsYears(t *testing.T) {
+	h := newHarness(t)
+	cal, err := clock.NewCalendar(2026, 2026, []clock.Day{{Date: "2026-01-01", Name: "New Year's Day"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.f.Calendar = cal
+	h.f.HistoryDays = 10
+	h.both(aapl)
+	h.primary.Add(pricestest.Bar("AAPL", "2025-12-31", "90.00", "95.00", "89.00", "94.00", 10))
+	d, err := h.f.FetchDay(context.Background(), at(t, "2026-01-07", 0, 0), prices.Stocks{Watched: []string{"AAPL"}}, tolerance)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !d.Usable || checkOf(t, d, "AAPL").Outcome != prices.Agreed {
+		t.Fatalf("day = %+v", d)
+	}
+	if c := h.primary.Calls()[0]; c.From != "2026-01-01" {
+		t.Errorf("primary asked from %s, want 2026-01-01", c.From)
+	}
+}
+
 func TestSameSourceTwiceRefused(t *testing.T) {
 	h := newHarness(t)
 	h.f.Check = pricestest.New("primary")

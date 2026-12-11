@@ -110,6 +110,10 @@ type Fetcher struct {
 	// from the primary source as well, so the stored history is split-adjusted
 	// as of the trading date. Zero fetches only the date itself. It costs no
 	// extra requests: each stock is one request to each source either way.
+	// The window never starts before the calendar's first covered year:
+	// FetchDay starts it on 1 January of that year instead, because a bar the
+	// calendar cannot check is refused, and one such bar would make the stock
+	// missing on a date whose own bar is fine.
 	HistoryDays int
 }
 
@@ -154,11 +158,13 @@ func (f *Fetcher) FetchDay(ctx context.Context, date time.Time, stocks Stocks, t
 		return nil, fmt.Errorf("prices: the primary and cross-check sources are both %q", pName)
 	}
 
+	from := f.historyStart(ctx, date)
+
 	day := &Day{Date: date, PrimarySource: pName, CheckSource: cName, Tolerance: tolerance.String(), Usable: true}
 	var keep []storedBar
 	var missing []string
 	for _, sym := range symbols {
-		pBars, pBar, pErr := f.fetch(ctx, f.Primary, sym, date.AddDate(0, 0, -f.HistoryDays), date)
+		pBars, pBar, pErr := f.fetch(ctx, f.Primary, sym, from, date)
 		_, cBar, cErr := f.fetch(ctx, f.Check, sym, date, date)
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -203,6 +209,30 @@ func (f *Fetcher) FetchDay(ctx context.Context, date time.Time, stocks Stocks, t
 	}
 	f.logDay(ctx, day)
 	return day, nil
+}
+
+// historyStart is where the primary source's history window starts: HistoryDays
+// before date, but no earlier than 1 January of the calendar's first covered
+// year. The calendar cannot say whether a day in an uncovered year was a
+// session, and it never guesses, so a bar from such a year would be refused
+// and the stock made missing. Asking only for covered years keeps every
+// stored bar checked against the calendar; the cost is a shorter history,
+// which the rules then see as too little look-back rather than as wrong data.
+// date itself is always covered: FetchDay has already found its session.
+func (f *Fetcher) historyStart(ctx context.Context, date time.Time) time.Time {
+	from := date.AddDate(0, 0, -f.HistoryDays)
+	first, _ := f.Calendar.Years()
+	floor := time.Date(first, time.January, 1, 0, 0, 0, 0, clock.Eastern)
+	if !from.Before(floor) {
+		return from
+	}
+	if f.Log != nil {
+		f.Log.InfoContext(ctx, "price history starts at the exchange calendar's first year",
+			"trading_date", date.Format(clock.DateLayout),
+			"reason", fmt.Sprintf("the history would start on %s, before the calendar covers; it starts on %s",
+				from.Format(clock.DateLayout), floor.Format(clock.DateLayout)))
+	}
+	return floor
 }
 
 // fetch asks one source for one stock's bars and checks what came back. It
