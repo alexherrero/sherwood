@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"html/template"
 	"io/fs"
@@ -78,6 +79,10 @@ var views = []view{
 	{path: settingsPath, name: "Settings", content: "settings", load: loadSettings},
 }
 
+// stockView is Stock Detail, one page per stock under Portfolio. It is not
+// in views, which lists pages with one fixed address each.
+var stockView = view{path: stockPrefix + "{symbol}", name: "Stock", content: "stock", tab: "/portfolio", load: loadStock}
+
 // tab is one link in the navigation bar.
 type tab struct {
 	path  string
@@ -111,6 +116,9 @@ func (v view) pattern() string {
 	}
 	return v.path
 }
+
+// titled is view data that names its own page, such as a stock's symbol.
+type titled interface{ PageTitle() string }
 
 // navItem is one link in the navigation bar.
 type navItem struct {
@@ -247,6 +255,7 @@ func (s *Server) mountShell() {
 	for _, v := range views {
 		s.HandleRead(v.pattern(), s.viewHandler(v))
 	}
+	s.HandleRead(stockView.pattern(), s.viewHandler(stockView))
 	// The old Orders address is a redirect, not a page, so it is not listed
 	// with the read routes; the guards still wrap it.
 	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))
@@ -263,6 +272,10 @@ func (s *Server) viewHandler(v view) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		data, err := v.load(s, r)
+		if errors.Is(err, errNotFound) {
+			refuse(w, r, "no such page", http.StatusNotFound, "There is no such page.")
+			return
+		}
 		if err != nil {
 			refuse(w, r, "the view failed", http.StatusInternalServerError,
 				"This page could not be loaded. Try again.")
@@ -282,7 +295,11 @@ func (s *Server) viewHandler(v view) http.Handler {
 			}
 		}
 		var buf bytes.Buffer
-		err = t.ExecuteTemplate(&buf, "layout", page{Title: v.name, Nav: nav, Live: s.mode == config.ModeLive, Token: Token(r), Data: data})
+		title := v.name
+		if t, ok := data.(titled); ok {
+			title = t.PageTitle()
+		}
+		err = t.ExecuteTemplate(&buf, "layout", page{Title: title, Nav: nav, Live: s.mode == config.ModeLive, Token: Token(r), Data: data})
 		if err != nil {
 			refuse(w, r, "the view failed", http.StatusInternalServerError,
 				"This page could not be loaded. Try again.")

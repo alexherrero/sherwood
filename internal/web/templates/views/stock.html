@@ -1,0 +1,93 @@
+{{define "content" -}}
+{{with .Data -}}
+<header class="page-head stock-head">
+<a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Portfolio</a>
+<h1>{{.Symbol}}</h1>
+</header>
+{{if not .HasPrice -}}
+<section class="card empty-state" aria-label="Price">
+<p class="empty-title">No prices yet.</p>
+<p class="empty-body">The after-close run fetches {{.Symbol}}'s prices each trading evening. They show here once the first run has them.</p>
+</section>
+{{- else -}}
+<section class="card stock-price" aria-labelledby="stock-close">
+<div class="stock-quote">
+<p class="stock-close"><span id="stock-close">{{.Close}}</span><span class="row-meta">Close of {{.CloseDate}}</span></p>
+{{with .Change}}<span class="gain-pill delta {{.Class}}">{{if eq .Class "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq .Class "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{.Text}}<span class="visually-hidden"> on the day</span></span>{{end}}
+</div>
+{{with .Chart -}}
+<figure class="chart {{.Trend}}">
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<path class="chart-area" d="{{.Area}}"/>
+{{- range .Marks}}
+<line class="chart-ref {{.Class}}" x1="0" y1="{{.Y}}" x2="{{.X2}}" y2="{{.Y}}"/>
+<text class="chart-label {{.Class}}" x="{{.LabelX}}" y="{{.LabelY}}" text-anchor="end">{{.Label}}</text>
+{{- end}}
+<path class="chart-line" d="{{.Line}}"/>
+<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+</svg>
+<figcaption class="chart-text">{{$.Data.ChartText}}</figcaption>
+</figure>
+{{- else -}}
+<p class="field-hint chart-empty">Not enough price history is stored yet to draw this range.</p>
+{{- end}}
+<nav class="segments chart-ranges" aria-label="Chart range">
+<ul>
+{{- range .Ranges}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+<p class="field-hint chart-source">Daily closes from {{.Source}}. {{if .Checked}}The latest was checked against {{.CheckSource}}.{{else}}The latest has not been checked against {{.CheckSource}} yet, so nothing is valued at it.{{end}} Earlier closes are {{.Source}}'s alone, the same history the rules look back on.</p>
+</section>
+{{- end}}
+<section class="card" aria-labelledby="position">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="position">Your position</h2>
+{{if and .Held .Position.Share}}<span class="card-subtitle">{{.Position.Share}} of portfolio</span>{{end}}
+</div>
+{{if .Held -}}
+<dl class="stat-grid">
+<div><dt>Market value</dt><dd>{{if .Position.Priced}}{{.Position.Value}}{{else}}Not available{{end}}</dd></div>
+<div><dt>Total gain</dt><dd>{{if .Position.Priced}}<span class="delta {{.Position.Gain.Class}}">{{.Position.Gain.Text}}</span>{{else}}Not available{{end}}</dd></div>
+<div><dt>Shares</dt><dd>{{.Position.Shares}}</dd></div>
+<div><dt>Average cost</dt><dd>{{.Position.AverageCost}}</dd></div>
+</dl>
+<p class="card-foot field-hint">Held since {{.Position.Opened}}.{{if not .Position.Priced}} No checked closing price is stored yet, so it has no value.{{end}}</p>
+{{- else -}}
+<p class="card-body">Not held. {{.Symbol}} is on the watchlist, so the rules check it for a buy each trading evening.</p>
+{{- end}}
+{{if .Waiting}}<p class="card-foot"><strong>{{.Waiting}} {{if eq .Waiting 1}}order{{else}}orders{{end}} for {{.Symbol}} {{if eq .Waiting 1}}waits{{else}}wait{{end}} for your approval.</strong> <a href="/approvals">Review</a></p>{{end}}
+</section>
+<section class="card" aria-labelledby="rules">
+<div class="card-head">
+<h2 class="card-title" id="rules">Rule suggestion</h2>
+</div>
+{{range .Suggestions -}}
+<div class="suggestion">
+<div class="suggestion-head">
+<p><strong>{{.Strategy}}</strong><span class="row-meta">Checked {{.Date}}</span></p>
+<span class="tag">{{.Words}}</span>
+</div>
+<p class="suggestion-reason">{{if .Reason}}{{.Reason}}{{else}}No rule gave a decision.{{end}}{{if .Stop}} Stop at {{.Stop}}.{{end}}</p>
+</div>
+{{- else -}}
+<p class="card-body field-hint">{{if .Held}}The rules have not run for {{.Symbol}} yet.{{else}}Hold, add and trim are suggested only for stocks you hold. A buy the rules propose for {{.Symbol}} waits on Approve.{{end}}</p>
+{{- end}}
+</section>
+<section class="card ai-card" aria-labelledby="ai-note">
+<div class="card-head">
+<h2 class="card-title" id="ai-note">AI research note</h2>
+<span class="badge badge--ai">AI · Does not trade</span>
+</div>
+{{with .Note -}}
+<p class="field-hint">Arrived {{.Arrived}}. Written by an AI from the sources below. It can be wrong.</p>
+<p class="feed-text">{{.Text}}</p>
+{{template "sources" .Sources}}
+{{- else -}}
+<p class="field-hint">{{if .FeedStale}}The research feed is out of date, so no AI note is shown.{{else}}The latest research feed has nothing on {{.Symbol}}.{{end}}</p>
+{{- end}}
+</section>
+{{- end}}
+{{- end}}

@@ -1038,3 +1038,218 @@ textarea {
   font-size: 0.9375rem;
   font-weight: 500;
 }
+
+/*
+ * 13. Stock Detail (.stock-head, .back-link, .stock-quote, .stock-close,
+ *     .chart, .chart-ranges, .chart-source, .stat-grid, .suggestion, .tag,
+ *     .ai-card, .badge--ai, .visually-hidden)
+ *     One page per stock: the close as the largest number with the day's
+ *     change, a server-drawn SVG chart whose line, area and marks take their
+ *     colours from classes (the CSP allows no inline style), the position as
+ *     a two-column grid, and the AI's note in a dashed card of its own.
+ */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.stock-head {
+  position: relative;
+  justify-content: center;
+}
+
+.back-link {
+  position: absolute;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.back-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.stock-quote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.stock-close {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-close .row-meta {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.chart {
+  margin: var(--space-4) 0 var(--space-2);
+  color: var(--gain);
+}
+
+.chart--down {
+  color: var(--danger);
+}
+
+.chart--flat {
+  color: var(--muted);
+}
+
+.chart-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.chart-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.chart-area {
+  fill: currentColor;
+  fill-opacity: 0.12;
+}
+
+.chart-dot {
+  fill: currentColor;
+}
+
+.chart-halo {
+  fill: currentColor;
+  fill-opacity: 0.25;
+}
+
+.chart-ref {
+  stroke: var(--muted);
+  stroke-width: 2.5;
+  stroke-dasharray: 10 8;
+}
+
+.chart-ref--stop {
+  stroke: var(--danger);
+}
+
+.chart-label {
+  fill: var(--muted);
+  font-size: 30px;
+  font-weight: 600;
+}
+
+.chart-label.chart-ref--stop {
+  fill: var(--danger);
+}
+
+.chart-text {
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.chart-empty {
+  margin: var(--space-4) 0;
+}
+
+.chart-ranges ul {
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.chart-source {
+  margin: 0;
+}
+
+.card-title--caps {
+  font-size: 0.875rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+}
+
+.stat-grid dt {
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.stat-grid dd {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-grid .delta {
+  font-size: 1rem;
+}
+
+.suggestion + .suggestion {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.suggestion-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.suggestion-head p {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.suggestion-reason {
+  margin: var(--space-2) 0 0;
+}
+
+.tag {
+  flex-shrink: 0;
+  padding: 0.25rem 0.75rem;
+  border: 1.5px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.875rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.ai-card {
+  border-style: dashed;
+}
+
+.badge--ai {
+  background: transparent;
+  border: 1.5px solid var(--line);
+  color: var(--text);
+}

@@ -1,0 +1,370 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/feed"
+	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/limits"
+	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/orders"
+	"github.com/alexherrero/sherwood/internal/prices"
+)
+
+// stockPrefix starts every Stock Detail address: /stock/{symbol}.
+const stockPrefix = "/stock/"
+
+// errNotFound is what a view's load function returns when the page it was
+// asked for does not exist; the view answers 404.
+var errNotFound = errors.New("web: no such page")
+
+// stockRange is one of the chart's ranges, counted back from the newest
+// close it draws.
+type stockRange struct {
+	key, name           string
+	years, months, days int
+}
+
+var stockRanges = []stockRange{
+	{key: "1w", name: "1W", days: -7},
+	{key: "1m", name: "1M", months: -1},
+	{key: "3m", name: "3M", months: -3},
+	{key: "1y", name: "1Y", years: -1},
+}
+
+// rangeWords say each range in full, for the chart's text alternative.
+var rangeWords = map[string]string{"1w": "week", "1m": "month", "3m": "three months", "1y": "year"}
+
+// sourceNames are the price sources as the page names them.
+var sourceNames = map[string]string{"tiingo": "Tiingo", "twelvedata": "Twelve Data", "stooq": "Stooq"}
+
+func sourceName(s string) string {
+	if n, ok := sourceNames[s]; ok {
+		return n
+	}
+	return s
+}
+
+// rangeOf reads the range parameter; anything else is one month.
+func rangeOf(r *http.Request) stockRange {
+	k := r.URL.Query().Get("range")
+	for _, sr := range stockRanges {
+		if sr.key == k {
+			return sr
+		}
+	}
+	return stockRanges[1]
+}
+
+// stockData is what the Stock Detail view shows.
+type stockData struct {
+	Symbol string
+
+	// HasPrice is false when no close is stored for the stock at all.
+	HasPrice  bool
+	Close     string
+	CloseDate string
+	// Checked is true when the close is a usable one: its day was complete
+	// and the two sources agreed on it.
+	Checked     bool
+	Source      string
+	CheckSource string
+	// Change is the close against the previous trading day's, or nil when no
+	// earlier close is stored.
+	Change *delta
+
+	Ranges []activityFilter
+	// Chart is nil when the range holds fewer than two closes.
+	Chart *chartView
+	// ChartText says what the chart shows, for those who cannot see it.
+	ChartText string
+
+	Held     bool
+	Position positionView
+	// Waiting is how many buys of the stock wait for approval.
+	Waiting int
+
+	Suggestions []suggestionView
+	// Note is the AI's latest note on a held stock, or its case for a
+	// watched one, when the feed is fresh.
+	Note      *feedItemView
+	FeedStale bool
+}
+
+// positionView is the Your position card of a held stock.
+type positionView struct {
+	Shares      string
+	AverageCost string
+	Opened      string
+	// Priced is false when the stock has no usable close, so it has no value.
+	Priced bool
+	Value  string
+	Gain   delta
+	// Share is the holding's part of the portfolio, such as "22.4%", or ""
+	// when the portfolio's total cannot be worked out.
+	Share string
+}
+
+// storedBar is one stored close and the day's sources.
+type storedBar struct {
+	date          time.Time
+	close         money.Price
+	primary, chck string
+}
+
+// loadStock reads one stock's page in one read transaction. A stock that is
+// neither held nor on the watchlist has no page.
+func loadStock(s *Server, r *http.Request) (any, error) {
+	ctx := r.Context()
+	sym := r.PathValue("symbol")
+	if !config.ValidSymbol(sym) {
+		return nil, errNotFound
+	}
+	tx, err := s.store.Reader().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	set, err := holdings.Current(ctx, tx)
+	if err != nil && !errors.Is(err, holdings.ErrNone) {
+		return nil, err
+	}
+	var held *holdings.Holding
+	for i := range set.Holdings {
+		if set.Holdings[i].Symbol == sym {
+			held = &set.Holdings[i]
+		}
+	}
+	watch, err := limits.Watchlist(ctx, tx, s.strategy)
+	if err != nil {
+		return nil, err
+	}
+	if held == nil && !slices.Contains(watch, sym) {
+		return nil, errNotFound
+	}
+
+	d := stockData{Symbol: sym, Held: held != nil}
+	rg := rangeOf(r)
+	for _, sr := range stockRanges {
+		d.Ranges = append(d.Ranges, activityFilter{Name: sr.name, Href: stockHref(sym, sr.key), Current: sr.key == rg.key})
+	}
+
+	if d.Suggestions, err = suggestionsFor(ctx, tx, sym); err != nil {
+		return nil, err
+	}
+	bar, checked, err := latestBar(ctx, tx, sym)
+	if err != nil {
+		return nil, err
+	}
+	if bar != nil {
+		d.HasPrice, d.Checked = true, checked
+		d.Close = dollars(bar.close.Money())
+		d.CloseDate = day(bar.date)
+		d.Source, d.CheckSource = sourceName(bar.primary), sourceName(bar.chck)
+		prev, err := previousClose(ctx, tx, bar.primary, sym, bar.date)
+		if err != nil {
+			return nil, err
+		}
+		if prev != nil {
+			c := gainOf(bar.close.Money(), prev.Money())
+			d.Change = &c
+		}
+		from := bar.date.AddDate(rg.years, rg.months, rg.days)
+		hist, err := prices.History(ctx, tx, bar.primary, sym, from, bar.date)
+		if err != nil {
+			return nil, err
+		}
+		closes := make([]money.Price, len(hist))
+		for i, b := range hist {
+			closes[i] = b.Close
+		}
+		var refs []chartRef
+		if held != nil {
+			if cost, err := held.CostPrice(); err == nil {
+				refs = append(refs, chartRef{Price: cost, Label: "Avg cost " + dollars(cost.Money()), Class: "chart-ref--cost"})
+			}
+		}
+		if held != nil {
+			if stop, ok := lowestStop(d.Suggestions); ok {
+				refs = append(refs, chartRef{Price: stop, Label: "Stop " + dollars(stop.Money()), Class: "chart-ref--stop"})
+			}
+		}
+		if c, ok := drawChart(closes, refs); ok {
+			d.Chart = &c
+			first, last := hist[0], hist[len(hist)-1]
+			move := gainOf(last.Close.Money(), first.Close.Money())
+			d.ChartText = fmt.Sprintf("Price chart for the past %s: %s on %s, %s on %s, %s.",
+				rangeWords[rg.key], dollars(first.Close.Money()), day(first.Date), dollars(last.Close.Money()), day(last.Date), move.Text)
+		}
+	}
+
+	if held != nil {
+		if d.Position, err = positionOf(ctx, tx, *held, set, bar, checked); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM orders WHERE symbol = ? AND state = ?`,
+		sym, string(orders.AwaitingApproval)).Scan(&d.Waiting); err != nil {
+		return nil, fmt.Errorf("web: counting waiting buys: %w", err)
+	}
+
+	now := s.clock.Now()
+	up, err := feed.LatestUpload(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	d.FeedStale = up == nil || !feed.Fresh(up.At, now)
+	var item *feed.Stored
+	if held != nil {
+		notes, err := feed.LatestNotes(ctx, tx, []string{sym})
+		if err != nil {
+			return nil, err
+		}
+		if n, ok := notes[sym]; ok {
+			item = &n
+		}
+	} else {
+		cands, err := feed.LatestCandidates(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		for i := range cands {
+			if cands[i].Symbol == sym {
+				item = &cands[i]
+				break
+			}
+		}
+	}
+	d.Note = freshItem(item, now)
+	return d, nil
+}
+
+// PageTitle names the page after the stock.
+func (d stockData) PageTitle() string { return d.Symbol }
+
+// stockHref is a stock's page with a chart range; the default range has no
+// parameter.
+func stockHref(sym, rangeKey string) string {
+	if rangeKey == stockRanges[1].key {
+		return stockPrefix + sym
+	}
+	return stockPrefix + sym + "?range=" + rangeKey
+}
+
+// latestBar reads the stock's newest usable close, and reports true. With no
+// usable close it reads the primary source's newest stored one instead and
+// reports false; with none at all it returns nil.
+func latestBar(ctx context.Context, tx *sql.Tx, sym string) (*storedBar, bool, error) {
+	for _, q := range []struct {
+		query   string
+		checked bool
+	}{
+		{`SELECT u.trading_date, u.close, d.primary_source, d.check_source FROM usable_bars AS u
+		  JOIN price_days AS d ON d.trading_date = u.trading_date
+		  WHERE u.symbol = ? ORDER BY u.trading_date DESC LIMIT 1`, true},
+		{`SELECT b.trading_date, b.close, d.primary_source, d.check_source FROM price_bars AS b
+		  JOIN price_days AS d ON d.trading_date = b.trading_date AND b.source = d.primary_source
+		  WHERE b.symbol = ? ORDER BY b.trading_date DESC LIMIT 1`, false},
+	} {
+		var date string
+		var b storedBar
+		err := tx.QueryRowContext(ctx, q.query, sym).Scan(&date, &b.close, &b.primary, &b.chck)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
+			return nil, false, fmt.Errorf("web: reading the latest close: %w", err)
+		}
+		if b.date, err = time.ParseInLocation(clock.DateLayout, date, clock.Eastern); err != nil {
+			return nil, false, fmt.Errorf("web: reading the latest close: %w", err)
+		}
+		return &b, q.checked, nil
+	}
+	return nil, false, nil
+}
+
+// previousClose reads the source's close for the stock on the trading day
+// before date, or nil when none is stored.
+func previousClose(ctx context.Context, tx *sql.Tx, source, sym string, date time.Time) (*money.Price, error) {
+	var p money.Price
+	err := tx.QueryRowContext(ctx,
+		`SELECT close FROM price_bars WHERE source = ? AND symbol = ? AND trading_date < ?
+		 ORDER BY trading_date DESC LIMIT 1`,
+		source, sym, date.Format(clock.DateLayout)).Scan(&p)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("web: reading the previous close: %w", err)
+	}
+	return &p, nil
+}
+
+// suggestionsFor reads every strategy's suggestion for the stock from the
+// newest rules run that made one for it.
+func suggestionsFor(ctx context.Context, tx *sql.Tx, sym string) ([]suggestionView, error) {
+	all, err := latestSuggestions(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	return all[sym], nil
+}
+
+// lowestStop is the lowest stop the stock's suggestions name, the one that
+// would act last.
+func lowestStop(sugs []suggestionView) (money.Price, bool) {
+	var low money.Price
+	found := false
+	for _, sg := range sugs {
+		if !sg.stop.Valid {
+			continue
+		}
+		if !found || sg.stop.V.Cmp(low) < 0 {
+			low, found = sg.stop.V, true
+		}
+	}
+	return low, found
+}
+
+// positionOf is the Your position card. The share of the portfolio is shown
+// only when every holding has a usable close, as Portfolio's total is.
+func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holdings.Set, bar *storedBar, checked bool) (positionView, error) {
+	p := positionView{Shares: h.Quantity.String(), AverageCost: dollars(h.AverageCost), Opened: day(h.Opened)}
+	if bar == nil || !checked {
+		return p, nil
+	}
+	val := h.Value(bar.close)
+	p.Priced = true
+	p.Value = cents(val)
+	p.Gain = gainOf(val, h.Cost())
+	closes, err := latestCloses(ctx, tx)
+	if err != nil {
+		return positionView{}, err
+	}
+	var total money.Money
+	for _, o := range set.Holdings {
+		c, ok := closes[o.Symbol]
+		if !ok {
+			return p, nil
+		}
+		total = total.Add(o.Value(c.price))
+	}
+	if cash, err := holdings.LatestCash(ctx, tx); err == nil {
+		total = total.Add(cash.Amount)
+	} else if !errors.Is(err, holdings.ErrNone) {
+		return positionView{}, err
+	}
+	if total.IsPositive() {
+		p.Share = val.Decimal().Div(total.Decimal()).Mul(hundred).Round(1).StringFixed(1) + "%"
+	}
+	return p, nil
+}
