@@ -10,6 +10,7 @@ import (
 	"html/template"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"path"
 	"sort"
 	"strings"
@@ -74,7 +75,6 @@ var views = []view{
 	{path: "/", name: "Home", content: "home", load: loadHome},
 	{path: approvalsPath, name: "Approvals", content: "approvals", load: loadApprovals},
 	{path: "/portfolio", name: "Portfolio", content: "portfolio", load: loadPortfolio},
-	{path: "/feed", name: "Feed", content: "feed", tab: "/portfolio", load: loadFeed},
 	{path: activityPath, name: "Activity", content: "activity", load: loadActivity},
 	{path: settingsPath, name: "Settings", content: "settings", load: loadSettings},
 }
@@ -82,6 +82,23 @@ var views = []view{
 // stockView is Stock Detail, one page per stock under Portfolio. It is not
 // in views, which lists pages with one fixed address each.
 var stockView = view{path: stockPrefix + "{symbol}", name: "Stock", content: "stock", tab: "/portfolio", load: loadStock}
+
+// feedPath was the Feed view's address; it now forwards to Portfolio's AI
+// Ideas, which shows the same candidates.
+const feedPath = "/feed"
+
+// ideasPath is Portfolio's AI Ideas segment.
+const ideasPath = "/portfolio?show=" + showIdeas
+
+// redirectFeed sends a request for the old Feed view on to AI Ideas, keeping
+// a watchlist tap's outcome.
+func redirectFeed(w http.ResponseWriter, r *http.Request) {
+	to := ideasPath
+	if res := r.URL.Query().Get("watch"); res != "" {
+		to += "&watch=" + url.QueryEscape(res)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
 
 // tab is one link in the navigation bar.
 type tab struct {
@@ -259,6 +276,7 @@ func (s *Server) mountShell() {
 	// The old Orders address is a redirect, not a page, so it is not listed
 	// with the read routes; the guards still wrap it.
 	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))
+	s.mux.Handle(http.MethodGet+" "+feedPath, http.HandlerFunc(redirectFeed))
 	s.HandleRead(staticPattern, http.HandlerFunc(serveStatic))
 	s.HandleRead(workerPath, http.HandlerFunc(serveWorker))
 }

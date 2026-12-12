@@ -55,9 +55,22 @@ func TestEveryPageHasTheFiveTabsInOrder(t *testing.T) {
 	}
 }
 
-func TestTheFeedSitsUnderPortfolio(t *testing.T) {
+// The feed moved into Portfolio as AI Ideas with task 006: its old address
+// forwards there, and Portfolio stays the current tab.
+func TestTheFeedForwardsToAIIdeasUnderPortfolio(t *testing.T) {
 	f := newFixture(t)
-	nav := navOf(t, "/feed", f.page("/feed"))
+	for _, c := range []struct{ from, to string }{
+		{"/feed", ideasPath}, {"/feed?watch=added", ideasPath + "&watch=added"},
+	} {
+		w := f.do(req{method: http.MethodGet, path: c.from})
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != c.to {
+			t.Errorf("GET %s = %d to %q, want 303 to %q", c.from, w.Code, w.Header().Get("Location"), c.to)
+		}
+	}
+	if w := f.do(req{method: http.MethodGet, path: "/feed", noLogin: true}); w.Code == http.StatusSeeOther {
+		t.Error("the redirect answered a request with no tailnet login")
+	}
+	nav := navOf(t, ideasPath, f.page(ideasPath))
 	wantIn(t, nav, `<a href="/portfolio" aria-current="page">`)
 }
 
@@ -102,7 +115,20 @@ func TestEveryPageNamesTheModeInTheHeader(t *testing.T) {
 	}
 }
 
-func TestPortfolioLinksToTheResearchFeed(t *testing.T) {
+// Replaces the Research feed link with task 006's segmented control.
+func TestPortfolioSwitchesBetweenMyStocksAndAIIdeas(t *testing.T) {
 	f := newFixture(t)
-	wantIn(t, f.page("/portfolio"), `<a class="page-link" href="/feed">Research feed</a>`)
+	mine := f.page("/portfolio")
+	wantIn(t, mine, `<a href="/portfolio" aria-current="true">My Stocks</a>`, `<a href="/portfolio?show=ideas">AI Ideas</a>`)
+	for _, p := range []string{"/portfolio?show=everything", "/portfolio?show="} {
+		wantIn(t, f.page(p), `<a href="/portfolio" aria-current="true">My Stocks</a>`)
+	}
+	f.saveFeed(f.clock.Now(),
+		candidate("CANDA", "A made-up case.", src("https://news.example.com/a", "A")...),
+		candidate("CANDB", "Another made-up case.", src("https://news.example.com/b", "B")...))
+	ideas := f.page(ideasPath)
+	wantIn(t, ideas, `<a href="/portfolio">My Stocks</a>`, `<a href="/portfolio?show=ideas" aria-current="true">AI Ideas (2)</a>`,
+		"A made-up case.", "Another made-up case.")
+	wantNotIn(t, ideas, "Holdings not imported yet.", "Watchlist ·")
+	wantNotIn(t, f.page("/portfolio"), "A made-up case.")
 }

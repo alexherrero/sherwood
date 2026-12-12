@@ -1,6 +1,8 @@
 package web
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -77,15 +79,9 @@ type sourceView struct {
 	Unusual bool
 }
 
-// loadFeed reads the Feed view's data in one read transaction.
-func loadFeed(s *Server, r *http.Request) (any, error) {
-	ctx := r.Context()
-	tx, err := s.store.Reader().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
+// feedIn reads the research feed's candidates for Portfolio's AI Ideas
+// segment inside tx, with the outcome of the last watchlist tap from r.
+func (s *Server) feedIn(ctx context.Context, tx *sql.Tx, r *http.Request) (feedData, error) {
 	d := feedData{Stale: true, StaleAfter: staleAfterText}
 	if res, ok := watchResults[r.URL.Query().Get("watch")]; ok {
 		d.Result = &res
@@ -97,7 +93,7 @@ func loadFeed(s *Server, r *http.Request) (any, error) {
 	}
 	up, err := feed.LatestUpload(ctx, tx)
 	if err != nil {
-		return nil, err
+		return feedData{}, err
 	}
 	if up == nil {
 		return d, nil
@@ -108,15 +104,15 @@ func loadFeed(s *Server, r *http.Request) (any, error) {
 	d.Stale = !feed.Fresh(up.At, s.clock.Now())
 	candidates, err := feed.LatestCandidates(ctx, tx)
 	if err != nil {
-		return nil, err
+		return feedData{}, err
 	}
 	watched, err := limits.Watchlist(ctx, tx, s.strategy)
 	if err != nil {
-		return nil, err
+		return feedData{}, err
 	}
 	lim, err := limits.Effective(ctx, tx, s.strategy)
 	if err != nil {
-		return nil, err
+		return feedData{}, err
 	}
 	for _, c := range candidates {
 		v := itemView(c)

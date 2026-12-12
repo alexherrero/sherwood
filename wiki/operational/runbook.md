@@ -309,7 +309,7 @@ The change of mode ends the live-mode confirmation. To go live again later, set 
 
 ## Stale feed or failed upload
 
-The research feed comes from a job on your Mac, set up as in [Set up the research job](../how-to/set-up-the-research-job). A feed stays fresh for 36 hours, the threshold set by `feed.StaleAfter` in the code. After that, the Feed view shows a quiet note saying when the latest one arrived, and Portfolio and the approval cards show only the rules' own reasons, without the feed's notes and explanations. You get no notification, and nothing else changes: the rules still run, the risk check still applies, buys still wait for your approval, and protective stops still work.
+The research feed comes from a job on your Mac, set up as in [Set up the research job](../how-to/set-up-the-research-job). A feed stays fresh for 36 hours, the threshold set by `feed.StaleAfter` in the code. After that, Portfolio's AI Ideas shows a quiet note saying when the latest one arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations. You get no notification, and nothing else changes: the rules still run, the risk check still applies, buys still wait for your approval, and protective stops still work.
 
 To bring the feed back:
 
@@ -317,7 +317,7 @@ To bring the feed back:
 2. Fix what it shows. Most often the Mac was asleep or off the tailnet, the NAS was down, or the Claude login lapsed (run `claude`, then `/login`). The how-to's [troubleshooting table](../how-to/set-up-the-research-job#troubleshooting) covers every message.
 3. Run the job again by hand with `launchctl kickstart -k gui/$(id -u)/com.example.sherwood-research`, and check the end of the log says `done`.
 
-A failed upload stores nothing, so the Feed view keeps showing the previous feed, with the stale note once it is more than 36 hours old, until a good one arrives. An upload that worked but dropped some items still stored the rest; the log lists each dropped item and why.
+A failed upload stores nothing, so AI Ideas keeps showing the previous feed, with the stale note once it is more than 36 hours old, until a good one arrives. An upload that worked but dropped some items still stored the rest; the log lists each dropped item and why.
 
 ## Known wording slips
 

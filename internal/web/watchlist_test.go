@@ -39,8 +39,8 @@ func (f *fixture) watch(symbol, token string, from string) *httptest.ResponseRec
 
 func wantFeed(t *testing.T, w *httptest.ResponseRecorder, result string) {
 	t.Helper()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/feed?watch="+result {
-		t.Fatalf("answer = %d to %q, want 303 to /feed?watch=%s\n%s", w.Code, w.Header().Get("Location"), result, w.Body)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != ideasPath+"&watch="+result {
+		t.Fatalf("answer = %d to %q, want 303 to /portfolio?show=ideas&watch=%s\n%s", w.Code, w.Header().Get("Location"), result, w.Body)
 	}
 }
 
@@ -84,7 +84,7 @@ func TestTheWatchlistTapRecordsTheStockAndCreatesNoOrder(t *testing.T) {
 		candidate("CANDA", "A made-up case.", src("https://news.example.com/a", "A made-up article")...),
 		candidate("CANDB", "Another made-up case.", src("https://news.example.com/b", "Another article")...))
 
-	body := f.page("/feed")
+	body := f.page(ideasPath)
 	wantIn(t, body, `<form method="post" action="/watchlist/add">`,
 		`<input type="hidden" name="csrf_token" value="`, `<input type="hidden" name="symbol" value="CANDA">`,
 		"Add to watchlist", "The rules of example-pullback also run over the watchlist",
@@ -107,7 +107,7 @@ func TestTheWatchlistTapRecordsTheStockAndCreatesNoOrder(t *testing.T) {
 		t.Errorf("after the tap %d orders and %d signals, want %d and %d", o, s, ordersBefore, signalsBefore)
 	}
 
-	body = f.page("/feed?watch=added")
+	body = f.page(ideasPath + "&watch=added")
 	wantIn(t, body, "Added to the watchlist.", "CANDA is on the watchlist.")
 	wantNotIn(t, body, `name="symbol" value="CANDA"`)
 	wantIn(t, f.page("/settings"), "CANDA added to the watchlist")
@@ -120,7 +120,7 @@ func TestTheWatchlistTapRecordsTheStockAndCreatesNoOrder(t *testing.T) {
 	if n := f.phoneChanges(); n != 1 {
 		t.Errorf("%d phone changes recorded after the refusals, want still 1", n)
 	}
-	wantIn(t, f.page("/feed?watch=nosector"), "Not added: the stock has no sector.")
+	wantIn(t, f.page(ideasPath+"&watch=nosector"), "Not added: the stock has no sector.")
 }
 
 func TestTheApprovalReCheckAndTheExportSeeAnAddedStock(t *testing.T) {

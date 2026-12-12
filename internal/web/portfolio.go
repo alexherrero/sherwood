@@ -6,12 +6,17 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/feed"
 	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
@@ -47,10 +52,43 @@ type portfolioData struct {
 	Value    string
 	Gain     delta
 	Total    string
+	// DayChange is the holdings' change since the previous trading day's
+	// closes, or nil when not every holding has both closes; DayWhy then
+	// says why it is missing.
+	DayChange *delta
+	DayWhy    string
 
-	// FeedStale is true when there is no research feed, or the latest is
-	// older than feed.StaleAfter; then no holding shows an AI note.
-	FeedStale bool
+	// The rest is Portfolio's alone; Home reads only the summary above.
+
+	// Show is "" for My Stocks and showIdeas for AI Ideas, and Segments the
+	// switch between them.
+	Show     string
+	Segments []activityFilter
+	// Watchlist lists the watched stocks not held, on My Stocks.
+	Watchlist []watchView
+	// Ideas is the research feed's candidates, on AI Ideas.
+	Ideas *feedData
+}
+
+// showIdeas is Portfolio's AI Ideas segment, as the show parameter names it.
+const showIdeas = "ideas"
+
+// watchView is one row of the watchlist.
+type watchView struct {
+	Symbol string
+	Href   string
+	// Waiting is true when an order for the stock awaits approval.
+	Waiting bool
+	// HasPrice is false until a close is stored for the stock.
+	HasPrice bool
+	Close    string
+	// Checked is false when the close shown was not cross-checked.
+	Checked bool
+	// DayPct is the day's change as a signed percentage, or "" with no
+	// earlier close.
+	DayPct   string
+	DayClass string
+	Spark    *chartView
 }
 
 // holdingView is one row of the holdings list.
@@ -70,9 +108,19 @@ type holdingView struct {
 	// Suggestions are the rules' suggestions for the stock from its latest
 	// rules run, one per strategy that holds it.
 	Suggestions []suggestionView
-	// Note is the research feed's latest note on the stock, or nil when
-	// there is none from a fresh upload.
-	Note *feedItemView
+	// Tag is the rules' suggestion in one word: Hold, Add, Trim or Sell
+	// when every strategy agrees, Mixed when they differ, "" with none.
+	Tag string
+	// GainPct is Gain as a signed percentage, such as "+20.0%", and
+	// PctClass its direction as the percentage shows it.
+	GainPct  string
+	PctClass string
+	Href     string
+	Spark    *chartView
+
+	close      storedClose
+	prevClosed bool
+	prev       money.Price
 }
 
 // suggestionView is one strategy's suggestion for a holding.
@@ -105,10 +153,12 @@ var sources = map[holdings.Source]string{
 	holdings.SourceReconcile: "taken from the broker after a reconciliation",
 }
 
-// storedClose is a stock's latest checked closing price.
+// storedClose is a stock's latest checked closing price, and the source it
+// came from that day.
 type storedClose struct {
-	price money.Price
-	date  time.Time
+	price  money.Price
+	date   time.Time
+	source string
 }
 
 // loadPortfolio reads Portfolio's data in one read transaction, so the
@@ -120,7 +170,105 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	return s.portfolioIn(ctx, tx)
+	d, err := s.portfolioIn(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	if r.URL.Query().Get("show") == showIdeas {
+		d.Show = showIdeas
+	}
+	candidates, err := feed.LatestCandidates(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	ideas := "AI Ideas"
+	if len(candidates) > 0 {
+		ideas += " (" + strconv.Itoa(len(candidates)) + ")"
+	}
+	d.Segments = []activityFilter{
+		{Name: "My Stocks", Href: "/portfolio", Current: d.Show == ""},
+		{Name: ideas, Href: "/portfolio?show=" + showIdeas, Current: d.Show == showIdeas},
+	}
+	if d.Show == showIdeas {
+		f, err := s.feedIn(ctx, tx, r)
+		if err != nil {
+			return nil, err
+		}
+		d.Ideas = &f
+		return d, nil
+	}
+	for i := range d.Holdings {
+		h := &d.Holdings[i]
+		if !h.Priced {
+			continue
+		}
+		if h.Spark, err = sparkline(ctx, tx, h.close.source, h.Symbol, h.close.date); err != nil {
+			return nil, err
+		}
+	}
+	if d.Watchlist, err = s.watchRows(ctx, tx); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// watchRows reads the watchlist in force, less the stocks held, each with
+// its latest close, day's change and sparkline.
+func (s *Server) watchRows(ctx context.Context, tx *sql.Tx) ([]watchView, error) {
+	watch, err := limits.Watchlist(ctx, tx, s.strategy)
+	if err != nil {
+		return nil, err
+	}
+	held := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT symbol FROM current_holdings`)
+	if err != nil {
+		return nil, fmt.Errorf("web: reading the held symbols: %w", err)
+	}
+	for rows.Next() {
+		var sym string
+		if err := rows.Scan(&sym); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("web: reading the held symbols: %w", err)
+		}
+		held[sym] = true
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("web: reading the held symbols: %w", err)
+	}
+	var out []watchView
+	for _, sym := range watch {
+		if held[sym] {
+			continue
+		}
+		v := watchView{Symbol: sym, Href: stockHref(sym, "")}
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM orders WHERE symbol = ? AND state = ?`,
+			sym, string(orders.AwaitingApproval)).Scan(&n); err != nil {
+			return nil, fmt.Errorf("web: counting waiting orders: %w", err)
+		}
+		v.Waiting = n > 0
+		bar, checked, err := latestBar(ctx, tx, sym)
+		if err != nil {
+			return nil, err
+		}
+		if bar != nil {
+			v.HasPrice, v.Checked = true, checked
+			v.Close = dollars(bar.close.Money())
+			prev, err := previousClose(ctx, tx, bar.primary, sym, bar.date)
+			if err != nil {
+				return nil, err
+			}
+			if prev != nil {
+				v.DayPct = pctOf(bar.close.Money(), prev.Money())
+				v.DayClass = pctClass(v.DayPct)
+			}
+			if v.Spark, err = sparkline(ctx, tx, bar.primary, sym, bar.date); err != nil {
+				return nil, err
+			}
+		}
+		out = append(out, v)
+	}
+	return out, nil
 }
 
 // portfolioIn reads the Portfolio view's data inside tx. Home's portfolio
@@ -161,21 +309,8 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 	if err != nil {
 		return portfolioData{}, err
 	}
-	held := make([]string, 0, len(set.Holdings))
-	for _, h := range set.Holdings {
-		held = append(held, h.Symbol)
-	}
-	notes, err := feed.LatestNotes(ctx, tx, held)
-	if err != nil {
-		return portfolioData{}, err
-	}
-	up, err := feed.LatestUpload(ctx, tx)
-	if err != nil {
-		return portfolioData{}, err
-	}
-	now := s.clock.Now()
-	d.FeedStale = up == nil || !feed.Fresh(up.At, now)
-	var invested, value money.Money
+	var invested, value, before money.Money
+	allPrev := true
 	for _, h := range set.Holdings {
 		v := holdingView{
 			Symbol:      h.Symbol,
@@ -184,9 +319,8 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 			Invested:    cents(h.Cost()),
 			Opened:      day(h.Opened),
 			Suggestions: suggestions[h.Symbol],
-		}
-		if n, ok := notes[h.Symbol]; ok {
-			v.Note = freshItem(&n, now)
+			Tag:         tagOf(suggestions[h.Symbol]),
+			Href:        stockHref(h.Symbol, ""),
 		}
 		invested = invested.Add(h.Cost())
 		if c, ok := closes[h.Symbol]; ok {
@@ -197,6 +331,19 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 			v.CloseDate = day(c.date)
 			v.Value = cents(val)
 			v.Gain = gainOf(val, h.Cost())
+			v.GainPct = pctOf(val, h.Cost())
+			v.PctClass = pctClass(v.GainPct)
+			v.close = c
+			prev, err := previousClose(ctx, tx, c.source, h.Symbol, c.date)
+			if err != nil {
+				return portfolioData{}, err
+			}
+			if prev != nil {
+				v.prevClosed, v.prev = true, *prev
+				before = before.Add(h.Value(*prev))
+			} else {
+				allPrev = false
+			}
 		} else {
 			d.Unpriced++
 		}
@@ -209,8 +356,88 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 		if d.HasCash {
 			d.Total = cents(value.Add(cash.Amount))
 		}
+		if allPrev && len(set.Holdings) > 0 {
+			c := gainOf(value, before)
+			d.DayChange = &c
+		} else if len(set.Holdings) > 0 {
+			d.DayWhy = "Today's change is not shown until every holding has a close stored for the trading day before its latest."
+		}
 	}
 	return d, nil
+}
+
+// tagOf words the strategies' suggestions for one holding as one tag.
+func tagOf(sugs []suggestionView) string {
+	if len(sugs) == 0 {
+		return ""
+	}
+	for _, sg := range sugs[1:] {
+		if sg.Words != sugs[0].Words {
+			return "Mixed"
+		}
+	}
+	return sugs[0].Words
+}
+
+// pctOf is value against base as a signed percentage to one place, such as
+// "+20.0%", "−3.1%" or "0.0%", or "" when base is not above zero.
+func pctOf(value, base money.Money) string {
+	if !base.IsPositive() {
+		return ""
+	}
+	p := value.Sub(base).Decimal().Div(base.Decimal()).Mul(hundred).Round(1)
+	switch p.Sign() {
+	case 1:
+		return "+" + p.StringFixed(1) + "%"
+	case -1:
+		return minus + p.Abs().StringFixed(1) + "%"
+	}
+	return "0.0%"
+}
+
+// pctClass is a percentage's direction as a delta class, read from its
+// sign: a change that rounds to 0.0% is flat.
+func pctClass(pct string) string {
+	switch {
+	case strings.HasPrefix(pct, "+"):
+		return "delta--up"
+	case strings.HasPrefix(pct, minus):
+		return "delta--down"
+	}
+	return "delta--flat"
+}
+
+// sparkDays is how many closes a sparkline draws.
+const sparkDays = 30
+
+// sparkline draws a stock's last sparkDays closes from source, up to and
+// including date, or returns nil when fewer than two are stored.
+func sparkline(ctx context.Context, tx *sql.Tx, source, sym string, date time.Time) (*chartView, error) {
+	rows, err := tx.QueryContext(ctx,
+		`SELECT close FROM price_bars WHERE source = ? AND symbol = ? AND trading_date <= ?
+		 ORDER BY trading_date DESC LIMIT ?`,
+		source, sym, date.Format(clock.DateLayout), sparkDays)
+	if err != nil {
+		return nil, fmt.Errorf("web: reading a sparkline: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var closes []money.Price
+	for rows.Next() {
+		var p money.Price
+		if err := rows.Scan(&p); err != nil {
+			return nil, fmt.Errorf("web: reading a sparkline: %w", err)
+		}
+		closes = append(closes, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("web: reading a sparkline: %w", err)
+	}
+	slices.Reverse(closes)
+	c, ok := drawSparkline(closes)
+	if !ok {
+		return nil, nil
+	}
+	return &c, nil
 }
 
 // latestSuggestions reads, for each current holding, every strategy's
@@ -264,7 +491,8 @@ func latestSuggestions(ctx context.Context, tx *sql.Tx) (map[string][]suggestion
 func latestCloses(ctx context.Context, tx *sql.Tx) (map[string]storedClose, error) {
 	out := make(map[string]storedClose)
 	rows, err := tx.QueryContext(ctx,
-		`SELECT u.symbol, u.trading_date, u.close FROM usable_bars AS u
+		`SELECT u.symbol, u.trading_date, u.close, d.primary_source FROM usable_bars AS u
+		 JOIN price_days AS d ON d.trading_date = u.trading_date
 		 WHERE u.symbol IN (SELECT symbol FROM current_holdings)
 		   AND u.trading_date = (SELECT max(v.trading_date) FROM usable_bars AS v WHERE v.symbol = u.symbol)`)
 	if err != nil {
@@ -274,7 +502,7 @@ func latestCloses(ctx context.Context, tx *sql.Tx) (map[string]storedClose, erro
 	for rows.Next() {
 		var symbol, date string
 		var c storedClose
-		if err := rows.Scan(&symbol, &date, &c.price); err != nil {
+		if err := rows.Scan(&symbol, &date, &c.price, &c.source); err != nil {
 			return nil, fmt.Errorf("web: reading closing prices: %w", err)
 		}
 		if c.date, err = time.ParseInLocation(clock.DateLayout, date, clock.Eastern); err != nil {

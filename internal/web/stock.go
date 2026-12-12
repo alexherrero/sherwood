@@ -251,10 +251,10 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 // PageTitle names the page after the stock.
 func (d stockData) PageTitle() string { return d.Symbol }
 
-// stockHref is a stock's page with a chart range; the default range has no
-// parameter.
+// stockHref is a stock's page with a chart range; the default range, or "",
+// has no parameter.
 func stockHref(sym, rangeKey string) string {
-	if rangeKey == stockRanges[1].key {
+	if rangeKey == "" || rangeKey == stockRanges[1].key {
 		return stockPrefix + sym
 	}
 	return stockPrefix + sym + "?range=" + rangeKey

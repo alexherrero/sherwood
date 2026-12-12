@@ -82,11 +82,11 @@
 <span class="badge badge--ai">AI · Does not trade</span>
 </div>
 {{with .Note -}}
-<p class="field-hint">Arrived {{.Arrived}}. Written by an AI from the sources below. It can be wrong.</p>
+<p class="field-hint">Written by an AI from the sources below, in the feed that arrived {{.Arrived}}. It can be wrong.</p>
 <p class="feed-text">{{.Text}}</p>
 {{template "sources" .Sources}}
 {{- else -}}
-<p class="field-hint">{{if .FeedStale}}The research feed is out of date, so no AI note is shown.{{else}}The latest research feed has nothing on {{.Symbol}}.{{end}}</p>
+<p class="field-hint">{{if .FeedStale}}The research feed is out of date, so only the rules' suggestion is shown.{{else}}The latest research feed has no note on {{.Symbol}}.{{end}}</p>
 {{- end}}
 </section>
 {{- end}}

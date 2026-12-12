@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"net/http"
 	"reflect"
 	"strconv"
 	"strings"
@@ -60,8 +61,8 @@ const staleNote = "The research feed is out of date."
 
 func TestTheFeedViewWithNoUploadShowsTheQuietNote(t *testing.T) {
 	f := newFixture(t)
-	body := f.page("/feed")
-	wantIn(t, body, "<h1>Feed</h1>",
+	body := f.page(ideasPath)
+	wantIn(t, body, `<a href="/portfolio?show=ideas" aria-current="true">AI Ideas</a>`,
 		`<section class="notice" aria-label="Research feed">`,
 		"No research feed has arrived yet.",
 		"Trading does not use the feed, so nothing else changes.")
@@ -82,9 +83,9 @@ func TestTheFeedViewListsTheLatestCandidatesWithTheirSources(t *testing.T) {
 		note("HELDA", "A note the Feed view does not list.", src("https://news.example.com/n", "Note page")...),
 		candidate("CANDB", "Another case.", src("http://blog.example.net/c", "A made-up post")...))
 
-	body := f.page("/feed")
+	body := f.page(ideasPath)
 	wantIn(t, body,
-		`<span class="badge">2 candidates</span>`,
+		`<a href="/portfolio?show=ideas" aria-current="true">AI Ideas (2)</a>`,
 		"The latest feed arrived Mon 16 Nov 2026, 8:00 am ET. 3 items were kept.",
 		`<h2 class="card-title" id="candidate-0">CANDA</h2>`,
 		`<h2 class="card-title" id="candidate-1">CANDB</h2>`,
@@ -100,7 +101,7 @@ func TestTheFeedViewListsTheLatestCandidatesWithTheirSources(t *testing.T) {
 func TestAFeedWithNoCandidatesSaysSo(t *testing.T) {
 	f := newFixture(t)
 	f.saveFeed(f.clock.Now())
-	body := f.page("/feed")
+	body := f.page(ideasPath)
 	wantIn(t, body, "No candidate cases in the latest feed.", "0 items were kept.")
 	wantNotIn(t, body, staleNote, "No research feed has arrived yet.")
 }
@@ -110,8 +111,8 @@ func TestAFeedWithNoCandidatesSaysSo(t *testing.T) {
 const markup = `<script>alert(1)</script> <a href="https://evil.example.com/">click</a> <img src=x onerror="alert(2)">`
 
 // TestFeedMarkupRendersAsPlainText is the plan's escaping check, on every
-// page that shows feed text: the Feed view, Portfolio's notes and the
-// approval cards.
+// page that shows feed text: Portfolio's AI Ideas, Stock Detail's notes and
+// the approval cards.
 func TestFeedMarkupRendersAsPlainText(t *testing.T) {
 	f := newFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "100.00", holding(t, "HELDA", "1", "10.00"))
@@ -129,7 +130,7 @@ func TestFeedMarkupRendersAsPlainText(t *testing.T) {
 		note("HELDA", markup, sources...),
 		explanation(buy.Key, "CANDA", markup, sources...))
 
-	for _, path := range []string{"/feed", "/portfolio", "/approvals"} {
+	for _, path := range []string{ideasPath, "/stock/HELDA", "/approvals"} {
 		t.Run(path, func(t *testing.T) {
 			body := f.page(path)
 			wantIn(t, body,
@@ -148,7 +149,9 @@ func TestFeedMarkupRendersAsPlainText(t *testing.T) {
 	}
 }
 
-func TestPortfolioShowsTheLatestNoteAndSuggestions(t *testing.T) {
+// Moved from Portfolio with task 006: each holding's suggestions and note now
+// show on its Stock Detail page, with the same facts asserted.
+func TestStockDetailShowsTheLatestNoteAndSuggestions(t *testing.T) {
 	f := newFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "100.00",
 		holding(t, "HELDA", "1", "10.00"), holding(t, "HELDB", "2", "20.00"))
@@ -162,16 +165,25 @@ func TestPortfolioShowsTheLatestNoteAndSuggestions(t *testing.T) {
 		note("HELDA", "The newest made-up note.", src("https://news.example.com/n", "A made-up note page")...),
 		candidate("CANDA", "A case.", src("https://news.example.com/c", "Case page")...))
 
-	body := f.page("/portfolio")
+	body := f.page("/stock/HELDA")
 	wantIn(t, body,
-		`<span class="row-label">Rules' suggestion, other<span class="row-meta">No rule gave a decision. From the rules run of Fri 13 Nov 2026.</span></span><span class="row-value">Hold</span>`,
-		`<span class="row-label">Rules' suggestion, steady<span class="row-meta">fake_rule: a made-up trim reason Stop at $9.50. From the rules run of Fri 13 Nov 2026.</span></span><span class="row-value">Trim</span>`,
-		"The rules have not run for HELDB yet.",
+		`<p><strong>other</strong><span class="row-meta">Checked Fri 13 Nov 2026</span></p>
+<span class="tag">Hold</span>
+</div>
+<p class="suggestion-reason">No rule gave a decision.</p>`,
+		`<p><strong>steady</strong><span class="row-meta">Checked Fri 13 Nov 2026</span></p>
+<span class="tag">Trim</span>
+</div>
+<p class="suggestion-reason">fake_rule: a made-up trim reason Stop at $9.50.</p>`,
 		`<p class="feed-text">The newest made-up note.</p>`,
 		"in the feed that arrived Mon 16 Nov 2026, 9:00 am ET.",
-		`<a href="https://news.example.com/n" target="_blank" rel="noopener noreferrer">A made-up note page</a> <span class="source-domain">news.example.com</span>`,
-		"The latest research feed has no note on HELDB.")
+		`<a href="https://news.example.com/n" target="_blank" rel="noopener noreferrer">A made-up note page</a> <span class="source-domain">news.example.com</span>`)
 	wantNotIn(t, body, "an old made-up reason", "An older note.", "not held", "NOTHELD", staleNote)
+	wantIn(t, f.page("/stock/HELDB"), "The rules have not run for HELDB yet.", "The latest research feed has no note on HELDB.")
+	// A stock with suggestions that is neither held nor watched has no page.
+	if w := f.do(req{method: http.MethodGet, path: "/stock/NOTHELD"}); w.Code != http.StatusNotFound {
+		t.Errorf("GET /stock/NOTHELD = %d, want 404", w.Code)
+	}
 }
 
 func TestAnApprovalCardShowsTheExplanationMatchedByItsKey(t *testing.T) {
@@ -251,7 +263,7 @@ func TestAStaleFeedShowsTheQuietNoteAndChangesNothing(t *testing.T) {
 	}
 	render := func() (feedPage, portfolio, approvals string) {
 		t.Helper()
-		return f.page("/feed"), f.page("/portfolio"), f.page("/approvals")
+		return f.page(ideasPath), f.page("/stock/HELDA"), f.page("/approvals")
 	}
 
 	// No feed at all.
