@@ -41,8 +41,9 @@ func (s *Server) mountWatchlist() {
 	s.HandleChange(watchPath, http.HandlerFunc(s.watch), ApprovalDevicesOnly)
 }
 
+// backToFeed returns to Portfolio's AI Ideas with the tap's outcome.
 func backToFeed(w http.ResponseWriter, r *http.Request, result string) {
-	http.Redirect(w, r, "/feed?watch="+result, http.StatusSeeOther)
+	http.Redirect(w, r, ideasPath+"&watch="+result, http.StatusSeeOther)
 }
 
 // watch records one stock added to the watchlist.

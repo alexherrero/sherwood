@@ -90,6 +90,7 @@
 {{- else -}}
 <p class="home-value">{{.Value}}<span class="row-meta">Value at the latest close</span></p>
 <p class="home-gain"><span class="gain-pill delta {{.Gain.Class}}">{{.Gain.Text}}</span></p>
+{{with .DayChange}}<p class="home-day">Today <span class="delta {{.Class}}">{{.Text}}</span></p>{{end}}
 {{- end}}
 <p class="row-meta">Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
 {{- end}}

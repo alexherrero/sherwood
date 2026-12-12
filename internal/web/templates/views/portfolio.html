@@ -2,89 +2,150 @@
 {{with .Data -}}
 <header class="page-head">
 <h1>Portfolio</h1>
-{{if .Imported}}<span class="badge">{{.Count}} {{if eq .Count 1}}holding{{else}}holdings{{end}}</span>{{end}}
-<a class="page-link" href="/feed">Research feed</a>
 </header>
-{{if not .Imported -}}
-<section class="card empty-state" aria-label="Holdings">
-<p class="empty-title">Holdings not imported yet.</p>
-<p class="empty-body">Your holdings show here once they have been imported from the broker. Nothing has been recorded so far.</p>
-</section>
-{{- else -}}
+{{if .Imported -}}
 {{if .OverLimit -}}
 <section class="notice notice--warning" aria-label="Over the limit">
 <p class="notice-title"><strong>Over the limit of {{.Limit}} holdings.</strong></p>
 <p>The current holdings list {{.Count}} stocks, more than the limit of {{.Limit}}. All {{.Count}} are shown below. Bring the count down to {{.Limit}} or fewer.</p>
 </section>
 {{- end}}
-<section class="card" aria-labelledby="summary">
-<div class="card-head">
-<h2 class="card-title" id="summary">Summary</h2>
-<p class="card-subtitle">As of {{.AsOf}}, {{.Source}}.</p>
+<section class="card portfolio-summary" aria-label="Summary">
+{{if .Unpriced -}}
+<p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
+{{- else -}}
+<div class="summary-top">
+<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">Total with cash</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+<span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span>
 </div>
-<ul class="rows">
-{{- if .Unpriced}}
-<li class="row"><span class="row-label">Value<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></span><span class="row-value">Not available</span></li>
-{{- else}}
-<li class="row"><span class="row-label">Invested</span><span class="row-value">{{.Invested}}</span></li>
-<li class="row"><span class="row-label">Value at the latest close</span><span class="row-value">{{.Value}}</span></li>
-<li class="row"><span class="row-label">Gain or loss</span><span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span></li>
+<p class="summary-split">Holdings {{.Value}}, invested {{.Invested}} · Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
+<p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
 {{- end}}
-{{- if .HasCash}}
-<li class="row"><span class="row-label">Cash<span class="row-meta">As of {{.CashAsOf}}, {{.CashSource}}.</span></span><span class="row-value">{{.Cash}}</span></li>
-{{- else}}
-<li class="row"><span class="row-label">Cash<span class="row-meta">No cash reading has been recorded yet.</span></span><span class="row-value">Not available</span></li>
-{{- end}}
-{{- if .Total}}
-<li class="row"><span class="row-label">Total with cash</span><span class="row-value">{{.Total}}</span></li>
-{{- end}}
-</ul>
+<p class="field-hint">Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
 </section>
-{{if .Holdings -}}
-<div class="stack">
-{{- range .Holdings}}
-<section class="card" aria-label="{{.Symbol}}">
-<div class="card-head">
-<h2 class="card-title">{{.Symbol}}</h2>
-{{if .Priced}}<span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span>{{end}}
-</div>
-<ul class="rows">
-<li class="row"><span class="row-label">Shares</span><span class="row-value">{{.Quantity}}</span></li>
-<li class="row"><span class="row-label">Average cost</span><span class="row-value">{{.AverageCost}}</span></li>
-<li class="row"><span class="row-label">Invested</span><span class="row-value">{{.Invested}}</span></li>
-{{- if .Priced}}
-<li class="row"><span class="row-label">Latest close<span class="row-meta">Close of {{.CloseDate}}.</span></span><span class="row-value">{{.Close}}</span></li>
-<li class="row"><span class="row-label">Value</span><span class="row-value">{{.Value}}</span></li>
-{{- else}}
-<li class="row"><span class="row-label">Value<span class="row-meta">No checked closing price is stored for {{.Symbol}} yet.</span></span><span class="row-value">Not available</span></li>
+{{- else if .HasCash -}}
+<section class="card portfolio-summary" aria-label="Summary">
+<p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
+</section>
 {{- end}}
-<li class="row"><span class="row-label">Held since</span><span class="row-value">{{.Opened}}</span></li>
-{{- range .Suggestions}}
-<li class="row"><span class="row-label">Rules' suggestion, {{.Strategy}}<span class="row-meta">{{if .Reason}}{{.Reason}}{{else}}No rule gave a decision.{{end}}{{if .Stop}} Stop at {{.Stop}}.{{end}} From the rules run of {{.Date}}.</span></span><span class="row-value">{{.Words}}</span></li>
-{{- else}}
-<li class="row"><span class="row-label">Rules' suggestion<span class="row-meta">The rules have not run for {{.Symbol}} yet.</span></span><span class="row-value">Not yet available</span></li>
-{{- end}}
-{{- if not .Note}}
-<li class="row"><span class="row-label">AI note<span class="row-meta">{{if $.Data.FeedStale}}The research feed is out of date, so only the rules' suggestion is shown.{{else}}The latest research feed has no note on {{.Symbol}}.{{end}}</span></span><span class="row-value">Not available</span></li>
+<nav class="segments" aria-label="Show">
+<ul>
+{{- range .Segments}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
 {{- end}}
 </ul>
-{{with .Note -}}
-<div class="card-body">
-<h3 class="field-label">AI note</h3>
-<p class="field-hint">Written by an AI from the sources below, in the feed that arrived {{.Arrived}}. It can be wrong.</p>
-<p class="feed-text">{{.Text}}</p>
-{{template "sources" .Sources}}
+</nav>
+{{if .Ideas -}}
+{{with .Ideas -}}
+{{with .Result -}}
+<section class="notice {{.Class}}" role="status" aria-label="Watchlist">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
+{{- end}}
+{{if not .HasUpload -}}
+<section class="notice" aria-label="Research feed">
+<p class="notice-title"><strong>No research feed has arrived yet.</strong></p>
+<p>The research job on the Mac uploads one each night. Until then, Portfolio and Approvals show the rules' own reasons. Trading does not use the feed, so nothing else changes.</p>
+</section>
+{{- else -}}
+{{if .Stale -}}
+<section class="notice" aria-label="Research feed">
+<p class="notice-title"><strong>The research feed is out of date.</strong></p>
+<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Portfolio and Approvals show the rules' own reasons until a new one arrives. Trading does not use the feed, so nothing else changes.</p>
+</section>
+{{- end}}
+<p class="field-hint">The latest feed arrived {{.Arrived}}. {{.Accepted}} {{if eq .Accepted 1}}item was{{else}}items were{{end}} kept{{if .Dropped}} and {{.Dropped}} dropped{{end}}. An AI wrote these from public web pages. It can be wrong, so check the sources. Nothing here can place or approve an order.</p>
+{{if .Candidates -}}
+<div class="stack">
+{{- range $i, $c := .Candidates}}
+<section class="card" aria-labelledby="candidate-{{$i}}">
+<div class="card-head">
+<h2 class="card-title" id="candidate-{{$i}}">{{$c.Symbol}}</h2>
+<span class="badge">Candidate</span>
 </div>
+<p class="card-body feed-text">{{$c.Text}}</p>
+{{template "sources" $c.Sources}}
+{{if $c.Watched -}}
+<p class="card-foot field-hint">{{$c.Symbol}} is on the watchlist.</p>
+{{- else if $c.NeedsSector -}}
+<p class="card-foot field-hint">A sector limit is in force and the strategy file gives {{$c.Symbol}} no sector, so it cannot be added from here. To watch it, add it to watchlist: in the strategy file on the NAS, give it a line under sectors: (such as {{$c.Symbol}}: technology), and restart.</p>
+{{- else -}}
+<div class="card-foot button-row">
+<form method="post" action="/watchlist/add">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="symbol" value="{{$c.Symbol}}">
+<button type="submit" class="button button--secondary">Add to watchlist</button>
+</form>
+</div>
+<p class="card-foot field-hint">{{if $.Data.Ideas.OptedIn}}The rules of {{range $j, $n := $.Data.Ideas.OptedIn}}{{if $j}}, {{end}}{{$n}}{{end}} also run over the watchlist, so they may suggest buying it. Any buy waits for your approval.{{else}}No strategy runs its rules over the watchlist yet, so adding it fetches its prices and tells the research job, but makes no signal.{{end}} Only an approval device can add it.</p>
 {{- end}}
 </section>
 {{- end}}
 </div>
 {{- else -}}
-<section class="card empty-state" aria-label="Holdings">
-<p class="empty-title">No stocks held.</p>
-<p class="empty-body">The current holdings record holds no stocks.</p>
+<section class="card empty-state" aria-label="Candidates">
+<p class="empty-title">No candidate cases in the latest feed.</p>
+<p class="empty-body">The research job found no stock it wanted to make a case for this time.</p>
 </section>
 {{- end}}
 {{- end}}
 {{- end}}
+{{- else -}}
+{{if not .Imported -}}
+<section class="card empty-state" aria-label="Holdings">
+<p class="empty-title">Holdings not imported yet.</p>
+<p class="empty-body">Your holdings show here once they have been imported from the broker. Nothing has been recorded so far.</p>
+</section>
+{{- else -}}
+<section class="card stock-list" aria-labelledby="holdings">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}} of {{.Limit}} max</h2>
+{{if .Holdings}}<span class="card-subtitle">Tap for details</span>{{end}}
+</div>
+{{if .Holdings -}}
+<ul class="stock-rows">
+{{- range .Holdings}}
+<li><a class="stock-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Tag}} <span class="tag tag--{{.Tag}}">{{.Tag}}</span>{{end}}</span><span class="row-meta">{{.Quantity}} sh · {{.AverageCost}}</span></span>
+{{if .Priced -}}
+{{with .Spark}}{{template "spark" .}}{{else}}<span class="spark"></span>{{end}}
+<span class="stock-row-value">{{.Value}}<span class="stock-row-pct {{.PctClass}}">{{.GainPct}}</span></span>
+{{- else -}}
+<span class="stock-row-value stock-row-missing">No checked price yet</span>
 {{- end}}
+</a></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="card-body empty-title">No stocks held.</p>
+<p class="field-hint">The current holdings record holds no stocks.</p>
+{{- end}}
+</section>
+{{- end}}
+<section class="card stock-list" aria-labelledby="watchlist">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="watchlist">Watchlist · {{len .Watchlist}}</h2>
+<a class="add-link" href="/portfolio?show=ideas"><span aria-hidden="true">+ </span>Add</a>
+</div>
+{{if .Watchlist -}}
+<ul class="stock-rows">
+{{- range .Watchlist}}
+<li><a class="stock-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}} {{if .Waiting}}<span class="tag tag--waiting">Buy waiting</span>{{else}}<span class="tag">Watching</span>{{end}}</span>{{if not .HasPrice}}<span class="row-meta">Prices come with the next evening's run.</span>{{else if not .Checked}}<span class="row-meta">Latest close not cross-checked yet.</span>{{end}}</span>
+{{if .HasPrice -}}
+{{with .Spark}}{{template "spark" .}}{{else}}<span class="spark"></span>{{end}}
+<span class="stock-row-value">{{.Close}}{{if .DayPct}}<span class="stock-row-pct {{.DayClass}}">{{.DayPct}} today</span>{{end}}</span>
+{{- end}}
+</a></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="field-hint">No stocks are watched beyond your holdings. Add one from AI Ideas, or in the strategy file on the NAS.</p>
+{{- end}}
+</section>
+{{- end}}
+{{- end}}
+{{- end}}
+{{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}
+{{define "spark"}}<svg class="spark {{.Trend}}" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false"><path class="spark-line" d="{{.Line}}"/></svg>{{end}}

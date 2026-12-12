@@ -262,36 +262,40 @@ func TestPortfolioValuesHoldingsFromStoredCloses(t *testing.T) {
 		priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "15.00"},
 		priceCheck{symbol: "BBBB", held: true, outcome: "agreed", close: "300.03"},
 		priceCheck{symbol: "CCCC", held: true, outcome: "agreed", close: "900.00"})
+	// Task 006 moved each holding's detail to its Stock Detail page; the
+	// same figures are asserted there, and Portfolio keeps one row each.
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		`<span class="badge">3 holdings</span>`,
-		"As of Mon 16 Nov 2026, 9:00 am ET, imported from the broker.",
+		"Holdings · 3 of 20 max",
+		"Holdings as of Mon 16 Nov 2026, 9:00 am ET, imported from the broker.",
 		// Totals: exact sums, rounded to the cent only for display.
-		`<span class="row-label">Invested</span><span class="row-value">$1,234,231.18</span>`,
-		`<span class="row-label">Value at the latest close</span><span class="row-value">$1,110,850.01</span>`,
-		`<span class="delta delta--down">−$123,381.17, down 10.0%</span>`,
-		`<span class="row-value">$2,500.00</span>`,
-		`<span class="row-label">Total with cash</span><span class="row-value">$1,113,350.01</span>`,
-		// AAAA uses the newest close, not the older one.
-		`<span class="delta delta--up">&#43;$25.00, up 20.0%</span>`,
-		`Close of Fri 13 Nov 2026.</span></span><span class="row-value">$15.00</span>`,
-		`<span class="row-label">Value</span><span class="row-value">$150.00</span>`,
-		// A fractional quantity, valued exactly: 0.333333 × 300.03.
-		`<span class="row-label">Shares</span><span class="row-value">0.333333</span>`,
-		`<span class="row-label">Value</span><span class="row-value">$100.01</span>`,
-		`<span class="delta delta--flat">$0.00, no change</span>`,
-		// An average cost with more places than cents is shown as stored.
-		`<span class="row-label">Average cost</span><span class="row-value">$1,000.005</span>`,
-		`<span class="row-label">Invested</span><span class="row-value">$1,234,006.17</span>`,
-		`<span class="delta delta--down">−$123,406.17, down 10.0%</span>`,
-		`<span class="row-label">Held since</span><span class="row-value">Mon 2 Mar 2026</span>`,
-		// Room for the later parts' columns.
-		"The rules have not run for AAAA yet.</span></span><span class=\"row-value\">Not yet available</span>",
-		"The research feed is out of date, so only the rules' suggestion is shown.")
+		"invested $1,234,231.18",
+		"Holdings $1,110,850.01,",
+		`<span class="gain-pill delta delta--down"><span aria-hidden="true">▼ </span>−$123,381.17, down 10.0%</span>`,
+		"Cash $2,500.00",
+		`<p class="summary-total">$1,113,350.01<span class="row-meta">Total with cash</span></p>`,
+		// The rows: AAAA's value at its newest close, the fractional BBBB
+		// valued exactly (0.333333 × 300.03), and CCCC's average cost as stored.
+		`$150.00<span class="stock-row-pct delta--up">&#43;20.0%</span>`,
+		`<span class="row-meta">0.333333 sh · $300.03</span>`,
+		`$100.01<span class="stock-row-pct delta--flat">0.0%</span>`,
+		`<span class="row-meta">1234 sh · $1,000.005</span>`,
+		`<span class="stock-row-pct delta--down">−10.0%</span>`)
 	wantNotIn(t, body, "$14.00", "Not shown", "Over the limit", "Holdings not imported yet.")
-	if i, j := strings.Index(body, ">AAAA<"), strings.Index(body, ">CCCC<"); i < 0 || j < i {
+	if i, j := strings.Index(body, ">AAAA"), strings.Index(body, ">CCCC"); i < 0 || j < i {
 		t.Error("the holdings are not in symbol order")
 	}
+	aaaa := f.page("/stock/AAAA")
+	wantIn(t, aaaa,
+		// AAAA uses the newest close, not the older one.
+		`<span id="stock-close">$15.00</span>`, "Close of Fri 13 Nov 2026",
+		"<dt>Market value</dt><dd>$150.00</dd>", `<span class="delta delta--up">&#43;$25.00, up 20.0%</span>`,
+		"Held since Mon 2 Mar 2026.", "The rules have not run for AAAA yet.",
+		"The research feed is out of date, so only the rules' suggestion is shown.")
+	wantIn(t, f.page("/stock/BBBB"), "<dt>Shares</dt><dd>0.333333</dd>", "<dt>Market value</dt><dd>$100.01</dd>",
+		`<span class="delta delta--flat">$0.00, no change</span>`)
+	wantIn(t, f.page("/stock/CCCC"), "<dt>Average cost</dt><dd>$1,000.005</dd>",
+		`<span class="delta delta--down">−$123,406.17, down 10.0%</span>`)
 }
 
 func TestPortfolioSaysWhenNoCheckedCloseIsStored(t *testing.T) {
@@ -314,15 +318,19 @@ func TestPortfolioSaysWhenNoCheckedCloseIsStored(t *testing.T) {
 	body := f.page("/portfolio")
 	wantIn(t, body,
 		// DDDD has never had a usable close.
-		"No checked closing price is stored for DDDD yet.",
+		`<span class="stock-row-value stock-row-missing">No checked price yet</span>`,
 		`Not shown, because 1 holding has no checked closing price stored yet and a total would be wrong.`,
-		// AAAA's newest usable close is the 13th; the 16th was incomplete.
-		`Close of Fri 13 Nov 2026.</span></span><span class="row-value">$15.00</span>`,
-		// EEEE keeps its last agreed close, with its date.
-		`Close of Thu 12 Nov 2026.</span></span><span class="row-value">$55.00</span>`,
-		`<span class="delta delta--up">&#43;$10.00, up 10.0%</span>`,
-		`<span class="row-value">$100.00</span>`)
+		// AAAA's newest usable close is the 13th (10 × $15.00); the 16th
+		// was incomplete. EEEE keeps its last agreed close (2 × $55.00).
+		`$150.00<span class="stock-row-pct delta--up">&#43;20.0%</span>`,
+		`$110.00<span class="stock-row-pct delta--up">&#43;10.0%</span>`)
 	wantNotIn(t, body, "$77.00", "$99.00", "Total with cash", "Value at the latest close")
+	wantIn(t, f.page("/stock/DDDD"), "No prices yet.", "No checked closing price is stored yet, so it has no value.")
+	wantIn(t, f.page("/stock/AAAA"), `<span id="stock-close">$15.00</span>`, "Close of Fri 13 Nov 2026")
+	eeee := f.page("/stock/EEEE")
+	wantIn(t, eeee, `<span id="stock-close">$55.00</span>`, "Close of Thu 12 Nov 2026",
+		`<span class="delta delta--up">&#43;$10.00, up 10.0%</span>`)
+	wantNotIn(t, eeee, "$99.00")
 }
 
 func TestPortfolioWithoutACashReading(t *testing.T) {
@@ -342,10 +350,10 @@ func TestPortfolioWithoutACashReading(t *testing.T) {
 	f.recordPrices("2026-11-13", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "11.00"})
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		`<span class="badge">1 holding</span>`,
+		"Holdings · 1 of 20 max",
 		"worked out from sherwood&#39;s own fills",
 		"No cash reading has been recorded yet.",
-		`<span class="row-label">Value at the latest close</span><span class="row-value">$11.00</span>`)
+		`<p class="summary-total">$11.00<span class="row-meta">Value at the latest close</span></p>`)
 	wantNotIn(t, body, "Total with cash")
 }
 
@@ -353,8 +361,7 @@ func TestPortfolioWithAnEmptyRecordedSet(t *testing.T) {
 	f := newFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "-5.25")
 	body := f.page("/portfolio")
-	wantIn(t, body, "No stocks held.", `<span class="badge">0 holdings</span>`,
-		`<span class="row-value">−$5.25</span>`, `<span class="row-value">−$5.25</span></li>`)
+	wantIn(t, body, "No stocks held.", "Holdings · 0 of 20 max", "Cash −$5.25")
 	wantNotIn(t, body, "Holdings not imported yet.")
 }
 
@@ -371,7 +378,7 @@ func TestPortfolioWarnsInWordsWhenOverTheLimit(t *testing.T) {
 		"Over the limit of 20 holdings.",
 		"The current holdings list 21 stocks, more than the limit of 20. All 21 are shown below.")
 	for _, h := range hs {
-		wantIn(t, body, `<h2 class="card-title">`+h.Symbol+`</h2>`)
+		wantIn(t, body, `<a class="stock-row" href="/stock/`+h.Symbol+`">`)
 	}
 
 	// At the limit there is no warning.

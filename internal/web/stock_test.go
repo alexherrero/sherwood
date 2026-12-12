@@ -146,7 +146,7 @@ func TestStockDetailForAWatchedStock(t *testing.T) {
 
 func TestStockDetailShowsTheAINoteApart(t *testing.T) {
 	f := stockFixture(t)
-	wantIn(t, f.page("/stock/AAAA"), "AI · Does not trade", "The research feed is out of date, so no AI note is shown.")
+	wantIn(t, f.page("/stock/AAAA"), "AI · Does not trade", "The research feed is out of date, so only the rules' suggestion is shown.")
 	f.saveFeed(at(t, "2026-11-16T12:00:00Z"),
 		note("AAAA", "A made-up <b>note</b>.", src("https://example.com/a", "A made-up story")...),
 		candidate("BBBB", "A made-up case.", src("https://example.org/b", "Another made-up story")...))
@@ -156,7 +156,7 @@ func TestStockDetailShowsTheAINoteApart(t *testing.T) {
 	wantNotIn(t, held, "<b>note</b>")
 	wantIn(t, f.page("/stock/BBBB"), "A made-up case.", "example.org")
 	f.saveFeed(at(t, "2026-11-16T13:00:00Z"), note("ZZZZ", "A made-up note on another stock.", src("https://example.com/z", "Z")...))
-	wantIn(t, f.page("/stock/BBBB"), "The latest research feed has nothing on BBBB.")
+	wantIn(t, f.page("/stock/BBBB"), "The latest research feed has no note on BBBB.")
 }
 
 func TestStockDetailSitsUnderPortfolio(t *testing.T) {

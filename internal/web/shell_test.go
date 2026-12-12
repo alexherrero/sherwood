@@ -354,7 +354,7 @@ func TestEveryViewHasATemplate(t *testing.T) {
 		}
 		seen[v.path] = true
 	}
-	if len(views) != 6 {
-		t.Errorf("there are %d views, want 6", len(views))
+	if len(views) != 5 {
+		t.Errorf("there are %d views, want 5", len(views))
 	}
 }

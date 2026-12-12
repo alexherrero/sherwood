@@ -1253,3 +1253,196 @@ textarea {
   border: 1.5px solid var(--line);
   color: var(--text);
 }
+
+/*
+ * 14. Portfolio (.portfolio-summary, .summary-*, .stock-list, .stock-rows,
+ *     .stock-row, .stock-row-*, .spark, .add-link, .tag--*, .home-day)
+ *     A summary with the total as the largest number, then one tappable row
+ *     per stock: symbol and tag, shares and cost, a sparkline, and the value
+ *     with a signed percentage whose sign carries the direction, not colour.
+ */
+.portfolio-summary {
+  margin-bottom: var(--space-4);
+}
+
+.summary-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-3);
+}
+
+.summary-total {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  font-size: 2.25rem;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary-total .row-meta {
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.summary-split,
+.summary-day {
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.portfolio-summary .field-hint {
+  margin: var(--space-3) 0 0;
+}
+
+.stock-list {
+  margin-bottom: var(--space-4);
+}
+
+.stock-rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stock-rows li + li {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.stock-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.5rem auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 4rem;
+  padding: var(--space-2) 0;
+  color: var(--text);
+  text-decoration: none;
+}
+
+.stock-row:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.stock-row-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.stock-row-symbol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.stock-row-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 1.0625rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stock-row-missing {
+  grid-column: 2 / 4;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 500;
+}
+
+.stock-row-pct,
+.stock-row-pct.delta--up,
+.stock-row-pct.delta--down,
+.stock-row-pct.delta--flat {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+
+.stock-row-pct.delta--up {
+  color: var(--gain);
+}
+
+.stock-row-pct.delta--down {
+  color: var(--danger);
+}
+
+.stock-row-pct.delta--flat {
+  color: var(--muted);
+}
+
+.spark {
+  display: block;
+  width: 4.5rem;
+  height: 1.5rem;
+  color: var(--muted);
+}
+
+.spark.chart--up {
+  color: var(--gain);
+}
+
+.spark.chart--down {
+  color: var(--danger);
+}
+
+.spark-line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.add-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--accent);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.add-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.stock-row .tag {
+  padding: 0.125rem 0.5rem;
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+  text-transform: none;
+  border-color: var(--line-subtle);
+  color: var(--muted);
+}
+
+.stock-row .tag--Trim,
+.stock-row .tag--Sell,
+.stock-row .tag--waiting {
+  border-color: var(--badge);
+  color: var(--warn);
+  background: var(--warn-bg);
+}
+
+.stock-row .tag--Add {
+  border-color: var(--gain);
+  color: var(--gain);
+}
+
+.home-day {
+  margin: 0 0 var(--space-2);
+  color: var(--muted);
+}
