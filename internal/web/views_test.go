@@ -426,7 +426,7 @@ func TestTheViewsUseNoFloats(t *testing.T) {
 		"Float64": true, "InexactFloat64": true, "NewFromFloat": true, "NewFromFloat32": true,
 	}
 	fset := token.NewFileSet()
-	for _, name := range []string{"format.go", "today.go", "portfolio.go", "chart.go"} {
+	for _, name := range []string{"format.go", "today.go", "portfolio.go", "chart.go", "stock.go"} {
 		file, err := parser.ParseFile(fset, name, nil, 0)
 		if err != nil {
 			t.Fatal(err)

@@ -47,12 +47,23 @@ type chartRef struct {
 // chartPoint is a point on the canvas.
 type chartPoint struct{ X, Y int }
 
-// chartMark is a chartRef placed on the canvas.
+// chartMark is a chartRef placed on the canvas: a line across it at Y, and
+// its label ending at LabelX, just above the line or, near the top, below it.
 type chartMark struct {
-	Y     int
-	Label string
-	Class string
+	Y      int
+	X2     int
+	LabelX int
+	LabelY int
+	Label  string
+	Class  string
 }
+
+// markLabelGap is how far a mark's label sits from its line, in SVG units.
+const markLabelGap = 10
+
+// markLabelHeight is room for a label above its line; a line nearer the top
+// than this has its label below it.
+const markLabelHeight = 40
 
 // chartView is a drawn chart, ready for a template.
 type chartView struct {
@@ -72,9 +83,6 @@ type chartView struct {
 func (c chartView) ViewBox() string {
 	return "0 0 " + strconv.Itoa(c.Width) + " " + strconv.Itoa(c.Height)
 }
-
-// LabelX is where the marks' labels end: just inside the right edge.
-func (c chartView) LabelX() int { return c.Width - chartPad/2 }
 
 // drawChart draws the closes, oldest first, with each ref marked across them.
 // The vertical range covers the closes and the refs, so every mark sits at
@@ -139,9 +147,27 @@ func draw(closes []money.Price, refs []chartRef, width, height, pad int) (chartV
 		v.Trend = chartDown
 	}
 	for _, r := range refs {
-		v.Marks = append(v.Marks, chartMark{Y: y(priceCents(r.Price)), Label: r.Label, Class: r.Class})
+		my := y(priceCents(r.Price))
+		ly := my - markLabelGap
+		if my < markLabelHeight {
+			ly = my + markLabelHeight - markLabelGap
+		}
+		// A label that would overlap one already placed goes below its line.
+		for _, m := range v.Marks {
+			if abs(ly-m.LabelY) < markLabelHeight-markLabelGap {
+				ly = my + markLabelHeight - markLabelGap
+			}
+		}
+		v.Marks = append(v.Marks, chartMark{Y: my, X2: width, LabelX: width - pad/2, LabelY: ly, Label: r.Label, Class: r.Class})
 	}
 	return v, true
+}
+
+func abs(n int) int {
+	if n < 0 {
+		return -n
+	}
+	return n
 }
 
 // priceCents is a price as a whole number of cents. A Price always has two

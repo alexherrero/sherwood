@@ -116,3 +116,17 @@ func TestASparklineIsSmallWithNoMarks(t *testing.T) {
 		t.Errorf("sparkline %+v", c)
 	}
 }
+
+func TestCloseMarksDoNotShareALabelLine(t *testing.T) {
+	c, _ := drawChart(closesOf(t, "10.00", "20.00"), []chartRef{
+		{Price: money.MustParsePrice("12.00"), Label: "Avg cost $12.00"},
+		{Price: money.MustParsePrice("11.80"), Label: "Stop $11.80"},
+	})
+	cost, stop := c.Marks[0], c.Marks[1]
+	if cost.LabelY >= cost.Y {
+		t.Errorf("the first label is at y=%d, want above its line at y=%d", cost.LabelY, cost.Y)
+	}
+	if stop.LabelY <= stop.Y {
+		t.Errorf("the second label is at y=%d, want below its line at y=%d, clear of the first", stop.LabelY, stop.Y)
+	}
+}

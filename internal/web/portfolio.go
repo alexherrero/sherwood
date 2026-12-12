@@ -86,6 +86,8 @@ type suggestionView struct {
 	Stop string
 	// Date is the trading day of the rules run.
 	Date string
+	// stop is Stop as a price, for the Stock Detail chart's stop line.
+	stop sql.Null[money.Price]
 }
 
 // suggestionWords says each suggestion as a word.
@@ -244,6 +246,7 @@ func latestSuggestions(ctx context.Context, tx *sql.Tx) (map[string][]suggestion
 		}
 		if stop.Valid {
 			v.Stop = dollars(stop.V.Money())
+			v.stop = stop
 		}
 		out[symbol] = append(out[symbol], v)
 	}

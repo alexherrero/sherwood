@@ -17,7 +17,18 @@ func routePath(pattern string) string {
 	if pattern == "/{$}" {
 		return "/"
 	}
-	return pattern
+	return strings.ReplaceAll(pattern, "{symbol}", routeSymbol)
+}
+
+// routeSymbol fills a route's {symbol}: a made-up stock that a test visiting
+// every route holds (see holdRouteSymbol).
+const routeSymbol = "AAAA"
+
+// holdRouteSymbol records a holding of routeSymbol, so its Stock Detail page
+// exists.
+func (f *fixture) holdRouteSymbol() {
+	f.t.Helper()
+	f.recordHoldings("2026-11-16T14:00:00Z", "100.00", holding(f.t, routeSymbol, "1", "10.00"))
 }
 
 // shellRoutes are the read patterns that serve the shell, not data.
@@ -107,6 +118,7 @@ func TestTheServiceWorkerCachesOnlyTheShell(t *testing.T) {
 
 func TestEveryDataResponseIsNoStore(t *testing.T) {
 	f := newFixture(t)
+	f.holdRouteSymbol()
 	check := func(what string, w interface{ Header() http.Header }) {
 		t.Helper()
 		if got := w.Header().Get("Cache-Control"); got != "no-store" {
