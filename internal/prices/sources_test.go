@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -265,15 +266,39 @@ func TestTwelveDataStatuses(t *testing.T) {
 	}
 }
 
+// stepClock is a clock that moves only when the pacer waits: After moves it
+// forward by exactly the wait asked for. Gaps measured on it are the pacer's
+// own, free of the scheduler and network jitter that real time adds.
+type stepClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func (c *stepClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *stepClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	ch := make(chan time.Time, 1)
+	ch <- c.now
+	return ch
+}
+
 func TestTwelveDataPacesRequests(t *testing.T) {
+	clk := &stepClock{now: time.Date(2026, 1, 7, 12, 0, 0, 0, time.UTC)}
 	var times []time.Time
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		times = append(times, time.Now())
+		times = append(times, clk.Now())
 		_, _ = w.Write(fixture(t, "twelvedata_daily.json"))
 	}))
 	defer srv.Close()
 	gap := 60 * time.Millisecond
-	src := &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client(), MinInterval: gap}
+	src := &TwelveData{Key: secret.New(madeUpKey), BaseURL: srv.URL, Client: srv.Client(), MinInterval: gap, Clock: clk}
 	d := day(t, "2026-01-07")
 	for range 3 {
 		if _, err := src.DailyBars(context.Background(), "AAPL", d, d); err != nil {
@@ -285,9 +310,11 @@ func TestTwelveDataPacesRequests(t *testing.T) {
 			t.Errorf("request %d came %v after the one before, want at least %v", i, got, gap)
 		}
 	}
-	// A context that ends while waiting stops the wait.
+	// A context that ends while waiting stops the wait. The real clock's
+	// hour never arrives, so only the context can end it.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
+	src.Clock = clock.Real{}
 	src.MinInterval = time.Hour
 	if _, err := src.DailyBars(ctx, "AAPL", d, d); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled: err = %v", err)
