@@ -51,7 +51,7 @@
 <h2 class="card-title" id="limits">Limits</h2>
 </div>
 <div class="card-body stack">
-<p>Every order passes the risk check against these limits just before it is sent. You can tighten any of them here, and the change applies at once. Loosening one means editing the strategy file on the NAS and restarting; a change to the file also clears the tightenings made here.</p>
+<p>Every order passes the risk check against these limits just before it is sent. You can tighten any of them here, and the change applies at once. Loosening one means editing the strategy file on the NAS and restarting; a change to the file also clears the tightenings made here. The largest order, a stock's share of a book and the orders a day are each strategy's default; a strategy that sets its own, or is tightened alone, shows it under Strategies, and a tightening here still reaches every strategy above its new value.</p>
 </div>
 <ul class="rows">
 {{- range .Limits}}
@@ -112,9 +112,27 @@
 </div>
 <ul class="rows">
 {{- range .Limits}}
-<li class="row"><span class="row-label">{{.Words}}</span><span class="row-value">{{.Value}}</span></li>
+<li class="row"><span class="row-label">{{.Words}}{{if .Tightened}}<span class="row-meta">Tightened {{.Tightened}}</span>{{else if .Inherited}}<span class="row-meta">From the top-level limits</span>{{end}}</span><span class="row-value">{{.Value}}</span></li>
 {{- end}}
 </ul>
+<form class="card-body stack" method="post" action="/settings/strategies/limits">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="strategy" value="{{.Name}}">
+<div class="field">
+<label class="field-label" for="tighten-{{.Name}}">{{.Name}}'s limit to tighten</label>
+<select class="field-input" id="tighten-{{.Name}}" name="limit" required>
+{{- range .Limits}}
+<option value="{{.Key}}">{{.Words}} (now {{.Current}})</option>
+{{- end}}
+</select>
+</div>
+<div class="field">
+<label class="field-label" for="tighten-{{.Name}}-value">New value</label>
+<input class="field-input" id="tighten-{{.Name}}-value" name="value" type="text" inputmode="decimal" autocomplete="off" maxlength="20" required>
+<p class="field-hint">Only a tighter value is accepted, and only from an approval device. It applies to this strategy alone.</p>
+</div>
+<button type="submit" class="button button--full">Tighten {{.Name}}'s limit</button>
+</form>
 {{- if .Paused}}
 <form class="card-body stack" method="post" action="/settings/strategies/resume">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">

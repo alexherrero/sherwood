@@ -142,15 +142,15 @@ type Book struct {
 	Paused string
 }
 
-// NewBooks builds Snapshot.Books from the strategies' limits, under the
-// top-level limits in force (config.StrategyLimits.Under), and each book's
-// shares and cash and each paused strategy's reason, by strategy name. A
-// strategy with nothing recorded yet gets an empty book.
-func NewBooks(defs []config.StrategyDef, top config.Limits, held map[string]map[string]money.Quantity,
+// NewBooks builds Snapshot.Books from each strategy's limits in force
+// (limits.StrategiesInForce), each book's shares and cash, and each paused
+// strategy's reason, by strategy name. A strategy with nothing recorded yet
+// gets an empty book.
+func NewBooks(lims map[string]config.StrategyLimits, held map[string]map[string]money.Quantity,
 	cash map[string]money.Money, paused map[string]string) map[string]Book {
-	out := make(map[string]Book, len(defs))
-	for _, d := range defs {
-		out[d.Name] = Book{Limits: d.Limits.Under(top), Held: held[d.Name], Cash: cash[d.Name], Paused: paused[d.Name]}
+	out := make(map[string]Book, len(lims))
+	for name, l := range lims {
+		out[name] = Book{Limits: l, Held: held[name], Cash: cash[name], Paused: paused[name]}
 	}
 	return out
 }

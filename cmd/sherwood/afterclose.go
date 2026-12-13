@@ -447,11 +447,7 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 			closes[b.Symbol] = b.Close
 		}
 	}
-	top, err := limits.Effective(ctx, a.store.Reader(), a.strategy)
-	if err != nil {
-		return err
-	}
-	made, err := books.CheckPeaks(ctx, a.store, a.strategy, top, closes, date, a.clock.Now())
+	made, err := books.CheckPeaks(ctx, a.store, a.strategy, closes, date, a.clock.Now())
 	if err != nil {
 		return err
 	}

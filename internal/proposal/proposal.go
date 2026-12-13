@@ -209,6 +209,10 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 		if err != nil {
 			return err
 		}
+		own, err := limits.StrategiesInForce(ctx, tx, p.cfg.Strategy)
+		if err != nil {
+			return err
+		}
 		// The watchlist in force: the file's, plus the phone's additions.
 		watched, err := limits.Watchlist(ctx, tx, p.cfg.Strategy)
 		if err != nil {
@@ -227,7 +231,7 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 			if err != nil {
 				return err
 			}
-			snap := p.snapshot(now, in, lim, watched, sw, healthy, dayOrders(day, o.ID, in.closes))
+			snap := p.snapshot(now, in, lim, own, watched, sw, healthy, dayOrders(day, o.ID, in.closes))
 			v := p.cfg.Checker.Check(pl.risk, snap)
 			ch := orders.Change{Actor: orders.Risk, Verdict: v.String(), At: now}
 			switch {
@@ -503,7 +507,7 @@ func percent(f decimal.Decimal) string {
 
 // snapshot is the risk check's view at proposal: a preview for the order's
 // session, from the holdings, cash and closes the rules ran with.
-func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, watched []string, sw halt.State, healthy bool,
+func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, own map[string]config.StrategyLimits, watched []string, sw halt.State, healthy bool,
 	day []risk.DayOrder) risk.Snapshot {
 	bookHeld, bookCash := in.books.Positions()
 	return risk.Snapshot{
@@ -515,7 +519,7 @@ func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, watche
 		Watchlist: watched,
 		Held:      in.held,
 		Cash:      in.cash,
-		Books:     risk.NewBooks(p.cfg.Strategy.Strategies, lim, bookHeld, bookCash, in.paused),
+		Books:     risk.NewBooks(own, bookHeld, bookCash, in.paused),
 		Value:     in.value,
 		// The session's previous close is the signal's date's close.
 		PreviousCloseValue: in.value,

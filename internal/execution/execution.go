@@ -336,6 +336,10 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
+	own, err := limits.StrategiesInForce(ctx, q, e.strategy)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
 	// The watchlist in force: the file's, plus the phone's additions.
 	watched, err := limits.Watchlist(ctx, q, e.strategy)
 	if err != nil {
@@ -348,7 +352,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		Sectors:            e.strategy.Sectors,
 		Watchlist:          watched,
 		Cash:               cash,
-		Books:              risk.NewBooks(e.strategy.Strategies, lim, bookHeld, bookCash, books.Reasons(paused)),
+		Books:              risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
 		Value:              acct.Value,
 		PreviousCloseValue: previous,
 		LastCloses:         r.closes,

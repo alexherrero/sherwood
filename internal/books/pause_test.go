@@ -9,6 +9,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
@@ -18,6 +19,7 @@ import (
 // inherits the top level's 50%.
 func pauseFile() *config.Strategy {
 	f := file("0.5", "0.5")
+	f.Hash = "made-up-hash"
 	f.Strategies[0].Limits = config.StrategyLimits{MaxLossFromPeak: config.MustDecimal("0.20"), Own: []string{"max_loss_from_peak"}}
 	f.Strategies[1].Limits = config.StrategyLimits{MaxLossFromPeak: config.MustDecimal("0.50")}
 	return f
@@ -32,10 +34,9 @@ func TestABookPausesPastItsLossFromPeakAndOnlyYouResumeIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	day := func(n int) time.Time { return time.Date(2026, 11, 16+n, 0, 0, 0, 0, clock.Eastern) }
-	top := config.Limits{}
 	run := func(n int, close string) []Pause {
 		t.Helper()
-		made, err := CheckPeaks(ctx, s, f, top, map[string]money.Price{"AAAA": money.MustParsePrice(close)}, day(n), t0.Add(time.Duration(n)*24*time.Hour))
+		made, err := CheckPeaks(ctx, s, f, map[string]money.Price{"AAAA": money.MustParsePrice(close)}, day(n), t0.Add(time.Duration(n)*24*time.Hour))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,8 +112,7 @@ func TestABookPausesPastItsLossFromPeakAndOnlyYouResumeIt(t *testing.T) {
 }
 
 // A book that cannot be valued, or is worth nothing, records no peak and
-// never pauses; a strategy that inherits the top-level max_loss_from_peak
-// uses the value in force.
+// never pauses; a max_loss_from_peak tightened from the phone app applies.
 func TestPeaksSkipBooksWithoutAValueAndFollowTheTopLevel(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
@@ -122,7 +122,7 @@ func TestPeaksSkipBooksWithoutAValueAndFollowTheTopLevel(t *testing.T) {
 		t.Fatal(err)
 	}
 	d := time.Date(2026, 11, 16, 0, 0, 0, 0, clock.Eastern)
-	if made, err := CheckPeaks(ctx, s, f, config.Limits{}, map[string]money.Price{}, d, t0); err != nil || len(made) != 0 {
+	if made, err := CheckPeaks(ctx, s, f, map[string]money.Price{}, d, t0); err != nil || len(made) != 0 {
 		t.Fatalf("no close: %v, %v", made, err)
 	}
 	var n int
@@ -131,13 +131,15 @@ func TestPeaksSkipBooksWithoutAValueAndFollowTheTopLevel(t *testing.T) {
 		t.Fatalf("%d peaks recorded without a close or with an empty book", n)
 	}
 	closes := func(c string) map[string]money.Price { return map[string]money.Price{"AAAA": money.MustParsePrice(c)} }
-	if _, err := CheckPeaks(ctx, s, f, config.Limits{}, closes("10.00"), d, t0); err != nil {
+	if _, err := CheckPeaks(ctx, s, f, closes("10.00"), d, t0); err != nil {
 		t.Fatal(err)
 	}
-	// A 30% fall is inside swing's own 50%, but past the 25% the top level
-	// is now tightened to.
-	tight := config.MustDecimal("0.25")
-	made, err := CheckPeaks(ctx, s, f, config.Limits{MaxLossFromPeak: &tight}, closes("7.00"), d.AddDate(0, 0, 1), t0.Add(time.Hour))
+	// A 30% fall is inside swing's 50% from the file, but past the 25% it is
+	// now tightened to.
+	if _, err := limits.TightenStrategy(ctx, s, f, t0, "swing", "max_loss_from_peak", "0.25"); err != nil {
+		t.Fatal(err)
+	}
+	made, err := CheckPeaks(ctx, s, f, closes("7.00"), d.AddDate(0, 0, 1), t0.Add(time.Hour))
 	if err != nil || len(made) != 1 || made[0].Strategy != "swing" {
 		t.Fatalf("swing under a tightened top level: %+v, %v", made, err)
 	}

@@ -438,6 +438,10 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
+	own, err := limits.StrategiesInForce(ctx, tx, s.strategy)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
 	// The watchlist in force: the file's, plus the phone's additions.
 	watched, err := limits.Watchlist(ctx, tx, s.strategy)
 	if err != nil {
@@ -452,7 +456,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:          watched,
 		Held:               held,
 		Cash:               cash,
-		Books:              risk.NewBooks(s.strategy.Strategies, lim, bookHeld, bookCash, books.Reasons(paused)),
+		Books:              risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
 		Value:              value,
 		PreviousCloseValue: value,
 		LastCloses:         closes,

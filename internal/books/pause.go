@@ -13,6 +13,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -85,15 +86,19 @@ func Reasons(p map[string]Pause) map[string]string {
 
 // CheckPeaks values each strategy's book at closes after the close of date,
 // raises its recorded peak when the book is worth more, and pauses a
-// strategy whose book has fallen its max_loss_from_peak below its peak. top
-// is the top-level limits in force, for the strategies that inherit
-// max_loss_from_peak. A strategy already paused, or whose book cannot be
+// strategy whose book has fallen its max_loss_from_peak below its peak, as
+// in force (limits.StrategiesInForce: the file's, tightened from the phone
+// app). A strategy already paused, or whose book cannot be
 // valued (a holding with no close) or is worth nothing, is left as it is.
 // It returns the pauses it made.
-func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy, top config.Limits,
+func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
 	closes map[string]money.Price, date, at time.Time) ([]Pause, error) {
 	var made []Pause
 	err := inTx(ctx, s, func(tx *sql.Tx) error {
+		lims, err := limits.StrategiesInForce(ctx, tx, file)
+		if err != nil {
+			return err
+		}
 		b, err := holdings.CurrentBooks(ctx, tx)
 		if errors.Is(err, holdings.ErrNone) {
 			return nil
@@ -128,7 +133,7 @@ func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy, top 
 			case err != nil:
 				return fmt.Errorf("books: reading %s's peak: %w", def.Name, err)
 			}
-			loss, err := decimal.NewFromString(def.Limits.Under(top).MaxLossFromPeak.String())
+			loss, err := decimal.NewFromString(lims[def.Name].MaxLossFromPeak.String())
 			if err != nil || !loss.IsPositive() {
 				return fmt.Errorf("books: %s's max_loss_from_peak is not set", def.Name)
 			}

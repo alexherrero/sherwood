@@ -6,11 +6,9 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/alexherrero/sherwood/internal/books"
-	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/limits"
 )
 
@@ -20,6 +18,9 @@ import (
 // approval device, with a reason.
 const (
 	resumePath = "/settings/strategies/resume"
+	// tightenStrategyPath tightens one of a strategy's limits, with the
+	// fields strategyField, limitField and valueField.
+	tightenStrategyPath = "/settings/strategies/limits"
 	// The resume form's fields: which strategy, and why (reasonField, as
 	// for the stop switch's reset).
 	strategyField = "strategy"
@@ -33,42 +34,66 @@ var strategyResults = map[string]pushResult{
 	"notpaused": {Class: "notice--info", Title: "Nothing was changed.", Body: "That strategy is not paused."},
 	"noreason": {Class: "notice--warning", Title: "The strategy was not resumed.",
 		Body: "A resume needs a reason, of at most 500 characters."},
+	"tightened": {Class: "notice--info", Title: "The strategy's limit is tightened.",
+		Body: "It applies at once to the strategy's orders checked from now on, and the change is recorded with this device's tap. It lasts until the strategy file changes."},
+	"looser": {Class: "notice--warning", Title: "The strategy's limit was not changed.",
+		Body: "That would loosen it. A loosening is made by editing the strategy's limits in the strategy file on the NAS and restarting, never from the app."},
+	"same": {Class: "notice--info", Title: "The strategy's limit was not changed.", Body: "That is already the limit in force."},
+	"invalid": {Class: "notice--warning", Title: "The strategy's limit was not changed.",
+		Body: "That is not a valid value for this limit. Write a share like 0.10 for 10%, an amount like 500.00, or a whole number."},
+	"unknown": {Class: "notice--warning", Title: "The strategy's limit was not changed.", Body: "That strategy or limit cannot be tightened from the app."},
 }
 
 // strategyView is one strategy's limits and pause.
 type strategyView struct {
 	Name string
-	// Limits are the strategy's limits in force, in words.
-	Limits []otherView
+	// Limits are the strategy's limits in force.
+	Limits []strategyLimitView
 	// Paused is the pause's reason, or "" when the strategy is not paused;
 	// PausedAt says when.
 	Paused   string
 	PausedAt string
 }
 
-// loadStrategies reads each strategy's limits under top, the top-level
-// limits in force, and the pauses.
-func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx, top config.Limits) ([]strategyView, error) {
+// strategyLimitView is one of a strategy's limits.
+type strategyLimitView struct {
+	Key   string
+	Words string
+	// Value is the value in force in words; Current is it as written, for
+	// the form.
+	Value   string
+	Current string
+	// Inherited is true when the strategy takes the limit from the file's
+	// top-level limits.
+	Inherited bool
+	// Tightened says when the value was tightened from the phone app, or is
+	// "".
+	Tightened string
+}
+
+// loadStrategies reads each strategy's limits in force and the pauses.
+func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx) ([]strategyView, error) {
 	paused, err := books.Paused(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	applied, err := limits.ReadStrategies(ctx, tx, s.strategy)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]strategyView, 0, len(s.strategy.Strategies))
 	for _, def := range s.strategy.Strategies {
-		l := def.Limits.Under(top)
-		from := func(name string) string {
-			if slices.Contains(l.Own, name) {
-				return ""
+		a := applied[def.Name]
+		v := strategyView{Name: def.Name}
+		for _, spec := range limits.StrategySpecs() {
+			cur := spec.Value(a.Limits)
+			lv := strategyLimitView{Key: spec.Key, Words: spec.Words, Value: limitWords(spec.Kind, cur), Current: cur,
+				Inherited: spec.Key != "max_holdings" && !slices.Contains(a.Limits.Own, spec.Key)}
+			if c, ok := a.Tightened[spec.Key]; ok {
+				lv.Tightened = when(c.At)
 			}
-			return ", from the top-level limits"
+			v.Limits = append(v.Limits, lv)
 		}
-		v := strategyView{Name: def.Name, Limits: []otherView{
-			{"Most holdings", strconv.Itoa(min(l.MaxHoldings, config.MaxHoldings))},
-			{"Largest order", limitWords(limits.Amount, l.MaxOrderValue.String()) + from("max_order_value")},
-			{"Largest share of its book in one stock", limitWords(limits.Share, l.MaxStockShare.String()) + from("max_stock_share")},
-			{"Most orders a day", strconv.Itoa(l.MaxOrdersPerDay) + from("max_orders_per_day")},
-			{"Pauses after a fall from its peak of", limitWords(limits.ShareBelowOne, l.MaxLossFromPeak.String()) + from("max_loss_from_peak")},
-		}}
 		if p, ok := paused[def.Name]; ok {
 			v.Paused, v.PausedAt = p.Reason, when(p.At)
 		}
@@ -77,10 +102,17 @@ func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx, top config.Limi
 	return out, nil
 }
 
-// mountStrategies registers the resume action, limited to the approval
-// devices like every other change to trading.
+// strategyChange words a change to one strategy's limit for the history.
+func strategyChange(strategy, key, oldV, newV string) (setting, from, to string) {
+	spec, _ := limits.LookupStrategy(key)
+	return strategy + ": " + strings.ToLower(spec.Words[:1]) + spec.Words[1:], limitWords(spec.Kind, oldV), limitWords(spec.Kind, newV)
+}
+
+// mountStrategies registers the resume and tighten actions, limited to the
+// approval devices like every other change to trading.
 func (s *Server) mountStrategies() {
 	s.HandleChange(resumePath, http.HandlerFunc(s.resume), ApprovalDevicesOnly)
+	s.HandleChange(tightenStrategyPath, http.HandlerFunc(s.tightenStrategy), ApprovalDevicesOnly)
 }
 
 func backToStrategies(w http.ResponseWriter, r *http.Request, result string) {
@@ -102,5 +134,30 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 	default:
 		refuse(w, r, "the handler failed", http.StatusInternalServerError,
 			"The resume could not be recorded, so the strategy is still paused. Try again.")
+	}
+}
+
+// tightenStrategy records a tightening of one of a strategy's limits, which
+// applies at once.
+func (s *Server) tightenStrategy(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.PostForm.Get(strategyField))
+	c, err := limits.TightenStrategy(r.Context(), s.store, s.strategy, s.clock.Now(), name,
+		r.PostForm.Get(limitField), r.PostForm.Get(valueField))
+	switch {
+	case err == nil:
+		s.logger.Warn("limit tightened", "setting", c.Setting, "old_value", c.Old, "new_value", c.New,
+			"change_source", string(limits.Phone))
+		backToStrategies(w, r, "tightened")
+	case errors.Is(err, limits.ErrLooser):
+		backToStrategies(w, r, "looser")
+	case errors.Is(err, limits.ErrSame):
+		backToStrategies(w, r, "same")
+	case errors.Is(err, limits.ErrInvalid):
+		backToStrategies(w, r, "invalid")
+	case errors.Is(err, limits.ErrUnknown):
+		backToStrategies(w, r, "unknown")
+	default:
+		refuse(w, r, "the handler failed", http.StatusInternalServerError,
+			"The limit could not be recorded, so it is unchanged. Try again.")
 	}
 }
