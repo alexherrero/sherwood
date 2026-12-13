@@ -13,19 +13,25 @@
 // approved orders in a fixed order:
 //
 //  1. Ordinary sells (trims and rule exits), unless the stop switch is on.
-//     Before each one goes, the holding's resting stop is resized to the
-//     shares that will be left, or called off when none will, so the stop
-//     and the sell never cover more shares than are held.
-//  2. Protective stops, even while the switch is on. Each holding keeps one
-//     resting stop for all its shares. Its price is the highest of the stop
-//     resting now, any protective sell proposed for the session, and the
-//     stop the strategies' stop rules gave the holding at the last close, so
-//     a trailing rule's raise after the close is applied here and a stop
-//     never moves down. When the broker cancelled or expired the holding's
-//     last stop, that stop's price counts too, so its replacement is never
-//     lower. When the price or the share count changes, the old
-//     stop is called off and then the new one sent, never the other way
-//     round, so two stops never cover the same shares.
+//     Before each one goes, the selling strategy's resting stop on the
+//     stock is resized to the shares its book will have left, or called off
+//     when none will, so the stops and the sell never cover more shares than
+//     are held. Other strategies' stops on the stock are not touched.
+//  2. Protective stops, even while the switch is on. Each book holding a
+//     stock (a strategy's, or the unassigned book's) keeps one resting stop
+//     for exactly its shares, under its own strategy name. Its price is the
+//     highest of the book's stop resting now, any protective sell proposed
+//     for the session, and the stop the strategy's stop rules gave the
+//     holding at the last close, so a trailing rule's raise after the close
+//     is applied here and a stop never moves down. When the broker cancelled
+//     or expired the book's last stop, that stop's price counts too, so its
+//     replacement is never lower. A stop placed before the books existed
+//     carries one strategy's name for every share; the unassigned book's
+//     stop is never lower than it. When the price or the share count
+//     changes, the old stop is called off and then the new one sent, never
+//     the other way round, and books whose stops cover more than they own
+//     are worked first, so a stock's stops never cover more shares than are
+//     held.
 //  3. Buys, unless the stop switch is on.
 //
 // An order the risk check refuses moves to `blocked` with the refusal as its

@@ -166,14 +166,21 @@ func (h *harness) hold(t *testing.T, held map[string]string) {
 	holdingstest.Own(t, h.store, "test-trend", prevShut.Add(time.Second))
 }
 
-// order makes an order of kind k for date and moves it along path.
+// order makes test-trend's order of kind k for date and moves it along path.
 func (h *harness) order(t *testing.T, k signals.Kind, sym, shares string, price *money.Price, date time.Time,
 	path ...orders.State) orders.Order {
+	t.Helper()
+	return h.orderAs(t, "test-trend", k, sym, shares, price, date, path...)
+}
+
+// orderAs is order for strategy.
+func (h *harness) orderAs(t *testing.T, strategy string, k signals.Kind, sym, shares string, price *money.Price,
+	date time.Time, path ...orders.State) orders.Order {
 	t.Helper()
 	var o orders.Order
 	err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
 		var err error
-		o, _, err = orders.Create(context.Background(), tx, orders.New{Strategy: "test-trend", Symbol: sym,
+		o, _, err = orders.Create(context.Background(), tx, orders.New{Strategy: strategy, Symbol: sym,
 			Date: date, Kind: k, Quantity: q(shares), Price: price, Reason: "test: made-up reason",
 			StrategyHash: h.strategy.Hash}, orders.Proposer, h.clock.Now())
 		for _, to := range path {
@@ -200,20 +207,34 @@ func (h *harness) approved(t *testing.T, k signals.Kind, sym, shares string, pri
 	return h.order(t, k, sym, shares, price, session, orders.AwaitingApproval, orders.Approved)
 }
 
-// resting is a stop sent at an earlier session and resting at the broker.
+// resting is test-trend's stop sent at an earlier session and resting at
+// the broker.
 func (h *harness) resting(t *testing.T, sym, shares, stop string) orders.Order {
 	t.Helper()
-	return h.order(t, signals.KindStopSell, sym, shares, p(stop), prev,
+	return h.restingAs(t, "test-trend", sym, shares, stop)
+}
+
+// restingAs is resting for strategy.
+func (h *harness) restingAs(t *testing.T, strategy, sym, shares, stop string) orders.Order {
+	t.Helper()
+	return h.orderAs(t, strategy, signals.KindStopSell, sym, shares, p(stop), prev,
 		orders.Approved, orders.Submitted, orders.Accepted)
 }
 
-// suggest records the stop rules' stop for a holding at the previous close.
+// suggest records test-trend's stop rules' stop for a holding at the
+// previous close.
 func (h *harness) suggest(t *testing.T, sym, stop string) {
+	t.Helper()
+	h.suggestAs(t, "test-trend", sym, stop)
+}
+
+// suggestAs is suggest for strategy.
+func (h *harness) suggestAs(t *testing.T, strategy, sym, stop string) {
 	t.Helper()
 	if _, err := h.store.Writer().Exec(`INSERT INTO holding_suggestions
 		(strategy, symbol, trading_date, suggestion, reason, stop, strategy_hash, created_at)
 		VALUES (?, ?, ?, 'hold', '', ?, ?, ?)`,
-		"test-trend", sym, "2026-03-02", stop, h.strategy.Hash, store.FormatTime(prevShut)); err != nil {
+		strategy, sym, "2026-03-02", stop, h.strategy.Hash, store.FormatTime(prevShut)); err != nil {
 		t.Fatal(err)
 	}
 }
