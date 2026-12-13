@@ -12,6 +12,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -208,6 +209,10 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 		if err != nil {
 			return err
 		}
+		own, err := limits.StrategiesInForce(ctx, tx, p.cfg.Strategy)
+		if err != nil {
+			return err
+		}
 		// The watchlist in force: the file's, plus the phone's additions.
 		watched, err := limits.Watchlist(ctx, tx, p.cfg.Strategy)
 		if err != nil {
@@ -226,7 +231,7 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 			if err != nil {
 				return err
 			}
-			snap := p.snapshot(now, in, lim, watched, sw, healthy, dayOrders(day, o.ID, in.closes))
+			snap := p.snapshot(now, in, lim, own, watched, sw, healthy, dayOrders(day, o.ID, in.closes))
 			v := p.cfg.Checker.Check(pl.risk, snap)
 			ch := orders.Change{Actor: orders.Risk, Verdict: v.String(), At: now}
 			switch {
@@ -303,7 +308,7 @@ type inputs struct {
 	primary     string                    // the date's primary price source
 	held        map[string]money.Quantity // the account's shares, for the risk check
 	books       holdings.Books            // each strategy's book, for sizing sells
-	bookCash    map[string]money.Money    // each strategy's cash, for the risk check
+	paused      map[string]string         // each paused strategy's reason
 	cash        money.Money
 	value       money.Money // cash plus holdings at the date's close; zero when not valued
 	date        time.Time
@@ -315,7 +320,7 @@ func stopKey(strategy, symbol string) string { return strategy + "\x00" + symbol
 func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, error) {
 	q := p.cfg.Store.Reader()
 	in := &inputs{date: date, stops: map[string]*money.Price{}, closes: map[string]money.Price{},
-		held: map[string]money.Quantity{}, bookCash: map[string]money.Money{}}
+		held: map[string]money.Quantity{}}
 	var err error
 	if in.signals, err = signals.Load(ctx, q, date); err != nil {
 		return nil, err
@@ -355,11 +360,13 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 	if d.Holdings.ID != 0 {
 		set = &d.Holdings
 	}
-	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
+	paused, err := books.Paused(ctx, q)
+	if err != nil {
 		return nil, err
 	}
-	for _, name := range in.books.Names() {
-		in.bookCash[name] = in.books.CashOf(name)
+	in.paused = books.Reasons(paused)
+	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
+		return nil, err
 	}
 	total := in.cash
 	var unpriced []string
@@ -500,19 +507,20 @@ func percent(f decimal.Decimal) string {
 
 // snapshot is the risk check's view at proposal: a preview for the order's
 // session, from the holdings, cash and closes the rules ran with.
-func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, watched []string, sw halt.State, healthy bool,
+func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, own map[string]config.StrategyLimits, watched []string, sw halt.State, healthy bool,
 	day []risk.DayOrder) risk.Snapshot {
+	bookHeld, bookCash := in.books.Positions()
 	return risk.Snapshot{
-		Now:          now,
-		Calendar:     p.cfg.Calendar,
-		Preview:      true,
-		Limits:       lim,
-		Sectors:      p.cfg.Strategy.Sectors,
-		Watchlist:    watched,
-		Held:         in.held,
-		Cash:         in.cash,
-		StrategyCash: in.bookCash,
-		Value:        in.value,
+		Now:       now,
+		Calendar:  p.cfg.Calendar,
+		Preview:   true,
+		Limits:    lim,
+		Sectors:   p.cfg.Strategy.Sectors,
+		Watchlist: watched,
+		Held:      in.held,
+		Cash:      in.cash,
+		Books:     risk.NewBooks(own, bookHeld, bookCash, in.paused),
+		Value:     in.value,
 		// The session's previous close is the signal's date's close.
 		PreviousCloseValue: in.value,
 		LastCloses:         in.closes,

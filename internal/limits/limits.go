@@ -25,7 +25,6 @@ const (
 	OrderValue    Name = "limits.max_order_value"
 	OrdersPerDay  Name = "limits.max_orders_per_day"
 	DailyLoss     Name = "limits.daily_loss_limit"
-	Holdings      Name = "limits.max_holdings"
 	SectorShare   Name = "limits.max_sector_share"
 	LimitDistance Name = "limits.max_limit_distance"
 )
@@ -91,21 +90,18 @@ func decimalText(d config.Decimal) string { return d.String() }
 
 // specs are the tightenable limits, in the design's order.
 var specs = []Spec{
-	{Name: StockShare, Words: "Largest share of the portfolio in one stock", Kind: Share,
+	{Name: StockShare, Words: "Largest share of a strategy's book in one stock", Kind: Share,
 		get: func(l config.Limits) string { return decimalText(l.MaxStockShare) },
 		set: func(l *config.Limits, v string) { l.MaxStockShare = config.MustDecimal(v) }},
 	{Name: OrderValue, Words: "Largest value of one order", Kind: Amount,
 		get: func(l config.Limits) string { return l.MaxOrderValue.String() },
 		set: func(l *config.Limits, v string) { l.MaxOrderValue = money.MustParseMoney(v) }},
-	{Name: OrdersPerDay, Words: "Most orders sent in one trading day", Kind: Count,
+	{Name: OrdersPerDay, Words: "Most orders a strategy sends in one trading day", Kind: Count,
 		get: func(l config.Limits) string { return strconv.Itoa(l.MaxOrdersPerDay) },
 		set: func(l *config.Limits, v string) { l.MaxOrdersPerDay, _ = strconv.Atoi(v) }},
 	{Name: DailyLoss, Words: "Daily loss limit", Kind: Amount,
 		get: func(l config.Limits) string { return l.DailyLossLimit.String() },
 		set: func(l *config.Limits, v string) { l.DailyLossLimit = money.MustParseMoney(v) }},
-	{Name: Holdings, Words: "Most holdings", Kind: Count,
-		get: func(l config.Limits) string { return strconv.Itoa(l.MaxHoldings) },
-		set: func(l *config.Limits, v string) { l.MaxHoldings, _ = strconv.Atoi(v) }},
 	{Name: SectorShare, Words: "Largest share of the portfolio in one sector", Kind: Share, Optional: true,
 		get: func(l config.Limits) string {
 			if l.MaxSectorShare == nil {
@@ -190,8 +186,6 @@ func (s Spec) parse(text string, l config.Limits) (string, error) {
 			return "", fmt.Errorf("%w: %s is not a whole number", ErrInvalid, text)
 		case n < 1:
 			return "", fmt.Errorf("%w: it must be at least 1", ErrInvalid)
-		case s.Name == Holdings && n > config.MaxHoldings:
-			return "", fmt.Errorf("%w: it must be at most %d", ErrInvalid, config.MaxHoldings)
 		}
 		return strconv.Itoa(n), nil
 	}
@@ -511,11 +505,11 @@ func orNone(v string) string {
 
 // History returns the newest n recorded changes to the limits, the
 // watchlist, the strategy file's hash, the mode, the confirmation of live
-// mode and the strategy books, newest first.
+// mode, the strategy books and each strategy's own limits, newest first.
 func History(ctx context.Context, q Querier, n int) ([]Change, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT id, changed_at, setting, old_value, new_value, source FROM settings_changes
-		 WHERE setting IN (?, ?, ?, ?) OR setting LIKE 'limits.%' OR setting LIKE 'books.%' ORDER BY id DESC LIMIT ?`,
+		 WHERE setting IN (?, ?, ?, ?) OR setting LIKE 'limits.%' OR setting LIKE 'books.%' OR setting LIKE 'strategies.%' ORDER BY id DESC LIMIT ?`,
 		HashSetting, WatchSetting, ModeSetting, LiveSetting, n)
 	if err != nil {
 		return nil, fmt.Errorf("limits: reading changes: %w", err)

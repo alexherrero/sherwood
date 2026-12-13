@@ -63,7 +63,7 @@ func TestPortfolioRowsLinkToEachStockWithTheirTagAndSparkline(t *testing.T) {
 	f.recordSuggestion("swing", "BBBB", "2026-11-13", string(signals.SuggestTrim), "fake_rule: another made-up reason", "")
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		"Holdings · 2 of 20 max", "Tap for details",
+		"Holdings · 2 of 500 max", "Tap for details",
 		`<a class="stock-row" href="/stock/AAAA">`,
 		`AAAA <span class="tag tag--Hold">Hold</span>`, `<span class="row-meta">10 sh · $12.50</span>`,
 		`$150.00<span class="stock-row-pct delta--up">&#43;20.0%</span>`,

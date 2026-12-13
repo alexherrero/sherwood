@@ -194,8 +194,8 @@ func TestReplaceKeepsHistory(t *testing.T) {
 }
 
 func TestOverLimitIsRecordedAndFlagged(t *testing.T) {
-	if Limit != 20 {
-		t.Fatalf("Limit = %d; migration 0003's CHECK says 20, so change both together", Limit)
+	if Limit != 500 {
+		t.Fatalf("Limit = %d; migration 0010's CHECK says 500, so change both together", Limit)
 	}
 	ctx := context.Background()
 	s := openStore(t)
@@ -228,32 +228,32 @@ func TestOverLimitIsRecordedAndFlagged(t *testing.T) {
 	}
 }
 
-// The schema itself refuses a 21st holding written without the flag, however
+// The schema itself refuses a 501st holding written without the flag, however
 // the rows are written.
-func TestSchemaRefuses21stHoldingWithoutFlag(t *testing.T) {
+func TestSchemaRefuses501stHoldingWithoutFlag(t *testing.T) {
 	s := openStore(t)
 	w := s.Writer()
 	insRow := `INSERT INTO snapshot_holdings (snapshot_id, symbol, quantity, average_cost, opened_on) VALUES (?, ?, '1', '1.00', '2026-01-05')`
 
-	if _, err := w.Exec(`INSERT INTO holding_snapshots (source, as_of, holding_count, over_limit) VALUES ('import', ?, 21, 0)`, store.FormatTime(t0)); err == nil {
-		t.Fatal("a 21-holding snapshot without the over-limit flag was accepted")
+	if _, err := w.Exec(`INSERT INTO holding_snapshots (source, as_of, holding_count, over_limit) VALUES ('import', ?, 501, 0)`, store.FormatTime(t0)); err == nil {
+		t.Fatal("a 501-holding snapshot without the over-limit flag was accepted")
 	}
-	if _, err := w.Exec(`INSERT INTO holding_snapshots (source, as_of, holding_count, over_limit) VALUES ('import', ?, 20, 1)`, store.FormatTime(t0)); err == nil {
-		t.Fatal("a 20-holding snapshot with the over-limit flag was accepted")
+	if _, err := w.Exec(`INSERT INTO holding_snapshots (source, as_of, holding_count, over_limit) VALUES ('import', ?, 500, 1)`, store.FormatTime(t0)); err == nil {
+		t.Fatal("a 500-holding snapshot with the over-limit flag was accepted")
 	}
 
-	res, err := w.Exec(`INSERT INTO holding_snapshots (source, as_of, holding_count, over_limit) VALUES ('import', ?, 20, 0)`, store.FormatTime(t0))
+	res, err := w.Exec(`INSERT INTO holding_snapshots (source, as_of, holding_count, over_limit) VALUES ('import', ?, 500, 0)`, store.FormatTime(t0))
 	if err != nil {
 		t.Fatal(err)
 	}
 	id, _ := res.LastInsertId()
-	for i := range 20 {
-		if _, err := w.Exec(insRow, id, fmt.Sprintf("TST%02d", i)); err != nil {
+	for i := range 500 {
+		if _, err := w.Exec(insRow, id, fmt.Sprintf("TST%03d", i)); err != nil {
 			t.Fatalf("holding %d: %v", i+1, err)
 		}
 	}
-	if _, err := w.Exec(insRow, id, "TST20"); err == nil || !strings.Contains(err.Error(), "holding_count") {
-		t.Fatalf("21st holding without the flag: err = %v, want a holding_count refusal", err)
+	if _, err := w.Exec(insRow, id, "TST500"); err == nil || !strings.Contains(err.Error(), "holding_count") {
+		t.Fatalf("501st holding without the flag: err = %v, want a holding_count refusal", err)
 	}
 }
 
@@ -445,7 +445,7 @@ func TestHoldingArithmetic(t *testing.T) {
 }
 
 func TestLimitMatchesConfig(t *testing.T) {
-	if Limit != config.MaxHoldings {
-		t.Fatalf("Limit = %d, config.MaxHoldings = %d", Limit, config.MaxHoldings)
+	if Limit != config.MaxStrategies*config.MaxHoldings {
+		t.Fatalf("Limit = %d, config.MaxStrategies × config.MaxHoldings = %d", Limit, config.MaxStrategies*config.MaxHoldings)
 	}
 }

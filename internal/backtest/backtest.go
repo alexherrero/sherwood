@@ -195,7 +195,7 @@ func runStrategy(cfg Config, def config.StrategyDef) (*Result, error) {
 		rules:   sr,
 		policy:  money.PolicyFor(cfg.Strategy.Limits.FractionalShares),
 		margin:  margin,
-		maxHeld: min(cfg.Strategy.Limits.MaxHoldings, config.MaxHoldings),
+		maxHeld: min(def.Limits.MaxHoldings, config.MaxHoldings),
 		symbols: slices.Sorted(slices.Values(def.Stocks)),
 		series:  map[string]*series{},
 		cash:    capital,

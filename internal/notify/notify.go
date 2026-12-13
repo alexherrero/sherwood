@@ -42,6 +42,7 @@ const (
 	kindJobMissed     kind = "job_missed"
 	kindBackupFailed  kind = "backup_failed"
 	kindBrokerLogin   kind = "broker_login_needed"
+	kindPaused        kind = "strategy_paused"
 )
 
 // Alert is one notification. Make one with a constructor in this package; the
@@ -88,11 +89,16 @@ func BackupFailed() Alert { return Alert{kind: kindBackupFailed} }
 // need to log in to the broker again on the NAS.
 func BrokerLoginNeeded() Alert { return Alert{kind: kindBrokerLogin} }
 
+// StrategyPaused says that a strategy paused because its book fell too far
+// from its peak. It never says which strategy or by how much: Settings shows
+// the pause and its reason, and is where you resume it.
+func StrategyPaused() Alert { return Alert{kind: kindPaused} }
+
 // Valid reports whether a was made by one of the constructors with sensible
 // values.
 func (a Alert) Valid() bool {
 	switch a.kind {
-	case kindTest, kindTradingHalted, kindJobFailed, kindJobMissed, kindBackupFailed, kindBrokerLogin:
+	case kindTest, kindTradingHalted, kindJobFailed, kindJobMissed, kindBackupFailed, kindBrokerLogin, kindPaused:
 		return a.count == 0
 	case kindBuysWaiting:
 		return a.count >= 1 && a.count <= maxCount
@@ -127,6 +133,8 @@ func (a Alert) Text() string {
 		return "The nightly backup failed"
 	case kindBrokerLogin:
 		return "Broker login needed"
+	case kindPaused:
+		return "A strategy paused"
 	}
 	return ""
 }
@@ -136,7 +144,7 @@ func (a Alert) Path() string {
 	switch a.kind {
 	case kindBuysWaiting:
 		return "/approvals"
-	case kindTest:
+	case kindTest, kindPaused:
 		return "/settings"
 	}
 	return "/"

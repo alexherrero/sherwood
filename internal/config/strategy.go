@@ -21,9 +21,12 @@ const StrategyVersion = 1
 // yet, so no strategy may take that name.
 const UnassignedBook = "unassigned"
 
-// MaxHoldings is the design's hard ceiling on holdings. The strategy file's
-// max_holdings may be lower, never higher.
-const MaxHoldings = 20
+// MaxHoldings is the design's hard ceiling on one strategy's holdings. A
+// strategy's max_holdings may be lower, never higher.
+const MaxHoldings = 50
+
+// MaxStrategies is the most strategies one strategy file may hold.
+const MaxStrategies = 10
 
 // Rule type names: the one list the strategy file is checked against. The
 // rule library in internal/rules gives each name its implementation; it reads
@@ -78,24 +81,29 @@ type Strategy struct {
 	Sectors map[string]string
 }
 
-// Limits are the risk check's limits. Every field except MaxSectorShare is
-// required in the file; the code holds no default values.
+// Limits are the file's top-level limits. Every field except MaxSectorShare
+// and MaxLossFromPeak is required in the file; the code holds no default
+// values. MaxStockShare, MaxOrderValue, MaxOrdersPerDay and MaxLossFromPeak
+// are each strategy's limit unless the strategy sets its own: the risk check
+// reads them from StrategyDef.Limits, never from here.
 type Limits struct {
-	// MaxStockShare is the largest share of the portfolio (0 to 1) one stock
-	// may hold after a buy fills.
+	// MaxStockShare is a strategy's largest share of its own book (0 to 1)
+	// in one stock after a buy fills.
 	MaxStockShare Decimal
 	// MaxOrderValue is the largest value of a single order, in dollars, at
 	// most two decimal places.
 	MaxOrderValue money.Money
-	// MaxOrdersPerDay is the most orders sent in one trading day, protective
-	// sells aside.
+	// MaxOrdersPerDay is the most orders a strategy sends in one trading
+	// day, protective sells aside.
 	MaxOrdersPerDay int
+	// MaxLossFromPeak is how far (above 0 and below 1) a strategy's book
+	// may fall below its highest recorded value before the strategy pauses.
+	// Nil means each strategy sets its own.
+	MaxLossFromPeak *Decimal
 	// DailyLossLimit is the loss since the previous close, in dollars, at
 	// which all trading stops for the rest of the day, at most two decimal
 	// places.
 	DailyLossLimit money.Money
-	// MaxHoldings is the most holdings after a buy fills, at most 20.
-	MaxHoldings int
 	// MaxSectorShare is the largest share of the portfolio (0 to 1) in one
 	// sector. Nil means no sector limit.
 	MaxSectorShare *Decimal
@@ -127,6 +135,50 @@ type StrategyDef struct {
 	// WithWatchlist).
 	IncludeWatchlist bool
 	Rules            []Rule
+	// Limits are the strategy's own limits, checked against its book: those
+	// it sets, and the file's top-level ones for the rest.
+	Limits StrategyLimits
+}
+
+// StrategyLimits are one strategy's limits, as in force for it.
+type StrategyLimits struct {
+	// MaxHoldings is the most stocks the strategy's book may hold after a
+	// buy fills, 1 to MaxHoldings. Each strategy sets its own.
+	MaxHoldings int
+	// MaxOrderValue is the largest value of one of the strategy's orders.
+	MaxOrderValue money.Money
+	// MaxStockShare is the largest share of the strategy's book (0 to 1) in
+	// one stock after a buy fills.
+	MaxStockShare Decimal
+	// MaxOrdersPerDay is the most orders the strategy sends in one trading
+	// day, protective sells aside.
+	MaxOrdersPerDay int
+	// MaxLossFromPeak is how far (above 0 and below 1) the strategy's book
+	// may fall below its highest recorded value before the strategy pauses.
+	MaxLossFromPeak Decimal
+	// Own lists the limits the strategy sets itself, by their names in the
+	// file, such as max_order_value; the rest come from the top level.
+	Own []string
+}
+
+// Under returns l with each limit the strategy does not set itself taken
+// from top: the top-level limits in force, which the phone app may have
+// tightened since the file was read.
+func (l StrategyLimits) Under(top Limits) StrategyLimits {
+	own := func(name string) bool { return slices.Contains(l.Own, name) }
+	if !own("max_order_value") {
+		l.MaxOrderValue = top.MaxOrderValue
+	}
+	if !own("max_stock_share") {
+		l.MaxStockShare = top.MaxStockShare
+	}
+	if !own("max_orders_per_day") {
+		l.MaxOrdersPerDay = top.MaxOrdersPerDay
+	}
+	if !own("max_loss_from_peak") && top.MaxLossFromPeak != nil {
+		l.MaxLossFromPeak = *top.MaxLossFromPeak
+	}
+	return l
 }
 
 // Rule is one rule entry: a rule type and its settings as written.
@@ -149,6 +201,7 @@ type limitsFile struct {
 	MaxStockShare            *Decimal     `yaml:"max_stock_share"`
 	MaxOrderValue            *amountText  `yaml:"max_order_value"`
 	MaxOrdersPerDay          *wholeNumber `yaml:"max_orders_per_day"`
+	MaxLossFromPeak          *Decimal     `yaml:"max_loss_from_peak"`
 	DailyLossLimit           *amountText  `yaml:"daily_loss_limit"`
 	MaxHoldings              *wholeNumber `yaml:"max_holdings"`
 	MaxSectorShare           *Decimal     `yaml:"max_sector_share"`
@@ -160,11 +213,22 @@ type limitsFile struct {
 }
 
 type strategyDefFile struct {
-	Name             string     `yaml:"name"`
-	PortfolioShare   *Decimal   `yaml:"portfolio_share"`
-	Stocks           []string   `yaml:"stocks"`
-	IncludeWatchlist bool       `yaml:"include_watchlist"`
-	Rules            []ruleFile `yaml:"rules"`
+	Name             string              `yaml:"name"`
+	PortfolioShare   *Decimal            `yaml:"portfolio_share"`
+	Stocks           []string            `yaml:"stocks"`
+	IncludeWatchlist bool                `yaml:"include_watchlist"`
+	Rules            []ruleFile          `yaml:"rules"`
+	Limits           *strategyLimitsFile `yaml:"limits"`
+}
+
+// strategyLimitsFile is a strategy's own limits: the ones a strategy may set
+// for itself.
+type strategyLimitsFile struct {
+	MaxHoldings     *wholeNumber `yaml:"max_holdings"`
+	MaxOrderValue   *amountText  `yaml:"max_order_value"`
+	MaxStockShare   *Decimal     `yaml:"max_stock_share"`
+	MaxOrdersPerDay *wholeNumber `yaml:"max_orders_per_day"`
+	MaxLossFromPeak *Decimal     `yaml:"max_loss_from_peak"`
 }
 
 type ruleFile struct {
@@ -204,7 +268,7 @@ func ParseStrategy(data []byte) (*Strategy, error) {
 	}
 	s.Limits = checkLimits(p, f.Limits)
 	s.Watchlist = checkSymbols(p, "watchlist", f.Watchlist)
-	s.Strategies = checkStrategies(p, f.Strategies)
+	s.Strategies = checkStrategies(p, f.Strategies, s.Limits)
 	s.Sectors = checkSectors(p, f.Sectors, s)
 
 	if err := p.err(); err != nil {
@@ -282,13 +346,15 @@ func checkLimits(p *problems, f *limitsFile) Limits {
 	} else {
 		l.DailyLossLimit = amount(p, "limits.daily_loss_limit", *f.DailyLossLimit)
 	}
-	if f.MaxHoldings == nil {
-		missing("max_holdings")
-	} else {
-		l.MaxHoldings = int(*f.MaxHoldings)
-		if l.MaxHoldings < 1 || l.MaxHoldings > MaxHoldings {
-			p.add("limits.max_holdings is %d, but it must be from 1 to %d", l.MaxHoldings, MaxHoldings)
-		}
+	if f.MaxHoldings != nil {
+		p.add("limits.max_holdings is no longer set for the whole portfolio: each strategy sets its own, from 1 to %d. "+
+			"Move it into each strategy as limits: max_holdings: %d, and delete it from the top-level limits",
+			MaxHoldings, int(*f.MaxHoldings))
+	}
+	if f.MaxLossFromPeak != nil {
+		d := *f.MaxLossFromPeak
+		l.MaxLossFromPeak = &d
+		share(p, "limits.max_loss_from_peak", d, false, true)
 	}
 	if f.MaxSectorShare != nil {
 		d := *f.MaxSectorShare
@@ -378,10 +444,13 @@ func checkSymbols(p *problems, field string, symbols []string) []string {
 	return slices.Clone(symbols)
 }
 
-func checkStrategies(p *problems, defs []strategyDefFile) []StrategyDef {
+func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []StrategyDef {
 	if len(defs) == 0 {
 		p.add("strategies is missing or empty")
 		return nil
+	}
+	if len(defs) > MaxStrategies {
+		p.add("strategies lists %d strategies, but a strategy file may hold at most %d", len(defs), MaxStrategies)
 	}
 	out := make([]StrategyDef, 0, len(defs))
 	names := make(map[string]bool, len(defs))
@@ -426,6 +495,7 @@ func checkStrategies(p *problems, defs []strategyDefFile) []StrategyDef {
 			}
 			def.Rules = append(def.Rules, Rule(r))
 		}
+		def.Limits = checkStrategyLimits(p, where, f.Limits, top)
 		out = append(out, def)
 	}
 	if total.Cmp(ratOne) > 0 {
@@ -435,6 +505,52 @@ func checkStrategies(p *problems, defs []strategyDefFile) []StrategyDef {
 			total.FloatString(places))
 	}
 	return out
+}
+
+// checkStrategyLimits resolves one strategy's limits: its own where it sets
+// them, the top level's for the rest. A limit missing from both is reported
+// against the strategy only when the top level may leave it out, so a missing
+// top-level limit is not reported twice.
+func checkStrategyLimits(p *problems, where string, f *strategyLimitsFile, top Limits) StrategyLimits {
+	if f == nil {
+		f = &strategyLimitsFile{}
+	}
+	l := StrategyLimits{MaxOrderValue: top.MaxOrderValue, MaxStockShare: top.MaxStockShare, MaxOrdersPerDay: top.MaxOrdersPerDay}
+	field := func(name string) string {
+		l.Own = append(l.Own, name)
+		return where + ": limits." + name
+	}
+	if f.MaxHoldings == nil {
+		p.add("%s: limits.max_holdings is missing; each strategy sets its own, from 1 to %d", where, MaxHoldings)
+	} else {
+		l.MaxHoldings = int(*f.MaxHoldings)
+		if name := field("max_holdings"); l.MaxHoldings < 1 || l.MaxHoldings > MaxHoldings {
+			p.add("%s is %d, but it must be from 1 to %d", name, l.MaxHoldings, MaxHoldings)
+		}
+	}
+	if f.MaxOrderValue != nil {
+		l.MaxOrderValue = amount(p, field("max_order_value"), *f.MaxOrderValue)
+	}
+	if f.MaxStockShare != nil {
+		l.MaxStockShare = *f.MaxStockShare
+		share(p, field("max_stock_share"), l.MaxStockShare, false, false)
+	}
+	if f.MaxOrdersPerDay != nil {
+		l.MaxOrdersPerDay = int(*f.MaxOrdersPerDay)
+		if name := field("max_orders_per_day"); l.MaxOrdersPerDay < 1 {
+			p.add("%s is %d, but it must be at least 1", name, l.MaxOrdersPerDay)
+		}
+	}
+	switch {
+	case f.MaxLossFromPeak != nil:
+		l.MaxLossFromPeak = *f.MaxLossFromPeak
+		share(p, field("max_loss_from_peak"), l.MaxLossFromPeak, false, true)
+	case top.MaxLossFromPeak != nil:
+		l.MaxLossFromPeak = *top.MaxLossFromPeak
+	default:
+		p.add("%s: limits.max_loss_from_peak is missing; set it in the strategy's limits or in the file's top-level limits", where)
+	}
+	return l
 }
 
 // maxSectorLen bounds a sector name's length.

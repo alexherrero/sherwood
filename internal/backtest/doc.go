@@ -57,7 +57,7 @@
 // are taken in symbol order and a buy whose shares at its limit cost more
 // than the cash not yet promised to earlier buys is blocked. A buy of a stock
 // not yet held is blocked if it would take the strategy past the strategy
-// file's max_holdings (at most 20), counting stocks with a sell pending as
+// strategy's own max_holdings (at most 50), counting stocks with a sell pending as
 // still held. The other risk-check limits (order value, stock share, sector,
 // order count, daily loss) are not applied in a back-test.
 //

@@ -16,8 +16,8 @@ limits:
   max_stock_share: 0.10            # placeholder: at most 10% of the portfolio in one stock
   max_order_value: "100.00"        # placeholder dollar amount
   max_orders_per_day: 3
+  max_loss_from_peak: 0.15         # placeholder: a strategy pauses 15% below its book's highest value
   daily_loss_limit: "50.00"        # placeholder dollar amount
-  max_holdings: 12
   max_sector_share: 0.30
   max_limit_distance: 0.05
   buy_limit_margin: 0.01
@@ -37,6 +37,8 @@ strategies:
   - name: example-trend
     portfolio_share: 0.30
     stocks: [TECH1, TECH2, INDU1]
+    limits:
+      max_holdings: 3
     rules:
       - type: moving_average_cross
         settings:
@@ -52,6 +54,9 @@ strategies:
   - name: example-pullback
     portfolio_share: 0.25
     stocks: [HLTH1, STPL1]
+    limits:
+      max_holdings: 2
+      max_order_value: "50.00"     # placeholder: a tighter cap for this strategy alone
     # Also run these rules over the watchlist in force, which includes any
     # candidate added from the Feed view. Optional; left out means false.
     include_watchlist: true
@@ -71,6 +76,8 @@ strategies:
   - name: example-momentum
     portfolio_share: 0.25
     stocks: [ENRG1, FINC1, UTIL1, HLTH2]
+    limits:
+      max_holdings: 4
     rules:
       - type: momentum_ranking
         settings:

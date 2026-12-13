@@ -156,8 +156,8 @@ func TestBadSettings(t *testing.T) {
 		{config.RuleMomentumRanking, []string{"days", "60", "top", "5", "exit_rank", "3"}, []string{
 			"exit_rank is 3, but it must be at least top (5)",
 		}},
-		{config.RuleMomentumRanking, []string{"days", "60", "top", "21", "exit_rank", "101"}, []string{
-			`top is "21", but it must be a whole number from 1 to 20`,
+		{config.RuleMomentumRanking, []string{"days", "60", "top", "51", "exit_rank", "101"}, []string{
+			`top is "51", but it must be a whole number from 1 to 50`,
 			`exit_rank is "101", but it must be a whole number from 1 to 100`,
 		}},
 		{config.RulePullback, []string{"trend_days", "100", "high_days", "20", "pullback", "0"}, []string{

@@ -195,6 +195,8 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 		} else if c.Setting == limits.LiveSetting {
 			cv.Setting = "Live mode"
 			cv.From, cv.To = "", "confirmed"
+		} else if name, key, ok := limits.ParseStrategySetting(c.Setting); ok {
+			cv.Setting, cv.From, cv.To = strategyChange(name, key, c.Old, c.New)
 		} else if bk, ok := books.ParseSetting(c.Setting); ok {
 			cv.Setting, cv.From, cv.To = bookChange(bk, c.Old, c.New)
 		} else if spec, ok := limits.Lookup(limits.Name(c.Setting)); ok {
@@ -204,6 +206,9 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 		d.Changes = append(d.Changes, cv)
 	}
 
+	if d.Strategies, err = s.loadStrategies(ctx, tx); err != nil {
+		return err
+	}
 	if d.Gate, err = s.loadLive(ctx, tx); err != nil {
 		return err
 	}

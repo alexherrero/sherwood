@@ -379,10 +379,10 @@ func TestImportHoldingsRecordsAnEmptyAccount(t *testing.T) {
 	}
 }
 
-func TestImportHoldingsFlagsMoreThanTwentyHoldings(t *testing.T) {
+func TestImportHoldingsFlagsMoreThanTheLimitOfHoldings(t *testing.T) {
 	var rows []fakeRow
 	for i := range holdings.Limit + 1 {
-		rows = append(rows, row(fmt.Sprintf("T%02d", i), "1", "10.00", "2026-01-02"))
+		rows = append(rows, row(fmt.Sprintf("T%03d", i), "1", "10.00", "2026-01-02"))
 	}
 	r := runImport(t, fakeScenario{Replies: map[string]json.RawMessage{
 		opHoldings: okReply(holdingsResult(rows...)),
@@ -399,8 +399,9 @@ func TestImportHoldingsFlagsMoreThanTwentyHoldings(t *testing.T) {
 	if !set.OverLimit || len(set.Holdings) != holdings.Limit+1 {
 		t.Errorf("set has %d holdings, over limit %v; want %d, true", len(set.Holdings), set.OverLimit, holdings.Limit+1)
 	}
-	if !strings.Contains(r.stdout, "Warning: that is more than the limit of 20 holdings. All 21 are recorded") {
-		t.Errorf("output does not flag 21 holdings:\n%s", r.stdout)
+	// The account's limit is every strategy at its own ceiling: 10 × 50.
+	if !strings.Contains(r.stdout, "Warning: that is more than the limit of 500 holdings. All 501 are recorded") {
+		t.Errorf("output does not flag 501 holdings:\n%s", r.stdout)
 	}
 	checkOnlyImportTablesWritten(t, rowCounts(t, db))
 }

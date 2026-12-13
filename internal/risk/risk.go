@@ -45,8 +45,9 @@ func (k Kind) IsSell() bool { return k == Sell || k == ProtectiveSell }
 
 // Order is the order being checked.
 type Order struct {
-	// Strategy names the strategy that made the order. A buy must fit its
-	// book's cash (Snapshot.StrategyCash).
+	// Strategy names the strategy that made the order. A buy or an ordinary
+	// sell is checked against that strategy's book and limits
+	// (Snapshot.Books).
 	Strategy string
 	Symbol   string
 	Kind     Kind
@@ -93,8 +94,9 @@ type Snapshot struct {
 	// must be open. The zero value is the stricter send check.
 	Preview bool
 
-	// Limits are the effective limits: the strategy file's, tightened by
-	// any tightening recorded from the app.
+	// Limits are the effective top-level limits: the strategy file's,
+	// tightened by any tightening recorded from the app. Each strategy's own
+	// limits are in Books.
 	Limits config.Limits
 	// Sectors gives each stock's sector, from the strategy file. It is read
 	// only when Limits.MaxSectorShare is set.
@@ -108,11 +110,10 @@ type Snapshot struct {
 	Held map[string]money.Quantity
 	// Cash is the cash on hand, before the session's open buys settle.
 	Cash money.Money
-	// StrategyCash is each strategy book's cash, before its open buys
-	// settle. A buy may cost no more than its strategy's free cash. Nil
-	// means the books were not read, and only the account's cash is checked;
-	// every caller that sends or proposes an order sets it.
-	StrategyCash map[string]money.Money
+	// Books are each strategy's book and limits, by strategy name (see
+	// NewBooks). A buy or an ordinary sell whose strategy has no book here is
+	// refused.
+	Books map[string]Book
 	// Value is the portfolio's value now: cash plus holdings.
 	Value money.Money
 	// PreviousCloseValue is the portfolio's value at the previous close.
@@ -126,6 +127,32 @@ type Snapshot struct {
 	SwitchOff bool
 	// BrokerHealthy is true when the broker adapter is answering.
 	BrokerHealthy bool
+}
+
+// Book is one strategy's book and limits, as the risk check reads them.
+type Book struct {
+	// Limits are the strategy's limits in force.
+	Limits config.StrategyLimits
+	// Held is the shares the book holds of each stock.
+	Held map[string]money.Quantity
+	// Cash is the book's cash, before its open buys settle.
+	Cash money.Money
+	// Paused is why the strategy is paused, or "" when it is not. A paused
+	// strategy's buys are refused; its sells are not.
+	Paused string
+}
+
+// NewBooks builds Snapshot.Books from each strategy's limits in force
+// (limits.StrategiesInForce), each book's shares and cash, and each paused
+// strategy's reason, by strategy name. A strategy with nothing recorded yet
+// gets an empty book.
+func NewBooks(lims map[string]config.StrategyLimits, held map[string]map[string]money.Quantity,
+	cash map[string]money.Money, paused map[string]string) map[string]Book {
+	out := make(map[string]Book, len(lims))
+	for name, l := range lims {
+		out[name] = Book{Limits: l, Held: held[name], Cash: cash[name], Paused: paused[name]}
+	}
+	return out
 }
 
 // Checker is the risk check as the execution layer holds it.
@@ -142,7 +169,7 @@ func (Standard) Check(o Order, s Snapshot) Verdict { return Check(o, s) }
 // The checks, by the names a verdict shows.
 const (
 	CheckDetails     = "Order details"
-	CheckStockShare  = "One stock's share of the portfolio"
+	CheckStockShare  = "One stock's share of the strategy's book"
 	CheckOrderValue  = "Value of one order"
 	CheckOrderCount  = "Orders in one day"
 	CheckDailyLoss   = "Daily loss limit"
@@ -153,6 +180,7 @@ const (
 	CheckLimitPrice  = "Limit price near the last close"
 	CheckSharesHeld  = "Shares held"
 	CheckSameDay     = "No buy and sell of one stock in one day"
+	CheckPaused      = "Strategy not paused"
 	CheckSwitch      = "Stop switch off and broker healthy"
 	CheckMarketOpen  = "Market open"
 )

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/feed"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -412,7 +413,11 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 			value = value.Add(h.Value(last))
 		}
 	}
-	bookCash, err := holdings.StrategyCash(ctx, tx)
+	bookHeld, bookCash, err := holdings.CurrentPositions(ctx, tx)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
+	paused, err := books.Paused(ctx, tx)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
@@ -433,6 +438,10 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
+	own, err := limits.StrategiesInForce(ctx, tx, s.strategy)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
 	// The watchlist in force: the file's, plus the phone's additions.
 	watched, err := limits.Watchlist(ctx, tx, s.strategy)
 	if err != nil {
@@ -447,7 +456,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:          watched,
 		Held:               held,
 		Cash:               cash,
-		StrategyCash:       bookCash,
+		Books:              risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
 		Value:              value,
 		PreviousCloseValue: value,
 		LastCloses:         closes,

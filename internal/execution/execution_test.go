@@ -62,6 +62,8 @@ strategies:
   - name: test-trend
     portfolio_share: 0.50
     stocks: [AAA, BBB]
+    limits:
+      max_holdings: 20
     rules:
       - type: breakout
         settings:

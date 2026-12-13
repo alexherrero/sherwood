@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
@@ -245,7 +246,11 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	default:
 		cash = c.Amount
 	}
-	bookCash, err := holdings.StrategyCash(ctx, q)
+	bookHeld, bookCash, err := holdings.CurrentPositions(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
+	paused, err := books.Paused(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
@@ -331,6 +336,10 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
+	own, err := limits.StrategiesInForce(ctx, q, e.strategy)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
 	// The watchlist in force: the file's, plus the phone's additions.
 	watched, err := limits.Watchlist(ctx, q, e.strategy)
 	if err != nil {
@@ -343,7 +352,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		Sectors:            e.strategy.Sectors,
 		Watchlist:          watched,
 		Cash:               cash,
-		StrategyCash:       bookCash,
+		Books:              risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
 		Value:              acct.Value,
 		PreviousCloseValue: previous,
 		LastCloses:         r.closes,

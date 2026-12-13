@@ -13,13 +13,15 @@ version: 1
 
 # The risk check's limits. The code has no defaults: every limit must be set
 # here, except max_sector_share, which may be left out to turn the sector
-# limit off.
+# limit off, and max_loss_from_peak, which may be left out when every
+# strategy sets its own. The first four are each strategy's limits, checked
+# against its own book, unless the strategy sets its own under its limits.
 limits:
-  max_stock_share: 0.10            # largest share of the portfolio in one stock
+  max_stock_share: 0.10            # largest share of a strategy's book in one stock
   max_order_value: "100.00"        # largest value of a single order
-  max_orders_per_day: 3            # most orders sent in one trading day
-  daily_loss_limit: "50.00"        # loss since the previous close that stops trading for the day
-  max_holdings: 20                 # most holdings, at most 20
+  max_orders_per_day: 3            # most orders one strategy sends in one trading day
+  max_loss_from_peak: 0.15         # a strategy pauses after its book falls this far below its highest value
+  daily_loss_limit: "50.00"        # the portfolio's loss since the previous close that stops all trading for the day
   max_sector_share: 0.30           # optional: largest share of the portfolio in one sector
   max_limit_distance: 0.05         # how far a buy's limit price may be from the last close
   buy_limit_margin: 0.01           # buy limit price is this far above the previous close
@@ -47,12 +49,17 @@ sectors:
   MSFT: technology
   KO: consumer-staples
 
-# Each strategy is a named set of rules, the stocks it may trade and its share
-# of the portfolio. The shares must add up to no more than 1.
+# Each strategy is a named set of rules, the stocks it may trade, its share of
+# the portfolio and its own limits. The shares must add up to no more than 1,
+# and a file holds at most 10 strategies. Each strategy sets max_holdings (at
+# most 50) and may set its own max_order_value, max_stock_share,
+# max_orders_per_day and max_loss_from_peak in place of the top-level ones.
 strategies:
   - name: example-trend
     portfolio_share: 0.40
     stocks: [AAPL, MSFT]
+    limits:
+      max_holdings: 10             # most stocks this strategy holds at once, at most 50
     rules:
       - type: moving_average_cross
         settings:
@@ -68,6 +75,10 @@ strategies:
   - name: example-pullback
     portfolio_share: 0.30
     stocks: [KO]
+    limits:
+      max_holdings: 5
+      max_order_value: "50.00"     # optional: this strategy's own limit in place of the top-level one
+      max_loss_from_peak: 0.10
     # optional: also run these rules over the watchlist in force, including
     # stocks added from the Feed view. Left out, it means false.
     include_watchlist: true
