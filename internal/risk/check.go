@@ -338,7 +338,8 @@ func (c checker) sectorShare() Result {
 }
 
 // cash: a buy may not cost more than the cash not already promised to the
-// session's other buys. No margin. Applies to buys.
+// session's other buys, in the account or in its strategy's book. No margin.
+// Applies to buys.
 func (c checker) cash() Result {
 	const name = CheckCash
 	free := c.s.Cash.Sub(c.openBuys(func(string) bool { return true }))
@@ -346,7 +347,22 @@ func (c checker) cash() Result {
 		return refuse(name, fmt.Sprintf("The buy costs %s, more than the %s of cash free after today's other buys. Sherwood never borrows to buy.",
 			dollars(c.value), dollars(free)))
 	}
-	return pass(name, fmt.Sprintf("The buy costs %s; %s of cash is free after today's other buys.", dollars(c.value), dollars(free)))
+	if c.s.StrategyCash == nil {
+		return pass(name, fmt.Sprintf("The buy costs %s; %s of cash is free after today's other buys.", dollars(c.value), dollars(free)))
+	}
+	var promised money.Money
+	for _, d := range c.s.DayOrders {
+		if d.Kind == Buy && d.Open && d.Strategy == c.o.Strategy {
+			promised = promised.Add(d.Value)
+		}
+	}
+	own := c.s.StrategyCash[c.o.Strategy].Sub(promised)
+	if c.value.Cmp(own) > 0 {
+		return refuse(name, fmt.Sprintf("The buy costs %s, more than the %s of cash free in %s's book after its other buys today. A strategy buys only with its own cash.",
+			dollars(c.value), dollars(own), c.o.Strategy))
+	}
+	return pass(name, fmt.Sprintf("The buy costs %s; %s's book has %s of cash free after its other buys today, and the account %s.",
+		dollars(c.value), c.o.Strategy, dollars(own), dollars(free)))
 }
 
 // watchlist: the stock is on the watchlist or already held. Applies to buys.

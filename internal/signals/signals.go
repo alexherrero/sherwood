@@ -119,8 +119,12 @@ type Inputs struct {
 	// Bars are each stock's stored bars from the day's primary source,
 	// oldest first. Bars after Date are ignored.
 	Bars map[string][]prices.Bar
-	// Holdings are the holdings now.
+	// Holdings are the account's holdings now.
 	Holdings []holdings.Holding
+	// Books are the strategies' books. When set, each strategy's rules see
+	// only its own book's holdings, and shares no strategy owns get no
+	// signals. When nil, every strategy sees Holdings.
+	Books *holdings.Books
 }
 
 // Plan is what one rules run decided.
@@ -167,17 +171,20 @@ func Evaluate(in Inputs) (*Plan, error) {
 		return plan, nil
 	}
 
-	held := make(map[string]*rules.Holding, len(in.Holdings))
-	for _, h := range in.Holdings {
-		cost, err := h.CostPrice()
-		if err != nil {
-			return nil, fmt.Errorf("%w: holding %s: %w", ErrInput, h.Symbol, err)
-		}
-		held[h.Symbol] = &rules.Holding{Quantity: h.Quantity, Cost: cost, Opened: h.Opened}
-	}
-
 	excluded := map[string]bool{}
 	for _, def := range in.Strategy.Strategies {
+		own := in.Holdings
+		if in.Books != nil {
+			own = in.Books.Holdings(def.Name)
+		}
+		held := make(map[string]*rules.Holding, len(own))
+		for _, h := range own {
+			cost, err := h.CostPrice()
+			if err != nil {
+				return nil, fmt.Errorf("%w: holding %s: %w", ErrInput, h.Symbol, err)
+			}
+			held[h.Symbol] = &rules.Holding{Quantity: h.Quantity, Cost: cost, Opened: h.Opened}
+		}
 		set, err := rules.ParseSet(def)
 		if err != nil {
 			return nil, err

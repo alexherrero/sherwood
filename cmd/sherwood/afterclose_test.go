@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -16,11 +17,13 @@ import (
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/holdings/holdingstest"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/notify/notifytest"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/prices/pricestest"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/scheduler"
@@ -314,8 +317,19 @@ func TestAfterCloseCatchesUpWithEachDatesOwnBarsAndHoldings(t *testing.T) {
 		AsOf: at(t, "2026-11-24", 10, 0), Holdings: []holdings.Holding{held}, Cash: money.MustParseMoney("100.00")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := holdings.Record(ctx, h.store, holdings.Snapshot{Source: holdings.SourceFills,
-		AsOf: at(t, "2026-11-24", 17, 0), Cash: money.MustParseMoney("130.00")}); err != nil {
+	holdingstest.Own(t, h.store, "test-breakout", at(t, "2026-11-24", 10, 1))
+	err := orders.Update(ctx, h.store, func(tx *sql.Tx) error {
+		bk, err := holdings.ReadBook(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := bk.Sell("test-breakout", "BBB", money.MustParseQuantity("3"), money.MustParsePrice("10.00")); err != nil {
+			return err
+		}
+		_, _, err = bk.Write(ctx, tx, holdings.SourceFills, at(t, "2026-11-24", 17, 0))
+		return err
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -518,6 +532,7 @@ func (h *acHarness) recordCash(t *testing.T, date, amount string) {
 		AsOf: at(t, date, 10, 0), Cash: money.MustParseMoney(amount)}); err != nil {
 		t.Fatal(err)
 	}
+	holdingstest.Own(t, h.store, "test-breakout", at(t, date, 10, 1))
 }
 
 func TestAfterCloseProposesOrdersAndExpiresThemNextClose(t *testing.T) {

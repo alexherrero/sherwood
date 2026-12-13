@@ -206,6 +206,10 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	default:
 		cash = c.Amount
 	}
+	bookCash, err := holdings.StrategyCash(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
 	if r.closes, err = prices.LatestCloses(ctx, q, prev); err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
@@ -287,6 +291,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		Sectors:            e.strategy.Sectors,
 		Watchlist:          watched,
 		Cash:               cash,
+		StrategyCash:       bookCash,
 		Value:              acct.Value,
 		PreviousCloseValue: previous,
 		LastCloses:         r.closes,
@@ -329,7 +334,7 @@ func riskKind(o orders.Order) risk.Kind {
 
 // dayOrder is o as one of the session's other orders.
 func (r *run) dayOrder(o orders.Order) risk.DayOrder {
-	d := risk.DayOrder{Symbol: o.Symbol, Kind: riskKind(o)}
+	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
 	switch {
 	case o.Price != nil:
 		d.Value = o.Price.Mul(o.Quantity)

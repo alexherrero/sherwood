@@ -80,6 +80,24 @@ func CurrentBooks(ctx context.Context, q Querier) (Books, error) {
 	if !b.HasSet && !b.HasCash {
 		return Books{}, ErrNone
 	}
+	return b.read(ctx, q)
+}
+
+// BooksOf reads the books of a given holdings snapshot and cash reading,
+// such as the ones a rules run read as of its time (AsOf, CashAsOf). Either
+// may be nil when none had been recorded by then.
+func BooksOf(ctx context.Context, q Querier, set *Set, cash *Cash) (Books, error) {
+	b := Books{held: map[string]map[string]Holding{}, cash: map[string]money.Money{}}
+	if set != nil {
+		b.Set, b.HasSet = *set, true
+	}
+	if cash != nil {
+		b.Cash, b.HasCash = *cash, true
+	}
+	return b.read(ctx, q)
+}
+
+func (b Books) read(ctx context.Context, q Querier) (Books, error) {
 	if b.HasSet {
 		if err := b.readHoldings(ctx, q); err != nil {
 			return Books{}, err
@@ -538,5 +556,23 @@ func (b *Book) rebase(hs []Holding, cash money.Money) (*Book, error) {
 		return nil, fmt.Errorf("%w: the strategies own %s of cash, but the reading has %s", ErrBooksExceed, spent, cash)
 	}
 	out.cash[Unassigned] = rest
+	return out, nil
+}
+
+// StrategyCash returns each book's cash now, for the risk check's cash rule
+// (risk.Snapshot.StrategyCash). With nothing recorded yet every book has
+// none, so the map is empty, never nil.
+func StrategyCash(ctx context.Context, q Querier) (map[string]money.Money, error) {
+	out := map[string]money.Money{}
+	b, err := CurrentBooks(ctx, q)
+	switch {
+	case errors.Is(err, ErrNone):
+		return out, nil
+	case err != nil:
+		return nil, err
+	}
+	for _, name := range b.Names() {
+		out[name] = b.CashOf(name)
+	}
 	return out, nil
 }

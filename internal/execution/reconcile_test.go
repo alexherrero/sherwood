@@ -260,7 +260,12 @@ func TestAFailedListingHalts(t *testing.T) {
 // trading however the books split it.
 func TestReconciliationComparesTheBrokerWithEveryBook(t *testing.T) {
 	h := newHarness(t, passAll{})
-	h.hold(t, map[string]string{"AAA": "10"})
+	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: prevShut, Cash: money.MustParseMoney("10000.00"), Holdings: []holdings.Holding{{Symbol: "AAA",
+			Quantity: q("10"), AverageCost: money.MustParseMoney("10.00"), Opened: prevShut}}}); err != nil {
+		t.Fatal(err)
+	}
+	// 6 shares are test-trend's, 3 another strategy's, and 1 unassigned.
 	h.assign(t, "test-trend", "AAA", "6")
 	h.assign(t, "other-made-up", "AAA", "3")
 	h.agree(map[string]string{"AAA": "10"})

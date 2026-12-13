@@ -16,6 +16,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/holdings/holdingstest"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/notify/notifytest"
@@ -161,6 +162,8 @@ func (h *harness) hold(t *testing.T, held map[string]string) {
 		AsOf: prevShut, Holdings: hs, Cash: money.MustParseMoney("10000.00")}); err != nil {
 		t.Fatal(err)
 	}
+	// The one strategy owns the whole account (task 007's books).
+	holdingstest.Own(t, h.store, "test-trend", prevShut.Add(time.Second))
 }
 
 // order makes an order of kind k for date and moves it along path.

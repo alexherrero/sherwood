@@ -160,6 +160,7 @@ type afterCloseInputs struct {
 	// Unexported fields are not encoded.
 	set    holdings.Set   // the snapshot read
 	cash   *holdings.Cash // the cash reading, or nil
+	books  holdings.Books // the strategies' books of set and cash
 	stocks prices.Stocks  // Held and Watched, for the fetch
 	// strategy is the strategy file with the watchlist in force applied,
 	// for the rules: a strategy that opts in to the watchlist covers the
@@ -208,6 +209,13 @@ func (a *afterClose) gather(ctx context.Context, r scheduler.Run) (*afterCloseIn
 		return nil, err
 	default:
 		in.cash, in.CashID, in.Cash = &cash, cash.ID, &cash.Amount
+	}
+	var setRead *holdings.Set
+	if in.SnapshotID != 0 {
+		setRead = &in.set
+	}
+	if in.books, err = holdings.BooksOf(ctx, q, setRead, in.cash); err != nil {
+		return nil, err
 	}
 	for _, h := range in.set.Holdings {
 		in.Holdings = append(in.Holdings, holdingInput{Symbol: h.Symbol, Quantity: h.Quantity,
@@ -295,7 +303,7 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 		return err
 	}
 	runner := &signals.Runner{Store: a.store, Clock: a.clock, Log: log}
-	res, err := runner.Run(ctx, r.TradingDate, in.strategy, in.set.Holdings)
+	res, err := runner.RunBooks(ctx, r.TradingDate, in.strategy, in.books)
 	if err != nil {
 		return err
 	}

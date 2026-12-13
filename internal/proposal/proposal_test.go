@@ -14,6 +14,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/holdings/holdingstest"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -119,6 +120,17 @@ type harness struct {
 // The cash is 1000.00, so the portfolio is worth 1355.00 at the close.
 func newHarness(t *testing.T) *harness {
 	t.Helper()
+	return newHarnessFor(t, testStrategy(t), func(t *testing.T, s *store.Store, held []holdings.Holding, at time.Time) (holdings.Set, holdings.Cash) {
+		// The one strategy owns every share and all the cash (task 007).
+		return holdingstest.Own(t, s, "test-breakout", at)
+	})
+}
+
+// newHarnessFor is newHarness with strategy as the strategy file and split
+// handing the imported holdings and cash to the strategies' books.
+func newHarnessFor(t *testing.T, strategy *config.Strategy,
+	split func(t *testing.T, s *store.Store, held []holdings.Holding, at time.Time) (holdings.Set, holdings.Cash)) *harness {
+	t.Helper()
 	ctx := context.Background()
 	now := at(t, signalDate, 16, 30)
 	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "test.db"), now)
@@ -127,7 +139,7 @@ func newHarness(t *testing.T) *harness {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	log, out := loggingtest.New(t)
-	h := &harness{store: s, clock: clock.NewFake(now), alerts: &notifytest.Fake{}, logs: out, strategy: testStrategy(t)}
+	h := &harness{store: s, clock: clock.NewFake(now), alerts: &notifytest.Fake{}, logs: out, strategy: strategy}
 	h.halts, err = halt.New(halt.Config{Store: s, Clock: h.clock, Notifier: h.alerts, Logger: log})
 	if err != nil {
 		t.Fatal(err)
@@ -164,8 +176,13 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	set, cash = split(t, s, held, at(t, signalDate, 10, 1))
 	runner := &signals.Runner{Store: s, Clock: h.clock, Log: log}
-	if _, err := runner.Run(ctx, date(t, signalDate), h.strategy, set.Holdings); err != nil {
+	books, err := holdings.BooksOf(ctx, s.Reader(), &set, &cash)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.RunBooks(ctx, date(t, signalDate), h.strategy, books); err != nil {
 		t.Fatal(err)
 	}
 	h.day = Day{Date: date(t, signalDate), Holdings: set, Cash: &cash}
@@ -558,5 +575,74 @@ func TestATighteningFromThePhoneAppliesAtProposal(t *testing.T) {
 	}
 	if !strings.Contains(list[2].Verdict, "Refused: "+risk.CheckOrderValue) {
 		t.Errorf("the buy's verdict is %q, want refused on order value", list[2].Verdict)
+	}
+}
+
+// TestEachStrategySellsOnlyItsOwnShares is task 007's trim and exit check:
+// two strategies hold EEE and DDD, and each one's exit or trim is sized from
+// its own book, never the other's.
+func TestEachStrategySellsOnlyItsOwnShares(t *testing.T) {
+	two := testStrategy(t)
+	second := two.Strategies[0]
+	second.Name, second.Stocks = "test-second", []string{"DDD", "EEE"}
+	two.Strategies = append(two.Strategies, second)
+	h := newHarnessFor(t, two, func(t *testing.T, s *store.Store, _ []holdings.Holding, at time.Time) (holdings.Set, holdings.Cash) {
+		t.Helper()
+		ctx := context.Background()
+		tx, err := s.Writer().BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback() }()
+		bk, err := holdings.ReadBook(ctx, tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range []struct{ strategy, sym, n string }{
+			{"test-breakout", "BBB", "3"}, {"test-breakout", "DDD", "2"}, {"test-breakout", "EEE", "1"},
+			{"test-second", "DDD", "3"}, {"test-second", "EEE", "3"},
+		} {
+			if err := bk.Assign(a.strategy, a.sym, money.MustParseQuantity(a.n)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{"test-breakout", "test-second"} {
+			if err := bk.MoveCash(holdings.Unassigned, name, money.MustParseMoney("500.00")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+		return set, cash
+	})
+	// test-second's rules also trim DDD (the momentum rule's trim, recorded
+	// directly).
+	sd := date(t, signalDate)
+	if _, err := h.store.Writer().Exec(`INSERT INTO signals (idempotency_key, strategy, symbol, trading_date, side, kind,
+		rule_type, reason, strategy_hash, created_at) VALUES (?, 'test-second', 'DDD', ?, 'sell', 'trim', 'momentum',
+		'test: made-up trim', ?, ?)`,
+		signals.Key("test-second", "DDD", signals.SideSell, signals.KindTrim, sd), signalDate, h.strategy.Hash,
+		store.FormatTime(h.clock.Now())); err != nil {
+		t.Fatal(err)
+	}
+	h.propose(t, h.day)
+	var got []string
+	for _, o := range h.orders(t) {
+		got = append(got, o.Strategy+" "+o.Symbol+" "+string(o.Kind)+" "+o.Quantity.String())
+	}
+	want := []string{
+		"test-breakout BBB stop_sell 3",
+		"test-breakout EEE sell 1",
+		"test-second EEE sell 3",
+		"test-second DDD trim 1",
+		"test-breakout AAA buy 9",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("orders:\n got %q\nwant %q", got, want)
 	}
 }
