@@ -276,8 +276,9 @@ func rowCounts(t *testing.T, db *store.Store) map[string]int {
 	return counts
 }
 
-// importTables are the only tables an import may add rows to.
-var importTables = []string{"holding_snapshots", "snapshot_holdings", "cash_snapshots"}
+// importTables are the only tables an import may add rows to: the holdings
+// and cash, and the strategy books that carry over onto them (task 007).
+var importTables = []string{"holding_snapshots", "snapshot_holdings", "cash_snapshots", "book_holdings", "book_cash"}
 
 // checkOnlyImportTablesWritten fails if any table other than the import's
 // own (and the migration record) has rows: no order, signal or anything else.

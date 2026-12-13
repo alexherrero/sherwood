@@ -181,7 +181,8 @@ func check(hs []Holding) ([]Holding, error) {
 }
 
 // Replace records hs as the whole current set of holdings, as of asOf, from
-// src. It runs on tx, which must be a transaction on the store's writer; the
+// src. It writes no strategy books, so the set reads as wholly unassigned;
+// Book.Write and Record write the books with it. It runs on tx, which must be a transaction on the store's writer; the
 // caller commits it. A set of more than Limit holdings is recorded with
 // OverLimit set, not refused. An empty hs records that nothing is held.
 //
@@ -258,9 +259,11 @@ type Snapshot struct {
 }
 
 // Record writes snap's holdings and cash together in one transaction on the
-// store's writer, so they are either both current or neither is. Don't call
-// it while holding a transaction on the writer: that deadlocks. Use Replace
-// and RecordCash on that transaction instead.
+// store's writer, so they are either both current or neither is, and carries
+// the strategies' books over onto them: each strategy keeps its shares and
+// cash, and the rest of the reading is unassigned. It refuses
+// (ErrBooksExceed) a reading that holds less than the strategies own. Don't
+// call it while holding a transaction on the writer: that deadlocks.
 func Record(ctx context.Context, s *store.Store, snap Snapshot) (set Set, cash Cash, err error) {
 	tx, err := s.Writer().BeginTx(ctx, nil)
 	if err != nil {
@@ -271,10 +274,21 @@ func Record(ctx context.Context, s *store.Store, snap Snapshot) (set Set, cash C
 			_ = tx.Rollback()
 		}
 	}()
+	prev, err := ReadBook(ctx, tx)
+	if err != nil {
+		return Set{}, Cash{}, err
+	}
+	next, err := prev.rebase(snap.Holdings, snap.Cash)
+	if err != nil {
+		return Set{}, Cash{}, err
+	}
 	if set, err = Replace(ctx, tx, snap.Source, snap.AsOf, snap.Holdings); err != nil {
 		return Set{}, Cash{}, err
 	}
 	if cash, err = RecordCash(ctx, tx, snap.Source, snap.AsOf, snap.Cash); err != nil {
+		return Set{}, Cash{}, err
+	}
+	if err = next.writeBooks(ctx, tx, set.ID, cash.ID); err != nil {
 		return Set{}, Cash{}, err
 	}
 	if err = tx.Commit(); err != nil {

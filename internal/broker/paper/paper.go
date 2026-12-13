@@ -441,8 +441,8 @@ func (b *Broker) work(ctx context.Context, tx *sql.Tx, o orders.Order, date time
 		return nil
 	}
 	if o.Side == signals.SideBuy {
-		book.Buy(o.Symbol, f.Quantity, f.Price, date)
-	} else if err := book.Sell(o.Symbol, f.Quantity, f.Price); err != nil {
+		book.Buy(o.Strategy, o.Symbol, f.Quantity, f.Price, date)
+	} else if err := book.Sell(o.Strategy, o.Symbol, f.Quantity, f.Price); err != nil {
 		return fmt.Errorf("%w: order %d: %w", ErrSettle, o.ID, err)
 	}
 	after, rec, err := orders.RecordFill(ctx, tx, o.ID, orders.NewFill{
