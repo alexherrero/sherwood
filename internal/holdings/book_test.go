@@ -291,3 +291,30 @@ func TestMovesBetweenBooksWriteARevisionNotASnapshot(t *testing.T) {
 		t.Errorf("a refused move changed steady's cash to %s", after.CashOf("steady"))
 	}
 }
+
+// A sell's cost is that of the shares it takes: the strategy's own first,
+// then the unassigned book's, each at its own average cost.
+func TestASellsCostBlendsTheSharesItTakes(t *testing.T) {
+	bk := &Book{held: map[string]map[string]Holding{}, cash: map[string]money.Money{}}
+	bk.put("steady", holding("AAAA", "3", "10.00", day(2026, 11, 2)))
+	bk.put(Unassigned, holding("AAAA", "7", "20.00", day(2026, 3, 2)))
+	b := bk.Books()
+	for _, c := range []struct {
+		strategy, qty, want string
+		ok                  bool
+	}{
+		{"steady", "2", "10.00", true},
+		{"steady", "3", "10.00", true},
+		{"steady", "10", "17.00", true}, // (3 × 10.00 + 7 × 20.00) / 10
+		{"swing", "4", "20.00", true},   // none of its own: all unassigned
+		{Unassigned, "7", "20.00", true},
+		{Unassigned, "8", "", false}, // the unassigned book does not borrow
+		{"steady", "11", "", false},
+		{"steady", "0", "", false},
+	} {
+		got, ok := b.SellCost(c.strategy, "AAAA", money.MustParseQuantity(c.qty))
+		if ok != c.ok || (ok && !got.Equal(money.MustParseMoney(c.want))) {
+			t.Errorf("SellCost(%s, %s) = %s, %v; want %s, %v", c.strategy, c.qty, got, ok, c.want, c.ok)
+		}
+	}
+}

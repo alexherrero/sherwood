@@ -83,6 +83,9 @@ var views = []view{
 // in views, which lists pages with one fixed address each.
 var stockView = view{path: stockPrefix + "{symbol}", name: "Stock", content: "stock", tab: "/portfolio", load: loadStock}
 
+// strategiesView compares the strategies, under Portfolio.
+var strategiesView = view{path: strategiesPath, name: "Strategies", content: "strategies", tab: "/portfolio", load: loadStrategiesPage}
+
 // feedPath was the Feed view's address; it now forwards to Portfolio's AI
 // Ideas, which shows the same candidates.
 const feedPath = "/feed"
@@ -273,6 +276,7 @@ func (s *Server) mountShell() {
 		s.HandleRead(v.pattern(), s.viewHandler(v))
 	}
 	s.HandleRead(stockView.pattern(), s.viewHandler(stockView))
+	s.HandleRead(strategiesView.pattern(), s.viewHandler(strategiesView))
 	// The old Orders address is a redirect, not a page, so it is not listed
 	// with the read routes; the guards still wrap it.
 	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))

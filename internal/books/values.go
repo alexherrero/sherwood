@@ -135,3 +135,43 @@ func amount(v Value, m money.Money) any {
 	}
 	return m.String()
 }
+
+// ReadValues returns every recorded book value, by trading date and then
+// in the order recorded.
+func ReadValues(ctx context.Context, q Querier) ([]Value, error) {
+	rows, err := q.QueryContext(ctx, `SELECT strategy, trading_date, run, at, coalesce(cash, ''), coalesce(holdings_value, ''),
+		coalesce(value, ''), coalesce(peak, ''), skipped FROM book_values ORDER BY trading_date, id`)
+	if err != nil {
+		return nil, fmt.Errorf("books: reading book values: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []Value
+	for rows.Next() {
+		var v Value
+		var day, at, cash, held, value, peak string
+		if err := rows.Scan(&v.Strategy, &day, &v.Run, &at, &cash, &held, &value, &peak, &v.Skipped); err != nil {
+			return nil, fmt.Errorf("books: reading book values: %w", err)
+		}
+		if v.Date, err = time.ParseInLocation(clock.DateLayout, day, clock.Eastern); err != nil {
+			return nil, fmt.Errorf("books: reading book values: %w", err)
+		}
+		if v.At, err = store.ParseTime(at); err != nil {
+			return nil, fmt.Errorf("books: reading book values: %w", err)
+		}
+		if v.Skipped == "" {
+			for _, f := range []struct {
+				dst *money.Money
+				src string
+			}{{&v.Cash, cash}, {&v.Holdings, held}, {&v.Value, value}, {&v.Peak, peak}} {
+				if *f.dst, err = money.ParseMoney(f.src); err != nil {
+					return nil, fmt.Errorf("books: reading %s's value on %s: %w", v.Strategy, day, err)
+				}
+			}
+		}
+		out = append(out, v)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("books: reading book values: %w", err)
+	}
+	return out, nil
+}

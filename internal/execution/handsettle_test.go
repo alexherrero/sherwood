@@ -216,3 +216,20 @@ func snapshotCount(t *testing.T, h *harness) int {
 	}
 	return n
 }
+
+// A sell the broker reports filled records what its shares cost.
+func TestASellFilledAtTheBrokerRecordsTheSharesCost(t *testing.T) {
+	h := newHarness(t, passAll{})
+	h.hold(t, map[string]string{"AAA": "10"})
+	trim := h.approved(t, signals.KindTrim, "AAA", "4", nil)
+	h.fake.Answer(brokertest.Place, broker.Report{Ref: trim.Key, Status: broker.StatusFilled, Filled: q("4"),
+		FillPrice: p("11.00")}, nil)
+	h.send(t)
+	fills, err := orders.Fills(context.Background(), h.store.Reader(), trim.ID)
+	if err != nil || len(fills) != 1 {
+		t.Fatalf("fills %+v, %v; want one", fills, err)
+	}
+	if fills[0].Cost == nil || fills[0].Cost.String() != "10.00" {
+		t.Errorf("the fill's cost is %v, want 10.00", fills[0].Cost)
+	}
+}

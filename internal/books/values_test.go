@@ -101,6 +101,24 @@ func TestEachBookIsValuedAfterARunWithItsPeak(t *testing.T) {
 	if got := rows(); !reflect.DeepEqual(got, want) {
 		t.Errorf("rows:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	// ReadValues gives the same rows back.
+	read, err := ReadValues(ctx, s.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var again []string
+	for _, v := range read {
+		line := v.Date.Format(clock.DateLayout) + " " + v.Run + " " + v.Strategy
+		if v.Skipped != "" {
+			line += " skipped: " + v.Skipped
+		} else {
+			line += " " + v.Cash.String() + "+" + v.Holdings.String() + "=" + v.Value.String() + " peak " + v.Peak.String()
+		}
+		again = append(again, line)
+	}
+	if !reflect.DeepEqual(again, want) {
+		t.Errorf("ReadValues:\n%s\nwant:\n%s", strings.Join(again, "\n"), strings.Join(want, "\n"))
+	}
 
 	// A book the file no longer names is still valued, after the file's
 	// strategies and before the unassigned book.

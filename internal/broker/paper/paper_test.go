@@ -446,3 +446,29 @@ func TestAStopSellsOnlyItsOwnBooksShares(t *testing.T) {
 		t.Errorf("unassigned cash = %s, want 1000.00", got)
 	}
 }
+
+// A sell's fill records the average cost of the shares it sold, the
+// strategy's own when it holds them; a buy's fill records none.
+func TestASellsFillRecordsTheSharesCost(t *testing.T) {
+	h := newHarness(t)
+	h.hold(t, "1000.00", map[string]string{"AAA": "10", "BBB": "5"})
+	sell := h.accepted(t, signals.KindTrim, "AAA", "4", nil, session)
+	buy := h.accepted(t, signals.KindAdd, "BBB", "1", p("20.00"), session)
+	h.settle(t, bar("AAA", "10.30", "10.50", "9.95", "10.40"), bar("BBB", "19.00", "19.50", "18.80", "19.20"))
+	for _, c := range []struct {
+		id   int64
+		want string
+	}{{sell.ID, "10.00"}, {buy.ID, "none"}} {
+		fills, err := orders.Fills(context.Background(), h.store.Reader(), c.id)
+		if err != nil || len(fills) != 1 {
+			t.Fatalf("fills %+v, %v", fills, err)
+		}
+		got := "none"
+		if fills[0].Cost != nil {
+			got = fills[0].Cost.String()
+		}
+		if got != c.want {
+			t.Errorf("order %d's fill cost %s, want %s", c.id, got, c.want)
+		}
+	}
+}

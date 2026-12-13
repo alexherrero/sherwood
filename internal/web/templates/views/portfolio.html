@@ -22,10 +22,12 @@
 <p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
 {{- end}}
 <p class="field-hint">Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
+<p class="card-foot"><a href="/strategies">Compare strategies<span aria-hidden="true"> ›</span></a></p>
 </section>
 {{- else if .HasCash -}}
 <section class="card portfolio-summary" aria-label="Summary">
 <p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
+<p class="card-foot"><a href="/strategies">Compare strategies<span aria-hidden="true"> ›</span></a></p>
 </section>
 {{- end}}
 <nav class="segments" aria-label="Show">

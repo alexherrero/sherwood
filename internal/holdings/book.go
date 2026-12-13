@@ -246,6 +246,28 @@ func (b Books) Find(strategy, symbol string) (Holding, bool) {
 	return h, ok
 }
 
+// SellCost is the average cost per share of the qty shares a sell of
+// symbol for strategy takes, as Book.Sell takes them: the strategy's own
+// first, then the unassigned book's for the rest, each at its own average
+// cost. ok is false when the two books together cannot cover qty.
+func (b Books) SellCost(strategy, symbol string, qty money.Quantity) (cost money.Money, ok bool) {
+	own, _ := b.Find(strategy, symbol)
+	var spare Holding
+	if strategy != Unassigned {
+		spare, _ = b.Find(Unassigned, symbol)
+	}
+	if qty.IsZero() || own.Quantity.Add(spare.Quantity).Cmp(qty) < 0 {
+		return money.Money{}, false
+	}
+	fromOwn := qty
+	if own.Quantity.Cmp(qty) < 0 {
+		fromOwn = own.Quantity
+	}
+	fromSpare, _ := qty.Sub(fromOwn)
+	total := own.AverageCost.Decimal().Mul(fromOwn.Decimal()).Add(spare.AverageCost.Decimal().Mul(fromSpare.Decimal()))
+	return money.FromDecimal(total.DivRound(qty.Decimal(), costPlaces)), true
+}
+
 // CashOf returns the book's cash.
 func (b Books) CashOf(strategy string) money.Money { return b.cash[strategy] }
 

@@ -221,8 +221,12 @@ func (e *Executor) settleOne(ctx context.Context, o orders.Order, rep broker.Rep
 				return errDifference{fmt.Sprintf("%s: the broker reports %s shares filled without a fill price sherwood can record.",
 					describe(o), rep.Filled)}
 			}
+			cost, err := sellCost(ctx, tx, o, rep.Filled)
+			if err != nil {
+				return err
+			}
 			cur, _, err = orders.RecordFill(ctx, tx, o.ID, orders.NewFill{Date: fillDate, Quantity: rep.Filled,
-				Price: *rep.FillPrice, Actor: actor, At: now,
+				Price: *rep.FillPrice, Actor: actor, At: now, Cost: cost,
 				Reason: fmt.Sprintf("%s, at the broker's price of %s.", how, rep.FillPrice)})
 			if errors.Is(err, orders.ErrOverfill) {
 				return errDifference{fmt.Sprintf("%s: the broker reports %s shares filled, more than the order's %s.",
@@ -270,6 +274,26 @@ func (e *Executor) settleOne(ctx context.Context, o orders.Order, rep broker.Rep
 		return orders.Order{}, err
 	}
 	return out, nil
+}
+
+// sellCost is the average cost per share of the qty shares a sell of o
+// takes from the books as they stand (holdings.Books.SellCost), or nil for a
+// buy or shares the books do not hold, which recordInBook then refuses.
+func sellCost(ctx context.Context, tx *sql.Tx, o orders.Order, qty money.Quantity) (*money.Money, error) {
+	if o.Side == signals.SideBuy {
+		return nil, nil
+	}
+	b, err := holdings.CurrentBooks(ctx, tx)
+	if errors.Is(err, holdings.ErrNone) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if c, ok := b.SellCost(o.Strategy, o.Symbol, qty); ok {
+		return &c, nil
+	}
+	return nil, nil
 }
 
 // recordInBook applies a fill of o to the holdings and cash, and writes them

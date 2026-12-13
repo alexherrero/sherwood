@@ -149,7 +149,7 @@ func History(ctx context.Context, q Querier, id int64) ([]Event, error) {
 
 // Fills lists an order's fills, oldest first.
 func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, order_id, trading_date, quantity, price, value, reason, filled_at
+	rows, err := q.QueryContext(ctx, `SELECT id, order_id, trading_date, quantity, price, value, reason, filled_at, cost
 		FROM fills WHERE order_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
@@ -160,8 +160,9 @@ func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
 		var (
 			f        Fill
 			date, at string
+			cost     sql.NullString
 		)
-		if err := rows.Scan(&f.ID, &f.OrderID, &date, &f.Quantity, &f.Price, &f.Value, &f.Reason, &at); err != nil {
+		if err := rows.Scan(&f.ID, &f.OrderID, &date, &f.Quantity, &f.Price, &f.Value, &f.Reason, &at, &cost); err != nil {
 			return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
 		}
 		if f.Date, err = parseDate(date); err != nil {
@@ -169,6 +170,13 @@ func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
 		}
 		if f.At, err = store.ParseTime(at); err != nil {
 			return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
+		}
+		if cost.Valid {
+			c, err := money.ParseMoney(cost.String)
+			if err != nil {
+				return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
+			}
+			f.Cost = &c
 		}
 		out = append(out, f)
 	}

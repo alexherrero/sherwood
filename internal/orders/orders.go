@@ -223,6 +223,10 @@ type Fill struct {
 	Value  money.Money
 	Reason string
 	At     time.Time
+	// Cost is a sell's average cost per share of the shares it sold, as
+	// the book held them just before; nil for a buy, and for a sell
+	// recorded before costs were (task 009).
+	Cost *money.Money
 }
 
 // NewFill is what RecordFill needs.
@@ -238,6 +242,9 @@ type NewFill struct {
 	// one found by lookup.
 	Actor Actor
 	At    time.Time
+	// Cost is a sell's average cost per share (Fill.Cost), from
+	// holdings.Books.SellCost; nil for a buy.
+	Cost *money.Money
 }
 
 // Querier is what the readers need: a *sql.DB (such as store.Reader()) or a
@@ -435,11 +442,16 @@ func RecordFill(ctx context.Context, tx *sql.Tx, id int64, f NewFill) (Order, Fi
 		Value:    f.Price.Mul(f.Quantity),
 		Reason:   f.Reason,
 		At:       f.At.UTC(),
+		Cost:     f.Cost,
+	}
+	var cost any
+	if f.Cost != nil {
+		cost = f.Cost.String()
 	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO fills
-		(order_id, trading_date, quantity, price, value, reason, filled_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		(order_id, trading_date, quantity, price, value, reason, filled_at, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, fill.Date.Format(clock.DateLayout), fill.Quantity, fill.Price, fill.Value, fill.Reason,
-		store.FormatTime(fill.At))
+		store.FormatTime(fill.At), cost)
 	if err != nil {
 		return Order{}, Fill{}, fmt.Errorf("orders: recording a fill of order %d: %w", id, err)
 	}

@@ -1,0 +1,420 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/alexherrero/sherwood/internal/books"
+	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/limits"
+	"github.com/alexherrero/sherwood/internal/money"
+)
+
+// The Strategies page compares the strategies by the values their books
+// were recorded at after each run (books.RecordValues), and each strategy
+// has a page of its own under strategiesPath.
+const strategiesPath = "/strategies"
+
+// compareRanges are the Strategies chart's ranges; the last, All, has no
+// limit. The default is three months.
+var compareRanges = []stockRange{
+	{key: "1m", name: "1M", months: -1},
+	{key: "3m", name: "3M", months: -3},
+	{key: "1y", name: "1Y", years: -1},
+	{key: "all", name: "All"},
+}
+
+// compareRangeWords say each range in full, for the chart's text.
+var compareRangeWords = map[string]string{"1m": "the past month", "3m": "the past three months",
+	"1y": "the past year", "all": "the whole record"}
+
+// compareRangeOf reads the range parameter; anything else is three months.
+func compareRangeOf(r *http.Request) stockRange {
+	k := r.URL.Query().Get("range")
+	for _, cr := range compareRanges {
+		if cr.key == k {
+			return cr
+		}
+	}
+	return compareRanges[1]
+}
+
+// since is the first date the range covers, counted back from end; the zero
+// time for All.
+func (sr stockRange) since(end time.Time) time.Time {
+	if sr.key == "all" {
+		return time.Time{}
+	}
+	return end.AddDate(sr.years, sr.months, sr.days)
+}
+
+// compareData is what the Strategies page shows.
+type compareData struct {
+	// Recorded is false until a book value has been recorded.
+	Recorded bool
+	// AsOf is the newest trading date with a recorded value.
+	AsOf   string
+	Ranges []activityFilter
+	// RangeWords says the selected range in full, such as "the past three
+	// months".
+	RangeWords string
+	// Chart is nil when the range holds fewer than two dates.
+	Chart     *linesView
+	ChartText string
+	// Strategies are the strategy file's strategies in its order, then any
+	// other book with a recorded value.
+	Strategies []strategyRow
+	Unassigned *strategyRow
+}
+
+// strategyRow is one strategy's figures.
+type strategyRow struct {
+	Name string
+	Href string
+	// InFile is false for a book the strategy file no longer names.
+	InFile bool
+	Paused bool
+	// Valued is false when the strategy's newest record is skipped; Why
+	// then says why. Value and the returns are shown only when valued.
+	Valued bool
+	Why    string
+	Value  string
+	// Range is the return over the selected range, and Since the return
+	// since the first recorded value; either is nil with no base to
+	// measure from.
+	Range *pill
+	Since *pill
+	// WorstDrop is the largest fall from a peak in the whole record, such
+	// as "−12.3%".
+	WorstDrop string
+	Holdings  int
+	// MaxHoldings is the strategy's max_holdings in force; 0 for a book
+	// the file does not name.
+	MaxHoldings int
+	// Trades counts the strategy's orders with a fill.
+	Trades int
+	// WinRate is the share of its sells with a known cost that made
+	// money, such as "75%", or "None yet"; WinOf counts them, such as
+	// "3 of 4 sells".
+	WinRate, WinOf string
+
+	series []point
+}
+
+// pill is a signed percentage, such as "+4.5%", "−1.3%" or "0.0%", with its
+// direction as a delta class. The page adds a ▲ or ▼, and the sign says it
+// too, so up and down never rely on color.
+type pill struct {
+	Text  string
+	Class string
+}
+
+// point is one date's value of a book.
+type point struct {
+	date  time.Time
+	value money.Money
+}
+
+// pillOf is value against base as a pill, or nil when base is not above
+// zero.
+func pillOf(value, base money.Money) *pill {
+	pct := pctOf(value, base)
+	if pct == "" {
+		return nil
+	}
+	return &pill{Text: pct, Class: pctClass(pct)}
+}
+
+// loadStrategiesPage reads the Strategies page's data in one read
+// transaction.
+func loadStrategiesPage(s *Server, r *http.Request) (any, error) {
+	ctx := r.Context()
+	tx, err := s.store.Reader().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	rows, end, err := s.strategyRows(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	rg := compareRangeOf(r)
+	d := compareData{RangeWords: compareRangeWords[rg.key]}
+	for _, cr := range compareRanges {
+		href := strategiesPath
+		if cr.key != compareRanges[1].key {
+			href += "?range=" + cr.key
+		}
+		d.Ranges = append(d.Ranges, activityFilter{Name: cr.name, Href: href, Current: cr.key == rg.key})
+	}
+	if end.IsZero() {
+		d.Strategies = rows[:len(rows)-1]
+		return d, nil
+	}
+	d.Recorded = true
+	d.AsOf = day(end)
+	from := rg.since(end)
+	var lines []lineSeries
+	var words []string
+	for i := range rows {
+		row := &rows[i]
+		in := inRange(row.series, from)
+		// A return needs two values: one alone measures no time.
+		if len(in) > 1 && row.Valued {
+			row.Range = pillOf(in[len(in)-1].value, in[0].value)
+		}
+		if row.Name == holdings.Unassigned {
+			continue
+		}
+		if l, ok := lineOf(row.Name, in); ok {
+			lines = append(lines, l)
+			words = append(words, fmt.Sprintf("%s %s to %s", row.Name, pctOf(in[len(in)-1].value, in[0].value), day(in[len(in)-1].date)))
+		}
+	}
+	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
+	if c, ok := drawLines(lines, datesOf(rows, from)); ok {
+		d.Chart = &c
+		d.ChartText = fmt.Sprintf("Chart of each strategy's value over %s, as a change from the start: %s.",
+			d.RangeWords, strings.Join(words, "; "))
+	}
+	return d, nil
+}
+
+// strategyRows reads every book's figures inside tx: the file's strategies,
+// then any other book with a recorded value, then the unassigned book,
+// which is always last. end is the newest date with a recorded value, or
+// zero when none is recorded.
+func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, time.Time, error) {
+	values, err := books.ReadValues(ctx, tx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	lims, err := limits.StrategiesInForce(ctx, tx, s.strategy)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	paused, err := books.Paused(ctx, tx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	held, err := holdings.CurrentBooks(ctx, tx)
+	if err != nil && !errors.Is(err, holdings.ErrNone) {
+		return nil, time.Time{}, err
+	}
+	trades, wins, sells, err := tradeCounts(ctx, tx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+
+	var names []string
+	for _, def := range s.strategy.Strategies {
+		names = append(names, def.Name)
+	}
+	for _, v := range values {
+		if v.Strategy != holdings.Unassigned && !slices.Contains(names, v.Strategy) {
+			names = append(names, v.Strategy)
+		}
+	}
+	names = append(names, holdings.Unassigned)
+
+	var end time.Time
+	rows := make([]strategyRow, len(names))
+	for i, name := range names {
+		row := strategyRow{Name: name, Href: strategiesPath + "/" + name, Holdings: len(held.Holdings(name)),
+			Trades: trades[name]}
+		row.WinRate, row.WinOf = winWords(wins[name], sells[name])
+		if l, ok := lims[name]; ok {
+			row.InFile, row.MaxHoldings = true, l.MaxHoldings
+		}
+		_, row.Paused = paused[name]
+		var peak, worst decimal.Decimal
+		var latest *books.Value
+		for j := range values {
+			v := &values[j]
+			if v.Strategy != name {
+				continue
+			}
+			latest = v
+			if v.Date.After(end) {
+				end = v.Date
+			}
+			if v.Skipped != "" {
+				continue
+			}
+			if n := len(row.series); n > 0 && row.series[n-1].date.Equal(v.Date) {
+				row.series[n-1].value = v.Value
+			} else {
+				row.series = append(row.series, point{date: v.Date, value: v.Value})
+			}
+			if v.Peak.Decimal().GreaterThan(peak) {
+				peak = v.Peak.Decimal()
+			}
+			if peak.IsPositive() {
+				if drop := peak.Sub(v.Value.Decimal()).Div(peak); drop.GreaterThan(worst) {
+					worst = drop
+				}
+			}
+		}
+		switch {
+		case latest == nil:
+			row.Why = "No value recorded yet: the first comes after the next evening run."
+		case latest.Skipped != "":
+			row.Why = "Not valued at the " + day(latest.Date) + " close: " + latest.Skipped + "."
+		default:
+			row.Valued = true
+			row.Value = cents(latest.Value)
+			if first := firstPositive(row.series); len(first) > 1 {
+				row.Since = pillOf(latest.Value, first[0].value)
+			}
+		}
+		row.WorstDrop = dropWords(worst)
+		rows[i] = row
+	}
+	return rows, end, nil
+}
+
+// firstPositive is the points from the first value above zero, the base a
+// return is measured from.
+func firstPositive(ps []point) []point {
+	for i, p := range ps {
+		if p.value.IsPositive() {
+			return ps[i:]
+		}
+	}
+	return nil
+}
+
+// inRange is the points on or after from, starting at the first above zero.
+func inRange(ps []point, from time.Time) []point {
+	for i, p := range ps {
+		if !p.date.Before(from) && p.value.IsPositive() {
+			return ps[i:]
+		}
+	}
+	return nil
+}
+
+// dropWords is a fall as a negative percentage to one place, or "0.0%".
+func dropWords(d decimal.Decimal) string {
+	p := d.Mul(hundred).Round(1)
+	if !p.IsPositive() {
+		return "0.0%"
+	}
+	return minus + p.StringFixed(1) + "%"
+}
+
+// winWords says a win rate, "75%" and "3 of 4 sells", or "None yet" with
+// no sell counted.
+func winWords(wins, sells int) (rate, of string) {
+	if sells == 0 {
+		return "None yet", "No closed trades"
+	}
+	unit := " sells"
+	if sells == 1 {
+		unit = " sell"
+	}
+	// To the nearest whole percent, halves up.
+	return strconv.Itoa((wins*200+sells)/(2*sells)) + "%", strconv.Itoa(wins) + " of " + strconv.Itoa(sells) + unit
+}
+
+// tradeCounts counts, by strategy, the orders with a fill, and the sell
+// orders whose fills all have a known cost (orders.Fill.Cost) and how many
+// of them sold above it: all their fills' value against all their shares'
+// cost, so an order filled in parts counts once.
+func tradeCounts(ctx context.Context, tx *sql.Tx) (trades, wins, sells map[string]int, err error) {
+	trades, wins, sells = map[string]int{}, map[string]int{}, map[string]int{}
+	rows, err := tx.QueryContext(ctx, `SELECT o.strategy, count(DISTINCT o.id) FROM orders AS o
+		JOIN fills AS f ON f.order_id = o.id GROUP BY o.strategy`)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("web: counting trades: %w", err)
+	}
+	for rows.Next() {
+		var name string
+		var n int
+		if err := rows.Scan(&name, &n); err != nil {
+			_ = rows.Close()
+			return nil, nil, nil, fmt.Errorf("web: counting trades: %w", err)
+		}
+		trades[name] = n
+	}
+	if err := rows.Close(); err != nil {
+		return nil, nil, nil, fmt.Errorf("web: counting trades: %w", err)
+	}
+	rows, err = tx.QueryContext(ctx, `SELECT o.id, o.strategy, f.value, f.quantity, f.cost FROM orders AS o
+		JOIN fills AS f ON f.order_id = o.id WHERE o.side = 'sell'
+		AND NOT EXISTS (SELECT 1 FROM fills AS g WHERE g.order_id = o.id AND g.cost IS NULL)
+		ORDER BY o.id, f.id`)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("web: counting wins: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	type sale struct {
+		id          int64
+		strategy    string
+		value, cost decimal.Decimal
+	}
+	var sales []*sale
+	for rows.Next() {
+		var s sale
+		var value, cost money.Money
+		var qty money.Quantity
+		if err := rows.Scan(&s.id, &s.strategy, &value, &qty, &cost); err != nil {
+			return nil, nil, nil, fmt.Errorf("web: counting wins: %w", err)
+		}
+		if n := len(sales); n == 0 || sales[n-1].id != s.id {
+			sales = append(sales, &s)
+		}
+		last := sales[len(sales)-1]
+		last.value = last.value.Add(value.Decimal())
+		last.cost = last.cost.Add(cost.Decimal().Mul(qty.Decimal()))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, nil, fmt.Errorf("web: counting wins: %w", err)
+	}
+	for _, s := range sales {
+		sells[s.strategy]++
+		if s.value.GreaterThan(s.cost) {
+			wins[s.strategy]++
+		}
+	}
+	return trades, wins, sells, nil
+}
+
+// datesOf lists every date on or after from with a value of any book, in
+// order: the chart's x axis.
+func datesOf(rows []strategyRow, from time.Time) []time.Time {
+	var out []time.Time
+	for _, row := range rows {
+		for _, p := range row.series {
+			if !p.date.Before(from) && !slices.ContainsFunc(out, p.date.Equal) {
+				out = append(out, p.date)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b time.Time) int { return a.Compare(b) })
+	return out
+}
+
+// lineOf is a strategy's points as basis points of change from the first,
+// for drawLines; false with fewer than two points.
+func lineOf(name string, ps []point) (lineSeries, bool) {
+	if len(ps) < 2 {
+		return lineSeries{}, false
+	}
+	base := ps[0].value.Decimal()
+	l := lineSeries{Name: name}
+	for _, p := range ps {
+		bp := p.value.Decimal().Sub(base).Mul(decimal.NewFromInt(10000)).Div(base).Round(0).IntPart()
+		l.points = append(l.points, linePoint{date: p.date, bp: bp})
+	}
+	return l, true
+}
