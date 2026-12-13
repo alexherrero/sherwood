@@ -25,11 +25,15 @@ strategies:
   - name: watching
     portfolio_share: 0.30
     stocks: [DDD]
+    limits:
+      max_holdings: 20
     include_watchlist: true
     rules:
 ` + breakoutRules + `  - name: own-stocks
     portfolio_share: 0.30
     stocks: [DDD]
+    limits:
+      max_holdings: 20
     rules:
 ` + breakoutRules
 	s, err := config.ParseStrategy([]byte(doc))

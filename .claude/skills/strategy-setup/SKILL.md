@@ -42,23 +42,24 @@ Ask one topic at a time, in plain words, and wait for each answer. Use multiple-
 3. **Loss tolerance.** Ask three separate questions:
    - In one bad day, what loss in dollars should stop trading for the rest of that day? (`daily_loss_limit`)
    - On a single trade that goes wrong, what share of the money would they accept losing? (`risk_per_trade`, and how far stops sit)
-   - Over a bad stretch of months, how far could the whole portfolio fall before they would want out? (compare with the back-test's maximum drawdown; it is not a setting)
+   - Over a bad stretch of months, how far could one strategy fall from its best before they would want it paused? (`max_loss_from_peak`; compare with the back-test's maximum drawdown)
 4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector (`max_sector_share`, optional)?
-5. **Practical.** Does their broker account allow fractional shares (`fractional_shares`)? Roughly how many stocks at once feels manageable (`max_holdings`, at most 20)? How many weeks of paper trading do they want before live mode can be turned on (`min_paper_weeks`, at least 1; 4 or more is the example's starting point)?
+5. **Practical.** Does their broker account allow fractional shares (`fractional_shares`)? Roughly how many stocks at once feels manageable for each strategy (`max_holdings`, at most 50 per strategy, and at most 10 strategies)? How many weeks of paper trading do they want before live mode can be turned on (`min_paper_weeks`, at least 1; 4 or more is the example's starting point)?
 
 ## Step 3: draft the strategy file
 
 Write `$WORK/strategy.yaml`. Start it with a comment saying it was written by the strategy-setup skill, the date, and that it is not financial advice. Follow the shape of the example file.
 
-**Limits.** Translate the answers directly; every limit except `max_sector_share` is required.
+**Limits.** Translate the answers directly; every limit except `max_sector_share` is required. The first three and `max_loss_from_peak` are each strategy's own limits, checked against its book; the top-level value applies to every strategy that does not set its own under its `limits:`. Give a speculative strategy tighter limits of its own and let a long-term one use the top level's.
 
 | Limit | From |
 |---|---|
-| `max_stock_share` | How concentrated they are willing to be. The example uses 0.10. |
+| `max_stock_share` | How concentrated they are willing to be within one strategy's book. The example uses 0.10. |
 | `max_order_value` | No bigger than amount × `max_stock_share`. It must be at least every `size_fixed_amount` amount, or the risk check will refuse those buys (the back-test does not apply this limit, so it will not warn you). |
 | `max_orders_per_day` | How many approvals a day they are happy with. |
 | `daily_loss_limit` | Their one-bad-day answer, in dollars with cents. |
-| `max_holdings` | Their answer, at most 20, and at least the stocks the strategies may hold at once. |
+| `max_loss_from_peak` | Their bad-stretch answer as a share, such as 0.15. A strategy whose book falls this far below its highest value pauses until they resume it. |
+| `max_holdings` | Set in each strategy's `limits:`, never at the top level: their answer, at most 50, and at least the stocks that strategy may hold at once. |
 | `max_sector_share` | Their answer, or leave it out to switch the sector limit off. When it is set, add a `sectors:` map giving every stock on the watchlist and in a strategy its sector, or sherwood refuses to start. A stock can then be added from the Feed view only if `sectors` names it, so offer to list sectors for stocks they may want to add later. |
 | `max_limit_distance`, `buy_limit_margin`, `price_cross_check_tolerance` | Keep the example's 0.05, 0.01 and 0.02 unless they ask otherwise. `buy_limit_margin` must not exceed `max_limit_distance`. |
 | `fractional_shares`, `min_paper_weeks` | Their answers. |

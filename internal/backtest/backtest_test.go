@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ limits:
   max_order_value: "1000.00"
   max_orders_per_day: 5
   daily_loss_limit: "100.00"
-  max_holdings: %d
+  max_loss_from_peak: 0.50
   max_limit_distance: 0.05
   buy_limit_margin: 0.01
   fractional_shares: false
@@ -54,7 +55,8 @@ limits:
   min_paper_weeks: 4
 watchlist: []
 strategies:
-%s`, maxHoldings, strategies)
+%s`, regexp.MustCompile(`(?m)^(  - name: .*)$`).ReplaceAllString(strategies,
+		fmt.Sprintf("$1\n    limits:\n      max_holdings: %d", maxHoldings)))
 	s, err := config.ParseStrategy([]byte(text))
 	if err != nil {
 		t.Fatal(err)

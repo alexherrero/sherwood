@@ -245,7 +245,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	default:
 		cash = c.Amount
 	}
-	bookCash, err := holdings.StrategyCash(ctx, q)
+	bookHeld, bookCash, err := holdings.CurrentPositions(ctx, q)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
@@ -343,7 +343,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		Sectors:            e.strategy.Sectors,
 		Watchlist:          watched,
 		Cash:               cash,
-		StrategyCash:       bookCash,
+		Books:              risk.NewBooks(e.strategy.Strategies, lim, bookHeld, bookCash),
 		Value:              acct.Value,
 		PreviousCloseValue: previous,
 		LastCloses:         r.closes,

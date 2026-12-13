@@ -141,8 +141,8 @@ func TestALooseningFromTheAppIsRefused(t *testing.T) {
 		{StockShare, "0.080", ErrSame},
 		{OrdersPerDay, "4", ErrLooser},
 		{DailyLoss, "50.00", ErrSame},
-		{Holdings, "21", ErrInvalid},
-		{Holdings, "0", ErrInvalid},
+		{OrdersPerDay, "0", ErrInvalid},
+		{"limits.max_holdings", "5", ErrUnknown}, // each strategy sets its own since task 008
 		{StockShare, "1.5", ErrInvalid},
 		{StockShare, "ten percent", ErrInvalid},
 		{OrderValue, "10.001", ErrInvalid},

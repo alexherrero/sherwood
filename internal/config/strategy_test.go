@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -21,7 +23,7 @@ limits:
   max_order_value: "100.00"
   max_orders_per_day: 3
   daily_loss_limit: "50.00"
-  max_holdings: 20
+  max_loss_from_peak: 0.15
   max_sector_share: 0.30
   max_limit_distance: 0.05
   buy_limit_margin: 0.01
@@ -37,6 +39,8 @@ strategies:
   - name: alpha
     portfolio_share: 0.60
     stocks: [AAPL]
+    limits:
+      max_holdings: 20
     rules:
       - type: moving_average_cross
         settings: {fast_days: 20, slow_days: 50}
@@ -45,6 +49,10 @@ strategies:
   - name: beta
     portfolio_share: 0.40
     stocks: [MSFT, BRK.B]
+    limits:
+      max_holdings: 5
+      max_order_value: "40.00"
+      max_loss_from_peak: 0.10
     rules:
       - type: breakout
 `
@@ -55,7 +63,6 @@ var requiredLimits = []string{
 	"max_order_value",
 	"max_orders_per_day",
 	"daily_loss_limit",
-	"max_holdings",
 	"max_limit_distance",
 	"buy_limit_margin",
 	"fractional_shares",
@@ -139,7 +146,7 @@ func TestValidStrategyParses(t *testing.T) {
 	if l.MaxSectorShare == nil || l.MaxSectorShare.String() != "0.30" {
 		t.Errorf("max_sector_share = %v, want 0.30", l.MaxSectorShare)
 	}
-	if l.MaxOrdersPerDay != 3 || l.MaxHoldings != 20 || l.MinPaperWeeks != 4 || l.FractionalShares {
+	if l.MaxOrdersPerDay != 3 || l.MinPaperWeeks != 4 || l.FractionalShares {
 		t.Errorf("integer and boolean limits wrong: %+v", l)
 	}
 	if got := strings.Join(s.Watchlist, ","); got != "AAPL,MSFT,BRK.B" {
@@ -196,7 +203,7 @@ func TestEmptyLimitValueCountsAsMissing(t *testing.T) {
 func TestMissingLimitsBlockIsRefused(t *testing.T) {
 	doc := validStrategy
 	doc = withoutLine(t, doc, "limits:")
-	for _, name := range append(slices.Clone(requiredLimits), "max_sector_share") {
+	for _, name := range append(slices.Clone(requiredLimits), "max_sector_share", "max_loss_from_peak") {
 		doc = withoutLine(t, doc, "  "+name+":")
 	}
 	refuse(t, doc, "limits is missing", "limits.max_stock_share is missing", "limits.min_paper_weeks is missing")
@@ -261,6 +268,8 @@ func TestSharesAddingToExactlyOneAreAccepted(t *testing.T) {
 	three := validStrategy + `  - name: gamma
     portfolio_share: 0.1
     stocks: [KO]
+    limits:
+      max_holdings: 3
     rules:
       - type: pullback
 `
@@ -288,8 +297,11 @@ func TestBadValuesAreRefusedByName(t *testing.T) {
 		{"amount with dollar sign", `daily_loss_limit: "50.00"`, `daily_loss_limit: "$50"`, "expected a plain decimal number"},
 		{"amount as list", `max_order_value: "100.00"`, `max_order_value: [100]`, "expected a single value"},
 		{"orders per day zero", "max_orders_per_day: 3", "max_orders_per_day: 0", "limits.max_orders_per_day is 0"},
-		{"holdings over 20", "max_holdings: 20", "max_holdings: 21", "limits.max_holdings is 21, but it must be from 1 to 20"},
-		{"holdings zero", "max_holdings: 20", "max_holdings: 0", "limits.max_holdings is 0"},
+		{"holdings over 50", "max_holdings: 20", "max_holdings: 51", `strategy "alpha": limits.max_holdings is 51, but it must be from 1 to 50`},
+		{"holdings zero", "max_holdings: 20", "max_holdings: 0", `strategy "alpha": limits.max_holdings is 0`},
+		{"loss from peak 1", "max_loss_from_peak: 0.15", "max_loss_from_peak: 1", "limits.max_loss_from_peak is 1, but it must be less than 1"},
+		{"strategy loss from peak zero", "max_loss_from_peak: 0.10", "max_loss_from_peak: 0", `strategy "beta": limits.max_loss_from_peak is 0, but it must be greater than 0`},
+		{"strategy order value sub-cent", `max_order_value: "40.00"`, `max_order_value: "40.001"`, `strategy "beta": limits.max_order_value is 40.001, but an amount has at most 2 decimal places`},
 		{"sector share over 1", "max_sector_share: 0.30", "max_sector_share: 1.5", "limits.max_sector_share is 1.5"},
 		{"limit distance 1", "max_limit_distance: 0.05", "max_limit_distance: 1", "limits.max_limit_distance is 1, but it must be less than 1"},
 		{"margin negative", "buy_limit_margin: 0.01", "buy_limit_margin: -0.01", "limits.buy_limit_margin is -0.01, but it must not be negative"},
@@ -355,7 +367,7 @@ func TestStructuralProblemsAreRefused(t *testing.T) {
 		{"empty file", "", "the file is empty"},
 		{"comment only", "# nothing here\n", "the file is empty"},
 		{"two documents", validStrategy + "---\nversion: 1\n", "more than one YAML document"},
-		{"repeated key", replaced(t, validStrategy, "  max_holdings: 20\n", "  max_holdings: 20\n  max_holdings: 5\n"), "already defined"},
+		{"repeated key", replaced(t, validStrategy, "  max_orders_per_day: 3\n", "  max_orders_per_day: 3\n  max_orders_per_day: 5\n"), "already defined"},
 		{"not yaml", "limits: [\n", "yaml:"},
 		{"no version", withoutLine(t, validStrategy, "version:"), "version is missing"},
 		{"no strategies", validStrategy[:strings.Index(validStrategy, "strategies:")], "strategies is missing or empty"},
@@ -574,5 +586,73 @@ func TestValidSymbol(t *testing.T) {
 		if ValidSymbol(bad) {
 			t.Errorf("ValidSymbol(%q) = true", bad)
 		}
+	}
+}
+
+// TestEachStrategysLimitsFallBackToTheTopLevel is task 008's fallback check:
+// beta sets max_holdings, max_order_value and max_loss_from_peak, and takes
+// max_stock_share and max_orders_per_day from the top level.
+func TestEachStrategysLimitsFallBackToTheTopLevel(t *testing.T) {
+	s, err := ParseStrategy([]byte(validStrategy))
+	if err != nil {
+		t.Fatal(err)
+	}
+	alpha, beta := s.Strategies[0].Limits, s.Strategies[1].Limits
+	for _, c := range []struct{ name, got, want string }{
+		{"alpha max_holdings", strconv.Itoa(alpha.MaxHoldings), "20"},
+		{"alpha max_order_value", alpha.MaxOrderValue.String(), "100.00"},
+		{"alpha max_stock_share", alpha.MaxStockShare.String(), "0.10"},
+		{"alpha max_orders_per_day", strconv.Itoa(alpha.MaxOrdersPerDay), "3"},
+		{"alpha max_loss_from_peak", alpha.MaxLossFromPeak.String(), "0.15"},
+		{"alpha own", strings.Join(alpha.Own, ","), "max_holdings"},
+		{"beta max_holdings", strconv.Itoa(beta.MaxHoldings), "5"},
+		{"beta max_order_value", beta.MaxOrderValue.String(), "40.00"},
+		{"beta max_stock_share", beta.MaxStockShare.String(), "0.10"},
+		{"beta max_orders_per_day", strconv.Itoa(beta.MaxOrdersPerDay), "3"},
+		{"beta max_loss_from_peak", beta.MaxLossFromPeak.String(), "0.10"},
+		{"beta own", strings.Join(beta.Own, ","), "max_holdings,max_order_value,max_loss_from_peak"},
+	} {
+		if c.got != c.want {
+			t.Errorf("%s = %q, want %q", c.name, c.got, c.want)
+		}
+	}
+	// With no top-level max_loss_from_peak, alpha, which sets none, is
+	// refused; beta, which sets its own, is not.
+	problems := refuse(t, withoutLine(t, validStrategy, "  max_loss_from_peak:"),
+		`strategy "alpha": limits.max_loss_from_peak is missing; set it in the strategy's limits or in the file's top-level limits`)
+	if len(problems) != 1 {
+		t.Errorf("problems %q, want only alpha's", problems)
+	}
+	// Every strategy sets its own max_holdings.
+	refuse(t, withoutLine(t, validStrategy, "      max_holdings: 5"),
+		`strategy "beta": limits.max_holdings is missing; each strategy sets its own, from 1 to 50`)
+}
+
+// TestTheOldPortfolioWideHoldingsLimitIsRefused: a file written before task
+// 008 says where max_holdings now goes.
+func TestTheOldPortfolioWideHoldingsLimitIsRefused(t *testing.T) {
+	refuse(t, replaced(t, validStrategy, "  max_loss_from_peak: 0.15\n", "  max_loss_from_peak: 0.15\n  max_holdings: 12\n"),
+		"limits.max_holdings is no longer set for the whole portfolio: each strategy sets its own, from 1 to 50. "+
+			"Move it into each strategy as limits: max_holdings: 12, and delete it from the top-level limits")
+}
+
+// TestAFileHoldsAtMostTenStrategies covers 10 strategies passing and an
+// 11th refused.
+func TestAFileHoldsAtMostTenStrategies(t *testing.T) {
+	head, _, _ := strings.Cut(validStrategy, "strategies:\n")
+	file := func(n int) string {
+		var b strings.Builder
+		b.WriteString(head + "strategies:\n")
+		for i := range n {
+			fmt.Fprintf(&b, "  - name: s%d\n    portfolio_share: 0.05\n    stocks: [AAPL]\n    limits:\n      max_holdings: 50\n    rules:\n      - type: breakout\n", i)
+		}
+		return b.String()
+	}
+	if s, err := ParseStrategy([]byte(file(10))); err != nil || len(s.Strategies) != 10 {
+		t.Fatalf("10 strategies: %v", err)
+	}
+	problems := refuse(t, file(11), "strategies lists 11 strategies, but a strategy file may hold at most 10")
+	if len(problems) != 1 {
+		t.Errorf("problems %q, want only the count", problems)
 	}
 }

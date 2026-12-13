@@ -25,7 +25,6 @@ const (
 	OrderValue    Name = "limits.max_order_value"
 	OrdersPerDay  Name = "limits.max_orders_per_day"
 	DailyLoss     Name = "limits.daily_loss_limit"
-	Holdings      Name = "limits.max_holdings"
 	SectorShare   Name = "limits.max_sector_share"
 	LimitDistance Name = "limits.max_limit_distance"
 )
@@ -103,9 +102,6 @@ var specs = []Spec{
 	{Name: DailyLoss, Words: "Daily loss limit", Kind: Amount,
 		get: func(l config.Limits) string { return l.DailyLossLimit.String() },
 		set: func(l *config.Limits, v string) { l.DailyLossLimit = money.MustParseMoney(v) }},
-	{Name: Holdings, Words: "Most holdings", Kind: Count,
-		get: func(l config.Limits) string { return strconv.Itoa(l.MaxHoldings) },
-		set: func(l *config.Limits, v string) { l.MaxHoldings, _ = strconv.Atoi(v) }},
 	{Name: SectorShare, Words: "Largest share of the portfolio in one sector", Kind: Share, Optional: true,
 		get: func(l config.Limits) string {
 			if l.MaxSectorShare == nil {
@@ -190,8 +186,6 @@ func (s Spec) parse(text string, l config.Limits) (string, error) {
 			return "", fmt.Errorf("%w: %s is not a whole number", ErrInvalid, text)
 		case n < 1:
 			return "", fmt.Errorf("%w: it must be at least 1", ErrInvalid)
-		case s.Name == Holdings && n > config.MaxHoldings:
-			return "", fmt.Errorf("%w: it must be at most %d", ErrInvalid, config.MaxHoldings)
 		}
 		return strconv.Itoa(n), nil
 	}

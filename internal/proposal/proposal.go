@@ -303,7 +303,6 @@ type inputs struct {
 	primary     string                    // the date's primary price source
 	held        map[string]money.Quantity // the account's shares, for the risk check
 	books       holdings.Books            // each strategy's book, for sizing sells
-	bookCash    map[string]money.Money    // each strategy's cash, for the risk check
 	cash        money.Money
 	value       money.Money // cash plus holdings at the date's close; zero when not valued
 	date        time.Time
@@ -315,7 +314,7 @@ func stopKey(strategy, symbol string) string { return strategy + "\x00" + symbol
 func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, error) {
 	q := p.cfg.Store.Reader()
 	in := &inputs{date: date, stops: map[string]*money.Price{}, closes: map[string]money.Price{},
-		held: map[string]money.Quantity{}, bookCash: map[string]money.Money{}}
+		held: map[string]money.Quantity{}}
 	var err error
 	if in.signals, err = signals.Load(ctx, q, date); err != nil {
 		return nil, err
@@ -357,9 +356,6 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 	}
 	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
 		return nil, err
-	}
-	for _, name := range in.books.Names() {
-		in.bookCash[name] = in.books.CashOf(name)
 	}
 	total := in.cash
 	var unpriced []string
@@ -502,17 +498,18 @@ func percent(f decimal.Decimal) string {
 // session, from the holdings, cash and closes the rules ran with.
 func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, watched []string, sw halt.State, healthy bool,
 	day []risk.DayOrder) risk.Snapshot {
+	bookHeld, bookCash := in.books.Positions()
 	return risk.Snapshot{
-		Now:          now,
-		Calendar:     p.cfg.Calendar,
-		Preview:      true,
-		Limits:       lim,
-		Sectors:      p.cfg.Strategy.Sectors,
-		Watchlist:    watched,
-		Held:         in.held,
-		Cash:         in.cash,
-		StrategyCash: in.bookCash,
-		Value:        in.value,
+		Now:       now,
+		Calendar:  p.cfg.Calendar,
+		Preview:   true,
+		Limits:    lim,
+		Sectors:   p.cfg.Strategy.Sectors,
+		Watchlist: watched,
+		Held:      in.held,
+		Cash:      in.cash,
+		Books:     risk.NewBooks(p.cfg.Strategy.Strategies, lim, bookHeld, bookCash),
+		Value:     in.value,
 		// The session's previous close is the signal's date's close.
 		PreviousCloseValue: in.value,
 		LastCloses:         in.closes,

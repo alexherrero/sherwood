@@ -412,7 +412,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 			value = value.Add(h.Value(last))
 		}
 	}
-	bookCash, err := holdings.StrategyCash(ctx, tx)
+	bookHeld, bookCash, err := holdings.CurrentPositions(ctx, tx)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
@@ -447,7 +447,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:          watched,
 		Held:               held,
 		Cash:               cash,
-		StrategyCash:       bookCash,
+		Books:              risk.NewBooks(s.strategy.Strategies, lim, bookHeld, bookCash),
 		Value:              value,
 		PreviousCloseValue: value,
 		LastCloses:         closes,

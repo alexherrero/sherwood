@@ -64,6 +64,8 @@ strategies:
   - name: test-breakout
     portfolio_share: 0.50
     stocks: [AAA, BBB, DDD, EEE]
+    limits:
+      max_holdings: 20
     rules:
       - type: breakout
         settings:

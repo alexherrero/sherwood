@@ -88,13 +88,13 @@ func replaceOnce(t *testing.T, s, old, repl string) string {
 	return strings.Replace(s, old, repl, 1)
 }
 
-// dropLimit removes the line that sets the named limit.
+// dropLimit removes the line that sets the named top-level limit.
 func dropLimit(t *testing.T, name string) func(string) string {
 	return func(s string) string {
 		var out []string
 		dropped := 0
 		for _, line := range strings.Split(s, "\n") {
-			if strings.HasPrefix(strings.TrimSpace(line), name+":") {
+			if strings.HasPrefix(line, "  "+name+":") {
 				dropped++
 				continue
 			}
@@ -237,7 +237,7 @@ func TestStartsInPaperModeAndStopsCleanly(t *testing.T) {
 	for _, want := range []string{
 		`"msg":"strategy file loaded"`,
 		`"strategy_hash":"` + strategy.Hash + `"`,
-		`"msg":"database ready","migrations":9`,
+		`"msg":"database ready","migrations":10`,
 		`"msg":"paper mode: the broker helper is not started","mode":"paper"`,
 		// The example's placeholder VAPID keys turn notifications off
 		// rather than stop sherwood.
@@ -276,7 +276,9 @@ func TestStartsInPaperModeAndStopsCleanly(t *testing.T) {
 }
 
 func TestRefusesToStartWhenALimitIsMissing(t *testing.T) {
-	for _, limit := range []string{"max_order_value", "daily_loss_limit", "max_holdings", "min_paper_weeks"} {
+	// max_holdings is each strategy's own since task 008, so a top-level
+	// limit stands in for it.
+	for _, limit := range []string{"max_order_value", "daily_loss_limit", "max_stock_share", "min_paper_weeks"} {
 		t.Run(limit, func(t *testing.T) {
 			f := writeExamples(t, nil, dropLimit(t, limit))
 			log, err := startAndStop(t, testEnv(f, nil, clock.NewFake(covered)))

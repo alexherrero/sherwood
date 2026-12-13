@@ -621,20 +621,31 @@ func (b *Book) rebase(hs []Holding, cash money.Money) (*Book, error) {
 	return out, nil
 }
 
-// StrategyCash returns each book's cash now, for the risk check's cash rule
-// (risk.Snapshot.StrategyCash). With nothing recorded yet every book has
-// none, so the map is empty, never nil.
-func StrategyCash(ctx context.Context, q Querier) (map[string]money.Money, error) {
-	out := map[string]money.Money{}
+// Positions returns each book's shares of each stock and its cash, by book
+// name, for the risk check (risk.NewBooks).
+func (b Books) Positions() (map[string]map[string]money.Quantity, map[string]money.Money) {
+	held := map[string]map[string]money.Quantity{}
+	cash := map[string]money.Money{}
+	for _, name := range b.Names() {
+		shares := map[string]money.Quantity{}
+		for _, h := range b.Holdings(name) {
+			shares[h.Symbol] = h.Quantity
+		}
+		held[name], cash[name] = shares, b.CashOf(name)
+	}
+	return held, cash
+}
+
+// CurrentPositions is the current books' Positions. With nothing recorded
+// yet every book is empty, so both maps are empty, never nil.
+func CurrentPositions(ctx context.Context, q Querier) (map[string]map[string]money.Quantity, map[string]money.Money, error) {
 	b, err := CurrentBooks(ctx, q)
 	switch {
 	case errors.Is(err, ErrNone):
-		return out, nil
+		return map[string]map[string]money.Quantity{}, map[string]money.Money{}, nil
 	case err != nil:
-		return nil, err
+		return nil, nil, err
 	}
-	for _, name := range b.Names() {
-		out[name] = b.CashOf(name)
-	}
-	return out, nil
+	held, cash := b.Positions()
+	return held, cash, nil
 }

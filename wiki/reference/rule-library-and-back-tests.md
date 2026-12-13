@@ -123,7 +123,7 @@ Ranks the strategy's stocks by their change in close; buys those that move into 
 | Setting | Accepted values | Meaning |
 |---|---|---|
 | `days` | a whole number from 2 to 300 | days the change in close is measured over |
-| `top` | a whole number from 1 to 20 | ranks that buy; fewer than the strategy's stocks |
+| `top` | a whole number from 1 to 50 | ranks that buy; fewer than the strategy's stocks |
 | `exit_rank` | a whole number from 1 to 100 | the lowest rank a holding may fall to before it is sold; at least `top` |
 
 It needs `days` + 2 days of prices. Each stock's score is its latest close divided by its close `days` trading days earlier, ranked best first, with ties broken by symbol. A stock is ranked only if it has enough prices and a price for the latest date; any other stock gets no change with a reason. On the day a stock moves into the top `top` ranks it is bought (or added to). On the day a holding falls out of the top `top` it is trimmed, and on the day it falls below `exit_rank` it is sold; when both happen on the same day, it is a sell. The reason gives the rank, such as `rose to rank 2 of 6 by its 120-day change, into the top 3`.
@@ -267,7 +267,7 @@ Fills are all or nothing.
 
 ### Limits a back-test applies, and those it does not
 
-Each strategy trades only its own capital, the starting capital times its `portfolio_share`, with no margin. That capital does not grow with profits during the run. A buy that would cost more than the cash not yet promised to earlier buys is blocked, and so is a buy of a new stock that would take the strategy past `max_holdings`.
+Each strategy trades only its own capital, the starting capital times its `portfolio_share`, with no margin. That capital does not grow with profits during the run. A buy that would cost more than the cash not yet promised to earlier buys is blocked, and so is a buy of a new stock that would take the strategy past its own `max_holdings`.
 
 **The back-test does not apply** `max_order_value`, `max_stock_share`, `max_sector_share`, `max_orders_per_day` or `daily_loss_limit`. On the NAS the risk check applies every one of them, so it may refuse orders the back-test filled. In particular, check that every `size_fixed_amount` amount is within `max_order_value` yourself, because the back-test will not warn you.
 

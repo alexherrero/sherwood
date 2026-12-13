@@ -266,7 +266,7 @@ func TestPortfolioValuesHoldingsFromStoredCloses(t *testing.T) {
 	// same figures are asserted there, and Portfolio keeps one row each.
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		"Holdings · 3 of 20 max",
+		"Holdings · 3 of 500 max",
 		"Holdings as of Mon 16 Nov 2026, 9:00 am ET, imported from the broker.",
 		// Totals: exact sums, rounded to the cent only for display.
 		"invested $1,234,231.18",
@@ -350,7 +350,7 @@ func TestPortfolioWithoutACashReading(t *testing.T) {
 	f.recordPrices("2026-11-13", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "11.00"})
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		"Holdings · 1 of 20 max",
+		"Holdings · 1 of 500 max",
 		"worked out from sherwood&#39;s own fills",
 		"No cash reading has been recorded yet.",
 		`<p class="summary-total">$11.00<span class="row-meta">Value at the latest close</span></p>`)
@@ -361,7 +361,7 @@ func TestPortfolioWithAnEmptyRecordedSet(t *testing.T) {
 	f := newFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "-5.25")
 	body := f.page("/portfolio")
-	wantIn(t, body, "No stocks held.", "Holdings · 0 of 20 max", "Cash −$5.25")
+	wantIn(t, body, "No stocks held.", "Holdings · 0 of 500 max", "Cash −$5.25")
 	wantNotIn(t, body, "Holdings not imported yet.")
 }
 
@@ -369,14 +369,14 @@ func TestPortfolioWarnsInWordsWhenOverTheLimit(t *testing.T) {
 	f := newFixture(t)
 	var hs []holdings.Holding
 	for i := range holdings.Limit + 1 {
-		hs = append(hs, holding(t, fmt.Sprintf("S%02d", i), "1", "1.00"))
+		hs = append(hs, holding(t, fmt.Sprintf("S%03d", i), "1", "1.00"))
 	}
 	f.recordHoldings("2026-11-16T14:00:00Z", "0.00", hs...)
 	body := f.page("/portfolio")
 	wantIn(t, body,
 		`<section class="notice notice--warning" aria-label="Over the limit">`,
-		"Over the limit of 20 holdings.",
-		"The current holdings list 21 stocks, more than the limit of 20. All 21 are shown below.")
+		"Over the limit of 500 holdings.",
+		"The current holdings list 501 stocks, more than the limit of 500. All 501 are shown below.")
 	for _, h := range hs {
 		wantIn(t, body, `<a class="stock-row" href="/stock/`+h.Symbol+`">`)
 	}

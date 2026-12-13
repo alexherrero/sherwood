@@ -16,9 +16,10 @@ import (
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
-// Limit is the design's ceiling on holdings. A snapshot with more is
+// Limit is the design's ceiling on the account's holdings: every strategy
+// at its own ceiling, each holding different stocks. A snapshot with more is
 // recorded with OverLimit set.
-const Limit = config.MaxHoldings
+const Limit = config.MaxStrategies * config.MaxHoldings
 
 // Source says where a snapshot's figures came from.
 type Source string

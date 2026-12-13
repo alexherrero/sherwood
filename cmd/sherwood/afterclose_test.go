@@ -64,6 +64,11 @@ strategies:
   - name: test-breakout
     portfolio_share: 0.50
     stocks: [AAA, BBB]
+    limits:
+      max_holdings: 20
+      # 20% of a book that is half the account: the example's 10% of the
+      # portfolio, now that the limit measures the strategy's own book.
+      max_stock_share: 0.20
 ` + extra + `    rules:
       - type: breakout
         settings:
