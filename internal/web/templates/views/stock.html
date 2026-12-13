@@ -54,6 +54,13 @@
 <div><dt>Shares</dt><dd>{{.Position.Shares}}</dd></div>
 <div><dt>Average cost</dt><dd>{{.Position.AverageCost}}</dd></div>
 </dl>
+{{with .Position.Books -}}
+<ul class="rows" aria-label="By strategy">
+{{- range .}}
+<li class="row"><span class="row-label">{{.Name}}<span class="row-meta">{{.Shares}} sh at {{.AverageCost}}{{if .Priced}} · {{.Value}}{{end}}</span></span>{{if .Priced}}<span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span>{{end}}</li>
+{{- end}}
+</ul>
+{{- end}}
 <p class="card-foot field-hint">Held since {{.Position.Opened}}.{{if not .Position.Priced}} No checked closing price is stored yet, so it has no value.{{end}}</p>
 {{- else -}}
 <p class="card-body">Not held. {{.Symbol}} is on the watchlist, so the rules check it for a buy each trading evening.</p>

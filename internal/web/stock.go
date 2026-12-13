@@ -111,6 +111,17 @@ type positionView struct {
 	// Share is the holding's part of the portfolio, such as "22.4%", or ""
 	// when the portfolio's total cannot be worked out.
 	Share string
+	// Books are the strategy books holding the stock, unassigned last; the
+	// figures above are their total.
+	Books []bookLine
+}
+
+// bookLine is one strategy book's part of a position.
+type bookLine struct {
+	Name, Shares, AverageCost string
+	Priced                    bool
+	Value                     string
+	Gain                      delta
 }
 
 // storedBar is one stored close and the day's sources.
@@ -339,6 +350,22 @@ func lowestStop(sugs []suggestionView) (money.Price, bool) {
 // only when every holding has a usable close, as Portfolio's total is.
 func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holdings.Set, bar *storedBar, checked bool) (positionView, error) {
 	p := positionView{Shares: h.Quantity.String(), AverageCost: dollars(h.AverageCost), Opened: day(h.Opened)}
+	bs, err := holdings.BooksOf(ctx, tx, &set, nil)
+	if err != nil {
+		return positionView{}, err
+	}
+	for _, name := range bs.Owners(h.Symbol) {
+		bh, _ := bs.Find(name, h.Symbol)
+		line := bookLine{Name: name, Shares: bh.Quantity.String(), AverageCost: dollars(bh.AverageCost)}
+		if name == holdings.Unassigned {
+			line.Name = "Unassigned"
+		}
+		if bar != nil && checked {
+			v := bh.Value(bar.close)
+			line.Priced, line.Value, line.Gain = true, cents(v), gainOf(v, bh.Cost())
+		}
+		p.Books = append(p.Books, line)
+	}
 	if bar == nil || !checked {
 		return p, nil
 	}

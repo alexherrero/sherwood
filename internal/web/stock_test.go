@@ -1,12 +1,15 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"regexp"
 	"strings"
 	"testing"
 
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
@@ -179,4 +182,38 @@ func TestStockDetailWithNoPricesYet(t *testing.T) {
 	body := f.page("/stock/DDDD")
 	wantIn(t, body, "No prices yet.", "The after-close run fetches DDDD's prices each trading evening.")
 	wantNotIn(t, body, "chart-ranges")
+}
+
+// TestStockDetailShowsEachBooksPart is task 007's Stock Detail check: AAAA is
+// split between a strategy and the unassigned book, and Your position lists
+// each part under the total.
+func TestStockDetailShowsEachBooksPart(t *testing.T) {
+	f := stockFixture(t)
+	ctx := context.Background()
+	tx, err := f.store.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bk, err := holdings.ReadBook(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bk.Assign("made-up-steady", "AAAA", money.MustParseQuantity("6")); err != nil {
+		t.Fatal(err)
+	}
+	if err := bk.WriteMoves(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	body := f.page("/stock/AAAA")
+	// The total is unchanged: 10 shares at $21.00.
+	wantIn(t, body, "<dt>Market value</dt><dd>$210.00</dd>", "<dt>Shares</dt><dd>10</dd>",
+		`<ul class="rows" aria-label="By strategy">`,
+		`made-up-steady<span class="row-meta">6 sh at $15.00 · $126.00</span></span><span class="delta delta--up">&#43;$36.00, up 40.0%</span>`,
+		`Unassigned<span class="row-meta">4 sh at $15.00 · $84.00</span></span><span class="delta delta--up">&#43;$24.00, up 40.0%</span>`)
+	if strings.Index(body, "made-up-steady<span") > strings.Index(body, "Unassigned<span") {
+		t.Error("the unassigned book is not listed last")
+	}
 }
