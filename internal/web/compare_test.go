@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"database/sql"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/signals"
@@ -226,4 +228,75 @@ func TestTooManyNamesStayOnTheChart(t *testing.T) {
 			t.Errorf("name %d at %d, off the chart", i, l.LabelY)
 		}
 	}
+}
+
+// assignTo moves qty of the unassigned shares of symbol to strategy's book.
+func (f *fixture) assignTo(strategy, symbol, qty string) {
+	f.t.Helper()
+	ctx := context.Background()
+	tx, err := f.store.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	bk, err := holdings.ReadBook(ctx, tx)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	if err := bk.Assign(strategy, symbol, money.MustParseQuantity(qty)); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := bk.WriteMoves(ctx, tx); err != nil {
+		f.t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// splitBooks holds 10 AAAA, 6 of them example-trend's, and a filled buy of
+// BBBB for example-trend.
+func splitBooks(t *testing.T) *fixture {
+	f, _ := newTradingFixture(t)
+	f.recordHoldings("2026-11-16T14:00:00Z", "100.00", holding(t, "AAAA", "10", "10.00"))
+	f.assignTo("example-trend", "AAAA", "6")
+	f.filledAs("example-trend", signals.KindBuy, "BBBB", "20.00", "")
+	return f
+}
+
+func TestAStrategysPageShowsItsBook(t *testing.T) {
+	f := splitBooks(t)
+	f.bookValue("example-trend", "2026-11-13", "1000.00", "1000.00", "")
+	f.bookValue("example-trend", "2026-11-16", "1100.00", "1100.00", "")
+	body := f.page(strategiesPath + "/example-trend")
+	wantIn(t, body, "<title>example-trend", "<h1>example-trend</h1>", "$1,100.00",
+		"Chart of the book&#39;s value over the past three months: $1,000.00 on Fri 13 Nov 2026, $1,100.00 on Mon 16 Nov 2026,",
+		"Holdings · 1 of 10 max", "AAAA", "6 sh", `href="/portfolio?book=example-trend"`,
+		`id="limits"`, `id="orders"`, "Buy BBBB")
+	wantNotIn(t, body, "4 sh")
+
+	un := f.page(strategiesPath + "/unassigned")
+	wantIn(t, un, "<h1>Unassigned</h1>", "4 sh")
+	wantNotIn(t, un, `id="limits"`, `id="orders"`, "6 sh")
+
+	if w := f.do(req{method: http.MethodGet, path: strategiesPath + "/no-such-strategy"}); w.Code != http.StatusNotFound {
+		t.Errorf("an unknown strategy's page = %d, want 404", w.Code)
+	}
+}
+
+func TestMyStocksFiltersByStrategy(t *testing.T) {
+	f := splitBooks(t)
+	all := f.page("/portfolio")
+	wantIn(t, all, `<nav class="segments book-filter" aria-label="Strategy">`, `<a href="/portfolio" aria-current="true">All</a>`,
+		`<a href="/portfolio?book=example-trend">example-trend</a>`, `<a href="/portfolio?book=unassigned">Unassigned</a>`,
+		"10 sh", `id="watchlist"`)
+
+	one := f.page("/portfolio?book=example-trend")
+	wantIn(t, one, `<a href="/portfolio?book=example-trend" aria-current="true">example-trend</a>`,
+		"Holdings · 1 of 10 max", "6 sh", "Only example-trend's shares and cash are shown.", `href="/strategies/example-trend"`)
+	wantNotIn(t, one, "10 sh", `id="watchlist"`, `<a href="/portfolio" aria-current="true">All</a>`)
+
+	unknown := f.page("/portfolio?book=%3Cb%3Enope")
+	wantIn(t, unknown, "No strategy named &lt;b&gt;nope.", "Showing the whole portfolio instead.",
+		`<a href="/portfolio" aria-current="true">All</a>`, "10 sh")
 }

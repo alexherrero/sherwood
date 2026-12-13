@@ -1583,3 +1583,17 @@ textarea {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
+
+.book-filter ul {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+
+.book-filter li {
+  flex: 0 0 auto;
+}
+
+.book-filter a {
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}

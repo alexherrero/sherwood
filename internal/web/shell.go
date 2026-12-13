@@ -277,6 +277,7 @@ func (s *Server) mountShell() {
 	}
 	s.HandleRead(stockView.pattern(), s.viewHandler(stockView))
 	s.HandleRead(strategiesView.pattern(), s.viewHandler(strategiesView))
+	s.HandleRead(bookPageView.pattern(), s.viewHandler(bookPageView))
 	// The old Orders address is a redirect, not a page, so it is not listed
 	// with the read routes; the guards still wrap it.
 	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))

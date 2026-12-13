@@ -15,7 +15,7 @@
 <p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
 {{- else -}}
 <div class="summary-top">
-<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">Total with cash</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">{{if .Book}}This book, with its cash{{else}}Total with cash{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
 <span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span>
 </div>
 <p class="summary-split">Holdings {{.Value}}, invested {{.Invested}} · Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
@@ -100,6 +100,21 @@
 <p class="empty-body">Your holdings show here once they have been imported from the broker. Nothing has been recorded so far.</p>
 </section>
 {{- else -}}
+{{with .UnknownBook -}}
+<section class="notice notice--warning" role="status" aria-label="Strategy">
+<p class="notice-title"><strong>No strategy named {{.}}.</strong></p>
+<p>Showing the whole portfolio instead.</p>
+</section>
+{{- end}}
+{{if .Books -}}
+<nav class="segments book-filter" aria-label="Strategy">
+<ul>
+{{- range .Books}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+{{- end}}
 <section class="card stock-list" aria-labelledby="holdings">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}} of {{.Limit}} max</h2>
@@ -125,6 +140,9 @@
 {{- end}}
 </section>
 {{- end}}
+{{if .Book -}}
+<p class="field-hint">Only {{if eq .Book "unassigned"}}the unassigned book's{{else}}{{.Book}}'s{{end}} shares and cash are shown. <a href="/strategies/{{.Book}}">Open {{if eq .Book "unassigned"}}the unassigned book{{else}}{{.Book}}{{end}}'s record</a></p>
+{{- else -}}
 <section class="card stock-list" aria-labelledby="watchlist">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="watchlist">Watchlist · {{len .Watchlist}}</h2>
@@ -146,6 +164,7 @@
 <p class="field-hint">No stocks are watched beyond your holdings. Add one from AI Ideas, or in the strategy file on the NAS.</p>
 {{- end}}
 </section>
+{{- end}}
 {{- end}}
 {{- end}}
 {{- end}}

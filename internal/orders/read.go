@@ -41,6 +41,11 @@ func ForDate(ctx context.Context, q Querier, date time.Time) ([]Order, error) {
 		clock.DateOf(date).Format(clock.DateLayout))
 }
 
+// RecentFor lists strategy's newest n orders, newest first.
+func RecentFor(ctx context.Context, q Querier, strategy string, n int) ([]Order, error) {
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE strategy = ? ORDER BY id DESC LIMIT ?`, strategy, n)
+}
+
 // InState lists every order in any of the given states, oldest first.
 func InState(ctx context.Context, q Querier, states ...State) ([]Order, error) {
 	if len(states) == 0 {

@@ -17,8 +17,12 @@ func routePath(pattern string) string {
 	if pattern == "/{$}" {
 		return "/"
 	}
-	return strings.ReplaceAll(pattern, "{symbol}", routeSymbol)
+	return strings.NewReplacer("{symbol}", routeSymbol, "{name}", routeBook).Replace(pattern)
 }
+
+// routeBook fills a route's {name}: the unassigned book, which holds
+// routeSymbol once holdRouteSymbol has run.
+const routeBook = "unassigned"
 
 // routeSymbol fills a route's {symbol}: a made-up stock that a test visiting
 // every route holds (see holdRouteSymbol).

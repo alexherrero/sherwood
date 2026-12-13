@@ -1,0 +1,100 @@
+{{define "content" -}}
+{{with .Data -}}
+<header class="page-head stock-head">
+<a class="back-link" href="/strategies"><span aria-hidden="true">‹ </span>Strategies</a>
+<h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
+</header>
+{{if .Paused -}}
+<section class="notice notice--warning" aria-label="Paused">
+<p class="notice-title"><strong>{{.Name}} is paused.</strong></p>
+<p>Its buys are refused until you resume it; its stops keep working. <a href="/settings#strategies">Resume it in Settings</a></p>
+</section>
+{{- end}}
+<section class="card stock-price" aria-labelledby="book-value">
+<div class="summary-top">
+<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Cash and shares at the latest checked closes</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
+{{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.RangeWords}}</span></span>{{end}}
+</div>
+{{with .Chart -}}
+<figure class="chart {{.Trend}}">
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<path class="chart-area" d="{{.Area}}"/>
+<path class="chart-line" d="{{.Line}}"/>
+<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+</svg>
+<figcaption class="chart-text">{{$.Data.ChartText}}</figcaption>
+</figure>
+{{- else -}}
+<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
+{{- end}}
+<nav class="segments chart-ranges" aria-label="Chart range">
+<ul>
+{{- range .Ranges}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+<dl class="strategy-rows">
+<div><dt>Return since start</dt><dd>{{with .Since}}<span class="delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}</span>{{else}}Not available{{end}}</dd></div>
+<div><dt>Worst drop from peak</dt><dd>{{.WorstDrop}}</dd></div>
+{{if not .Unassigned}}<div><dt>Trades filled</dt><dd>{{.Trades}}</dd></div>
+<div><dt>Win rate</dt><dd>{{.WinRate}} <span class="row-meta">{{.WinOf}}</span></dd></div>{{end}}
+</dl>
+</section>
+<section class="card stock-list" aria-labelledby="holdings">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}}{{if .MaxHoldings}} of {{.MaxHoldings}} max{{end}}</h2>
+<a class="add-link" href="{{.FilterHref}}">In Portfolio</a>
+</div>
+{{if .Holdings -}}
+<ul class="stock-rows">
+{{- range .Holdings}}
+<li><a class="stock-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Tag}} <span class="tag tag--{{.Tag}}">{{.Tag}}</span>{{end}}</span><span class="row-meta">{{.Quantity}} sh · {{.AverageCost}}</span></span>
+{{if .Priced -}}
+{{with .Spark}}<svg class="spark {{.Trend}}" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false"><path class="spark-line" d="{{.Line}}"/></svg>{{else}}<span class="spark"></span>{{end}}
+<span class="stock-row-value">{{.Value}}<span class="stock-row-pct {{.PctClass}}">{{.GainPct}}</span></span>
+{{- else -}}
+<span class="stock-row-value stock-row-missing">No checked price yet</span>
+{{- end}}
+</a></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="card-body">No stocks held.</p>
+{{- end}}
+</section>
+{{if .Limits -}}
+<section class="card" aria-labelledby="limits">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="limits">Limits</h2>
+</div>
+<ul class="rows">
+{{- range .Limits}}
+<li class="row"><span class="row-label">{{.Words}}{{if .Tightened}}<span class="row-meta">Tightened from the app {{.Tightened}}</span>{{else if .Inherited}}<span class="row-meta">From the top-level limits</span>{{end}}</span><span class="row-value">{{.Value}}</span></li>
+{{- end}}
+</ul>
+<p class="field-hint">Tighten one in <a href="/settings#strategies">Settings</a>; loosen it in the strategy file on the NAS.</p>
+</section>
+{{- end}}
+{{if not .Unassigned -}}
+<section class="card" aria-labelledby="orders">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="orders">Recent orders</h2>
+<a class="add-link" href="/activity?show=orders">All orders</a>
+</div>
+{{if .Orders -}}
+<ul class="rows">
+{{- range .Orders}}
+<li class="row"><span class="row-label"><strong>{{if .Buy}}Buy{{else}}Sell{{end}} {{.Symbol}}</strong><span class="row-meta">{{.Date}} · {{.Shares}} sh</span></span><span class="badge {{.Badge}}">{{.State}}</span></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="card-body">No orders yet.</p>
+{{- end}}
+</section>
+{{- end}}
+{{- end}}
+{{- end}}
+{{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}

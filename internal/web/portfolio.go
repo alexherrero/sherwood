@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,7 +69,18 @@ type portfolioData struct {
 	Watchlist []watchView
 	// Ideas is the research feed's candidates, on AI Ideas.
 	Ideas *feedData
+
+	// Book is the strategy My Stocks is narrowed to, or "" for all; the
+	// summary and rows are then that book's alone. Books is the filter:
+	// All, then each strategy. UnknownBook is a book asked for that does
+	// not exist, shown as a notice over the whole portfolio.
+	Book        string
+	Books       []activityFilter
+	UnknownBook string
 }
+
+// bookParam is My Stocks' strategy filter, as the query names it.
+const bookParam = "book"
 
 // showIdeas is Portfolio's AI Ideas segment, as the show parameter names it.
 const showIdeas = "ideas"
@@ -197,19 +209,89 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 		d.Ideas = &f
 		return d, nil
 	}
-	for i := range d.Holdings {
-		h := &d.Holdings[i]
-		if !h.Priced {
-			continue
-		}
-		if h.Spark, err = sparkline(ctx, tx, h.close.source, h.Symbol, h.close.date); err != nil {
-			return nil, err
-		}
+	if d, err = s.narrow(ctx, tx, d, r.URL.Query().Get(bookParam)); err != nil {
+		return nil, err
+	}
+	if err := sparklines(ctx, tx, d.Holdings); err != nil {
+		return nil, err
+	}
+	if d.Book != "" {
+		return d, nil
 	}
 	if d.Watchlist, err = s.watchRows(ctx, tx); err != nil {
 		return nil, err
 	}
 	return d, nil
+}
+
+// sparklines draws each priced holding's sparkline.
+func sparklines(ctx context.Context, tx *sql.Tx, hs []holdingView) error {
+	for i := range hs {
+		h := &hs[i]
+		if !h.Priced {
+			continue
+		}
+		var err error
+		if h.Spark, err = sparkline(ctx, tx, h.close.source, h.Symbol, h.close.date); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// narrow sets My Stocks' strategy filter and, when name is a book, makes
+// the summary and rows that book's alone: its holdings at their closes,
+// its cash, and its strategy's max_holdings. Any other name leaves the
+// whole portfolio, with a notice.
+func (s *Server) narrow(ctx context.Context, tx *sql.Tx, d portfolioData, name string) (portfolioData, error) {
+	b, err := holdings.CurrentBooks(ctx, tx)
+	if errors.Is(err, holdings.ErrNone) {
+		return d, nil
+	}
+	if err != nil {
+		return portfolioData{}, err
+	}
+	lims, err := limits.StrategiesInForce(ctx, tx, s.strategy)
+	if err != nil {
+		return portfolioData{}, err
+	}
+	var names []string
+	for _, def := range s.strategy.Strategies {
+		names = append(names, def.Name)
+	}
+	for _, n := range b.Names() {
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if name != "" && !slices.Contains(names, name) {
+		d.UnknownBook, name = name, ""
+	}
+	d.Books = []activityFilter{{Name: "All", Href: "/portfolio", Current: name == ""}}
+	for _, n := range names {
+		label := n
+		if n == holdings.Unassigned {
+			label = "Unassigned"
+		}
+		d.Books = append(d.Books, activityFilter{Name: label, Href: "/portfolio?" + bookParam + "=" + url.QueryEscape(n), Current: n == name})
+	}
+	if name == "" {
+		return d, nil
+	}
+	nd := portfolioData{Imported: true, AsOf: d.AsOf, Source: d.Source, HasCash: d.HasCash, CashAsOf: d.CashAsOf,
+		CashSource: d.CashSource, Limit: holdings.Limit, Show: d.Show, Segments: d.Segments, Book: name, Books: d.Books}
+	if l, ok := lims[name]; ok {
+		nd.Limit = l.MaxHoldings
+	}
+	var cash *money.Money
+	if d.HasCash {
+		c := b.CashOf(name)
+		cash, nd.Cash = &c, cents(c)
+	}
+	if err := nd.summarize(ctx, tx, b.Holdings(name), cash); err != nil {
+		return portfolioData{}, err
+	}
+	return nd, nil
 }
 
 // watchRows reads the watchlist in force, less the stocks held, each with
@@ -298,20 +380,32 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 	d.Imported = true
 	d.AsOf = when(set.AsOf)
 	d.Source = sources[set.Source]
-	d.Count = len(set.Holdings)
 	d.OverLimit = set.OverLimit
+	var amount *money.Money
+	if d.HasCash {
+		amount = &cash.Amount
+	}
+	if err := d.summarize(ctx, tx, set.Holdings, amount); err != nil {
+		return portfolioData{}, err
+	}
+	return d, nil
+}
 
+// summarize fills d's holding rows and totals from hs at their latest
+// checked closes, adding cash to the total when it is known.
+func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings.Holding, cash *money.Money) error {
+	d.Count = len(hs)
 	closes, err := latestCloses(ctx, tx)
 	if err != nil {
-		return portfolioData{}, err
+		return err
 	}
 	suggestions, err := latestSuggestions(ctx, tx)
 	if err != nil {
-		return portfolioData{}, err
+		return err
 	}
 	var invested, value, before money.Money
 	allPrev := true
-	for _, h := range set.Holdings {
+	for _, h := range hs {
 		v := holdingView{
 			Symbol:      h.Symbol,
 			Quantity:    h.Quantity.String(),
@@ -336,7 +430,7 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 			v.close = c
 			prev, err := previousClose(ctx, tx, c.source, h.Symbol, c.date)
 			if err != nil {
-				return portfolioData{}, err
+				return err
 			}
 			if prev != nil {
 				v.prevClosed, v.prev = true, *prev
@@ -353,17 +447,17 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 		d.Invested = cents(invested)
 		d.Value = cents(value)
 		d.Gain = gainOf(value, invested)
-		if d.HasCash {
-			d.Total = cents(value.Add(cash.Amount))
+		if cash != nil {
+			d.Total = cents(value.Add(*cash))
 		}
-		if allPrev && len(set.Holdings) > 0 {
+		if allPrev && len(hs) > 0 {
 			c := gainOf(value, before)
 			d.DayChange = &c
-		} else if len(set.Holdings) > 0 {
+		} else if len(hs) > 0 {
 			d.DayWhy = "Today's change is not shown until every holding has a close stored for the trading day before its latest."
 		}
 	}
-	return d, nil
+	return nil
 }
 
 // tagOf words the strategies' suggestions for one holding as one tag.
