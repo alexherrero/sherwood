@@ -10,6 +10,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
@@ -194,6 +195,8 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 		} else if c.Setting == limits.LiveSetting {
 			cv.Setting = "Live mode"
 			cv.From, cv.To = "", "confirmed"
+		} else if bk, ok := books.ParseSetting(c.Setting); ok {
+			cv.Setting, cv.From, cv.To = bookChange(bk, c.Old, c.New)
 		} else if spec, ok := limits.Lookup(limits.Name(c.Setting)); ok {
 			cv.Setting = spec.Words
 			cv.From, cv.To = limitWords(spec.Kind, c.Old), limitWords(spec.Kind, c.New)
@@ -206,6 +209,28 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 	}
 	d.Paper, err = loadPaperRecord(ctx, tx)
 	return err
+}
+
+// bookChange words a move between strategy books for the history.
+func bookChange(s books.Setting, oldV, newV string) (setting, from, to string) {
+	dollars := func(v string) string {
+		if v == "" {
+			return "none"
+		}
+		return "$" + v
+	}
+	switch s.Kind {
+	case books.KindStartingCash:
+		return s.Strategy + "'s starting cash", "", "set to " + dollars(newV)
+	case books.KindCash:
+		return s.Strategy + "'s cash", dollars(oldV), dollars(newV)
+	default:
+		shares := s.Strategy + "'s " + s.Symbol + " shares"
+		if oldV == "" {
+			return shares, "", "set to " + newV + ", assigned from the unassigned book"
+		}
+		return shares, oldV, newV
+	}
 }
 
 // loadPaperRecord reads the paper record: what the record began with, what

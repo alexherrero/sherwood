@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -35,8 +34,7 @@ func (h *harness) holdBooks(t *testing.T, sym, total string, split map[string]st
 				return err
 			}
 		}
-		_, _, err = bk.Write(ctx, tx, holdings.SourceFills, prevShut.Add(time.Second))
-		return err
+		return bk.WriteMoves(ctx, tx)
 	})
 	if err != nil {
 		t.Fatal(err)

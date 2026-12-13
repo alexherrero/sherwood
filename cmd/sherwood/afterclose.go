@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/broker/paper"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
@@ -299,7 +300,11 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 		return err
 	}
 
-	if err := a.value(ctx, log, day, in); err != nil {
+	value, valued, err := a.value(ctx, log, day, in)
+	if err != nil {
+		return err
+	}
+	if err := a.startingCash(ctx, log, in, value, valued); err != nil {
 		return err
 	}
 	runner := &signals.Runner{Store: a.store, Clock: a.clock, Log: log}
@@ -382,17 +387,18 @@ func historyDays(date time.Time, held []holdings.Holding) int {
 	return days
 }
 
-// value logs the portfolio's value at the date's close: each holding at its
-// checked close, plus the cash reading. A holding without an agreed close
-// leaves the portfolio unvalued rather than valued wrongly.
-func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Day, in *afterCloseInputs) error {
+// value logs and returns the portfolio's value at the date's close: each
+// holding at its checked close, plus the cash reading. A holding without an
+// agreed close, or no cash reading, leaves the portfolio unvalued (ok false)
+// rather than valued wrongly.
+func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Day, in *afterCloseInputs) (money.Money, bool, error) {
 	if in.SnapshotID == 0 && in.cash == nil {
 		log.Info("portfolio not valued", "reason", "no holdings or cash have been imported yet")
-		return nil
+		return money.Money{}, false, nil
 	}
 	bars, err := prices.UsableBars(ctx, a.store.Reader(), day.Date)
 	if err != nil {
-		return err
+		return money.Money{}, false, err
 	}
 	closes := make(map[string]money.Price, len(bars))
 	for _, b := range bars {
@@ -410,7 +416,7 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 	}
 	if len(unpriced) > 0 {
 		log.Warn("portfolio not valued", "reason", "no agreed close for "+strings.Join(unpriced, ", "))
-		return nil
+		return money.Money{}, false, nil
 	}
 	how := fmt.Sprintf("%d holdings at the %s close", len(in.set.Holdings), day.DateString())
 	if in.cash != nil {
@@ -420,5 +426,37 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 		how += "; no cash reading recorded"
 	}
 	log.Info("portfolio valued", "amount", total, "reason", how)
-	return nil
+	return total, in.cash != nil, nil
+}
+
+// startingCash gives each strategy without a starting cash yet its
+// portfolio_share of the account's value at this close, from the unassigned
+// book's cash (books.StartingCash), and re-reads the books the rules use.
+func (a *afterClose) startingCash(ctx context.Context, log *slog.Logger, in *afterCloseInputs, value money.Money, valued bool) error {
+	if !valued {
+		return nil
+	}
+	funded, err := books.StartingCash(ctx, a.store, a.strategy, value, a.clock.Now())
+	if err != nil {
+		return err
+	}
+	if len(funded) == 0 {
+		return nil
+	}
+	for _, f := range funded {
+		reason := fmt.Sprintf("portfolio_share of the account's value %s at this close; recorded in the settings history", value)
+		if !f.Amount.Equal(f.Target) {
+			reason = fmt.Sprintf("the unassigned book had only enough cash for %s of the %s target (portfolio_share of %s); run sherwood rebalance-books on the NAS once there is more",
+				f.Amount, f.Target, value)
+			log.Warn("strategy starting cash short", "strategy", f.Strategy, "amount", f.Amount, "reason", reason)
+			continue
+		}
+		log.Info("strategy starting cash set", "strategy", f.Strategy, "amount", f.Amount, "reason", reason)
+	}
+	var set *holdings.Set
+	if in.SnapshotID != 0 {
+		set = &in.set
+	}
+	in.books, err = holdings.BooksOf(ctx, a.store.Reader(), set, in.cash)
+	return err
 }

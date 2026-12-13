@@ -9,6 +9,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/limits"
+	"github.com/alexherrero/sherwood/internal/store"
 )
 
 // Every value here is made up. The example strategy file asks for 4 weeks of
@@ -123,4 +124,30 @@ func TestSettingsShowsTheGateBesideThePaperRecord(t *testing.T) {
 
 	on := newLiveFixture(t, config.ModeLive, 5, func(cfg *Config) { cfg.LiveTrading = true })
 	wantIn(t, on.page("/settings"), "On: real orders", "Live trading is on: orders you approve are placed with the broker")
+}
+
+// TestSettingsShowsBookMovesInTheHistory is task 007's settings-history
+// check: starting cash, an assigned holding and a rebalance read as words.
+func TestSettingsShowsBookMovesInTheHistory(t *testing.T) {
+	f := newFixture(t)
+	for _, row := range [][3]string{
+		{"books.made-up-steady.starting_cash", "", "800.00"},
+		{"books.made-up-steady.shares.AAA", "", "6"},
+		{"books.made-up-steady.shares.AAA", "6", "10"},
+		{"books.made-up-swing.cash", "200.00", "600.00"},
+	} {
+		var old any
+		if row[1] != "" {
+			old = row[1]
+		}
+		if _, err := f.store.Writer().Exec(`INSERT INTO settings_changes (changed_at, setting, old_value, new_value, source)
+			VALUES (?, ?, ?, ?, 'nas')`, store.FormatTime(f.clock.Now()), row[0], old, row[2]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wantIn(t, f.page("/settings"),
+		"made-up-steady&#39;s starting cash set to $800.00",
+		"made-up-steady&#39;s AAA shares set to 6, assigned from the unassigned book",
+		"made-up-steady&#39;s AAA shares: 6 to 10",
+		"made-up-swing&#39;s cash: $200.00 to $600.00")
 }

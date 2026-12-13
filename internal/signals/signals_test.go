@@ -517,7 +517,7 @@ func TestEachStrategysRulesSeeOnlyItsOwnBook(t *testing.T) {
 	if err := bk.Assign("test-other", "BBB", money.MustParseQuantity("3")); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := bk.Write(ctx, tx, holdings.SourceFills, date(t, tradingDate).Add(11*time.Hour)); err != nil {
+	if err := bk.WriteMoves(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

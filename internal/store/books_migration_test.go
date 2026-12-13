@@ -67,7 +67,7 @@ func TestStrategyBooksMigrationMakesEverythingUnassigned(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	var got []string
 	rows, err := s.Reader().QueryContext(ctx,
-		`SELECT snapshot_id, strategy, symbol, quantity, average_cost, opened_on FROM book_holdings ORDER BY symbol`)
+		`SELECT snapshot_id, strategy, symbol, quantity, average_cost, opened_on FROM book_holdings WHERE revision = 0 ORDER BY symbol`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,6 +92,19 @@ func TestStrategyBooksMigrationMakesEverythingUnassigned(t *testing.T) {
 	if cashID != 2 || strategy != "unassigned" || amount != "-5.25" {
 		t.Errorf("book_cash = %d %q %q, want 2 unassigned -5.25", cashID, strategy, amount)
 	}
+	// A later revision may be added to the newest snapshot, and then no
+	// older one.
+	for _, q := range []string{
+		`INSERT INTO book_holdings VALUES (2, 1, 'steady', 'AAAA', '10', '12.50', '2026-03-02')`,
+		`INSERT INTO book_holdings VALUES (2, 1, 'unassigned', 'BBBB', '0.5', '300.123456', '2026-04-01')`,
+	} {
+		if _, err := s.Writer().ExecContext(ctx, q); err != nil {
+			t.Errorf("%s: %v", q, err)
+		}
+	}
+	if _, err := s.Writer().ExecContext(ctx, `INSERT INTO book_holdings VALUES (2, 0, 'other', 'AAAA', '1', '12.50', '2026-03-02')`); err == nil {
+		t.Error("a row was added to an older revision")
+	}
 	// The account-wide records are untouched.
 	var n int
 	if err := s.Reader().QueryRowContext(ctx, `SELECT count(*) FROM snapshot_holdings`).Scan(&n); err != nil || n != 3 {
@@ -99,10 +112,11 @@ func TestStrategyBooksMigrationMakesEverythingUnassigned(t *testing.T) {
 	}
 	// A book row may go only into the newest snapshot, and never be changed.
 	for _, q := range []string{
-		`INSERT INTO book_holdings VALUES (1, 'steady', 'OLDA', '1', '9.00', '2026-03-02')`,
+		`INSERT INTO book_holdings VALUES (1, 0, 'steady', 'OLDA', '1', '9.00', '2026-03-02')`,
 		`UPDATE book_holdings SET quantity = '11'`,
 		`DELETE FROM book_cash`,
-		`INSERT INTO book_holdings VALUES (2, '', 'CCCC', '1', '9.00', '2026-03-02')`,
+		`INSERT INTO book_holdings VALUES (2, 1, '', 'CCCC', '1', '9.00', '2026-03-02')`,
+		`INSERT INTO book_holdings VALUES (2, -1, 'steady', 'CCCC', '1', '9.00', '2026-03-02')`,
 	} {
 		if _, err := s.Writer().ExecContext(ctx, q); err == nil {
 			t.Errorf("%s: no error", q)

@@ -163,7 +163,7 @@ func (h *harness) hold(t *testing.T, held map[string]string) {
 		t.Fatal(err)
 	}
 	// The one strategy owns the whole account (task 007's books).
-	holdingstest.Own(t, h.store, "test-trend", prevShut.Add(time.Second))
+	holdingstest.Own(t, h.store, "test-trend")
 }
 
 // order makes test-trend's order of kind k for date and moves it along path.

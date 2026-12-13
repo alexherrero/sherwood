@@ -416,8 +416,7 @@ func TestAStopSellsOnlyItsOwnBooksShares(t *testing.T) {
 		if err := bk.Assign("example-test", "AAA", q("4")); err != nil {
 			return err
 		}
-		_, _, err = bk.Write(context.Background(), tx, holdings.SourceFills, before.Add(time.Second))
-		return err
+		return bk.WriteMoves(context.Background(), tx)
 	})
 	if err != nil {
 		t.Fatal(err)

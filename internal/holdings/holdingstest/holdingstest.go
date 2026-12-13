@@ -5,21 +5,21 @@ import (
 	"context"
 	"database/sql"
 	"testing"
-	"time"
 
 	"github.com/alexherrero/sherwood/internal/holdings"
 )
 
-// Writer is the part of the store Own writes through.
-type Writer interface {
+// Store is the part of the store Own uses.
+type Store interface {
 	Writer() *sql.DB
+	Reader() *sql.DB
 }
 
 // Own moves every unassigned share and all the unassigned cash into
-// strategy's book, as of at, and returns the snapshot and cash reading it
-// wrote. It is how a one-strategy test keeps the world it had before task
+// strategy's book, and returns the snapshot and cash reading the books
+// belong to. It is how a one-strategy test keeps the world it had before task
 // 007's books: that strategy owns the whole account.
-func Own(t testing.TB, s Writer, strategy string, at time.Time) (holdings.Set, holdings.Cash) {
+func Own(t testing.TB, s Store, strategy string) (holdings.Set, holdings.Cash) {
 	t.Helper()
 	ctx := context.Background()
 	tx, err := s.Writer().BeginTx(ctx, nil)
@@ -42,12 +42,15 @@ func Own(t testing.TB, s Writer, strategy string, at time.Time) (holdings.Set, h
 			t.Fatal(err)
 		}
 	}
-	set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, at)
-	if err != nil {
+	if err := bk.WriteMoves(ctx, tx); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	return set, cash
+	now, err := holdings.CurrentBooks(ctx, s.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return now.Set, now.Cash
 }

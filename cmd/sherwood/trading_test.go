@@ -81,7 +81,7 @@ func TestTheAfterCloseSettlesPaperFillsBeforeTheRules(t *testing.T) {
 		AsOf: at(t, "2026-11-20", 16, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
 		t.Fatal(err)
 	}
-	holdingstest.Own(t, h.store, "test-breakout", at(t, "2026-11-20", 16, 1))
+	holdingstest.Own(t, h.store, "test-breakout")
 	// A buy of BBB sent at 09:35, resting until the close; BBB opens at
 	// 10.00, below its limit.
 	limit := money.MustParsePrice("10.50")

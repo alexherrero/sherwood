@@ -122,7 +122,7 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	return newHarnessFor(t, testStrategy(t), func(t *testing.T, s *store.Store, held []holdings.Holding, at time.Time) (holdings.Set, holdings.Cash) {
 		// The one strategy owns every share and all the cash (task 007).
-		return holdingstest.Own(t, s, "test-breakout", at)
+		return holdingstest.Own(t, s, "test-breakout")
 	})
 }
 
@@ -611,14 +611,17 @@ func TestEachStrategySellsOnlyItsOwnShares(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, at)
-		if err != nil {
+		if err := bk.WriteMoves(ctx, tx); err != nil {
 			t.Fatal(err)
 		}
 		if err := tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
-		return set, cash
+		b, err := holdings.CurrentBooks(ctx, s.Reader())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.Set, b.Cash
 	})
 	// test-second's rules also trim DDD (the momentum rule's trim, recorded
 	// directly).

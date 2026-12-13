@@ -288,7 +288,7 @@ func Record(ctx context.Context, s *store.Store, snap Snapshot) (set Set, cash C
 	if cash, err = RecordCash(ctx, tx, snap.Source, snap.AsOf, snap.Cash); err != nil {
 		return Set{}, Cash{}, err
 	}
-	if err = next.writeBooks(ctx, tx, set.ID, cash.ID); err != nil {
+	if err = next.writeBooks(ctx, tx, set.ID, cash.ID, 0); err != nil {
 		return Set{}, Cash{}, err
 	}
 	if err = tx.Commit(); err != nil {

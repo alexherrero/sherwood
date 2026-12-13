@@ -113,8 +113,10 @@ func (b Books) read(ctx context.Context, q Querier) (Books, error) {
 
 func (b *Books) readHoldings(ctx context.Context, q Querier) error {
 	rows, err := q.QueryContext(ctx,
-		`SELECT strategy, symbol, quantity, average_cost, opened_on FROM book_holdings WHERE snapshot_id = ? ORDER BY strategy, symbol`,
-		b.Set.ID)
+		`SELECT strategy, symbol, quantity, average_cost, opened_on FROM book_holdings
+		 WHERE snapshot_id = ? AND revision = (SELECT max(revision) FROM book_holdings WHERE snapshot_id = ?)
+		 ORDER BY strategy, symbol`,
+		b.Set.ID, b.Set.ID)
 	if err != nil {
 		return fmt.Errorf("holdings: reading the books of snapshot %d: %w", b.Set.ID, err)
 	}
@@ -164,7 +166,8 @@ func (b *Books) readHoldings(ctx context.Context, q Querier) error {
 }
 
 func (b *Books) readCash(ctx context.Context, q Querier) error {
-	rows, err := q.QueryContext(ctx, `SELECT strategy, amount FROM book_cash WHERE cash_id = ?`, b.Cash.ID)
+	rows, err := q.QueryContext(ctx, `SELECT strategy, amount FROM book_cash
+		 WHERE cash_id = ? AND revision = (SELECT max(revision) FROM book_cash WHERE cash_id = ?)`, b.Cash.ID, b.Cash.ID)
 	if err != nil {
 		return fmt.Errorf("holdings: reading the books' cash %d: %w", b.Cash.ID, err)
 	}
@@ -270,6 +273,9 @@ func sortedHoldings(m map[string]Holding) []Holding {
 type Book struct {
 	held map[string]map[string]Holding
 	cash map[string]money.Money
+	// read is what ReadBook read, for WriteMoves: the snapshot and cash
+	// reading the books belong to (IDs 0 when none) and their totals.
+	read Books
 }
 
 // ReadBook reads the newest holdings, cash and their books, inside the
@@ -282,7 +288,10 @@ func ReadBook(ctx context.Context, q Querier) (*Book, error) {
 	case err != nil:
 		return nil, err
 	}
-	return &Book{held: bs.held, cash: bs.cash}, nil
+	b := &Book{held: bs.held, cash: bs.cash}
+	b.read = b.Books()
+	b.read.Set, b.read.HasSet, b.read.Cash, b.read.HasCash = bs.Set, bs.HasSet, bs.Cash, bs.HasCash
+	return b, nil
 }
 
 // Books returns the book's current state, without account-wide snapshot
@@ -479,20 +488,73 @@ func (b *Book) Write(ctx context.Context, tx Execer, src Source, at time.Time) (
 	if err != nil {
 		return Set{}, Cash{}, err
 	}
-	if err := b.writeBooks(ctx, tx, set.ID, cash.ID); err != nil {
+	if err := b.writeBooks(ctx, tx, set.ID, cash.ID, 0); err != nil {
 		return Set{}, Cash{}, err
 	}
 	return set, cash, nil
 }
 
-func (b *Book) writeBooks(ctx context.Context, tx Execer, setID, cashID int64) error {
-	for _, name := range slices.Sorted(maps.Keys(b.held)) {
-		for _, h := range sortedHoldings(b.held[name]) {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO book_holdings (snapshot_id, strategy, symbol, quantity, average_cost, opened_on) VALUES (?, ?, ?, ?, ?, ?)`,
-				setID, name, h.Symbol, h.Quantity, h.AverageCost, store.FormatDate(h.Opened)); err != nil {
-				return fmt.Errorf("holdings: recording %s's %s: %w", name, h.Symbol, err)
+// ErrMoveChangesTotals means WriteMoves was asked to record a change to the
+// account's totals, which only a fill or an import makes.
+var ErrMoveChangesTotals = errors.New("holdings: a move between books may not change the account's holdings or cash")
+
+// WriteMoves records moves between books (Assign, MoveCash) as the next
+// revision of the newest snapshot's and cash reading's books, inside the
+// caller's transaction; it writes no new snapshot, because the account's
+// totals have not changed. The book must have been read with ReadBook in
+// the same transaction. It refuses (ErrMoveChangesTotals) a book whose totals
+// differ from what was read, and (ErrNone) one with nothing recorded.
+func (b *Book) WriteMoves(ctx context.Context, tx Execer) error {
+	if !b.read.HasSet && !b.read.HasCash {
+		return fmt.Errorf("%w: no holdings or cash to move between books", ErrNone)
+	}
+	was := &Book{held: b.read.held, cash: b.read.cash}
+	if !slices.EqualFunc(was.Totals(), b.Totals(), func(x, y Holding) bool {
+		return x.Symbol == y.Symbol && x.Quantity.Equal(y.Quantity)
+	}) || !was.TotalCash().Equal(b.TotalCash()) {
+		return ErrMoveChangesTotals
+	}
+	var setID, cashID int64
+	if b.read.HasSet {
+		setID = b.read.Set.ID
+	}
+	if b.read.HasCash {
+		cashID = b.read.Cash.ID
+	}
+	return b.writeBooks(ctx, tx, setID, cashID, -1)
+}
+
+// writeBooks writes every book's rows for the snapshot and cash reading
+// (either may be 0 for none) as revision rev, or as the next revision when
+// rev is -1.
+func (b *Book) writeBooks(ctx context.Context, tx Execer, setID, cashID int64, rev int64) error {
+	if setID != 0 {
+		hr := rev
+		if hr < 0 {
+			if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), -1) + 1 FROM book_holdings WHERE snapshot_id = ?`,
+				setID).Scan(&hr); err != nil {
+				return fmt.Errorf("holdings: reading the books' revision: %w", err)
 			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(b.held)) {
+			for _, h := range sortedHoldings(b.held[name]) {
+				if _, err := tx.ExecContext(ctx,
+					`INSERT INTO book_holdings (snapshot_id, revision, strategy, symbol, quantity, average_cost, opened_on)
+					 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+					setID, hr, name, h.Symbol, h.Quantity, h.AverageCost, store.FormatDate(h.Opened)); err != nil {
+					return fmt.Errorf("holdings: recording %s's %s: %w", name, h.Symbol, err)
+				}
+			}
+		}
+	}
+	if cashID == 0 {
+		return nil
+	}
+	cr := rev
+	if cr < 0 {
+		if err := tx.QueryRowContext(ctx, `SELECT coalesce(max(revision), -1) + 1 FROM book_cash WHERE cash_id = ?`,
+			cashID).Scan(&cr); err != nil {
+			return fmt.Errorf("holdings: reading the books' revision: %w", err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(b.cash)) {
@@ -500,7 +562,7 @@ func (b *Book) writeBooks(ctx context.Context, tx Execer, setID, cashID int64) e
 			continue
 		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO book_cash (cash_id, strategy, amount) VALUES (?, ?, ?)`, cashID, name, b.cash[name]); err != nil {
+			`INSERT INTO book_cash (cash_id, revision, strategy, amount) VALUES (?, ?, ?, ?)`, cashID, cr, name, b.cash[name]); err != nil {
 			return fmt.Errorf("holdings: recording %s's cash: %w", name, err)
 		}
 	}

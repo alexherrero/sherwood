@@ -15,7 +15,9 @@
 // helper just long enough to read the holdings and cash once, read-only, and
 // records them (see importholdings.go). "sherwood settle-order" records by
 // hand a fill reconciliation can't, read from the broker's app, and calls no
-// broker (see settleorder.go). "sherwood rules", "sherwood
+// broker (see settleorder.go). "sherwood assign-holding" and "sherwood
+// rebalance-books" move shares and cash between the strategy books and call
+// no broker (see books.go). "sherwood rules", "sherwood
 // check-strategy" and "sherwood fetch-bars" serve the setup skill on the Mac
 // (see setup.go), and "sherwood research-export" and "sherwood
 // research-upload" serve the nightly research job there (see research.go).
@@ -80,6 +82,7 @@ func main() {
 	err := run(ctx, env{
 		args:   os.Args[1:],
 		getenv: os.Getenv,
+		stdin:  os.Stdin,
 		stdout: os.Stdout,
 		stderr: os.Stderr,
 		clock:  clock.Real{},
@@ -96,6 +99,7 @@ func main() {
 type env struct {
 	args   []string
 	getenv func(string) string
+	stdin  io.Reader // a command's confirmation; nil reads as empty
 	stdout io.Writer // the JSON log
 	stderr io.Writer // flag usage and the broker helper's own output
 	clock  clock.Clock
@@ -171,6 +175,10 @@ func run(ctx context.Context, e env) (err error) {
 			return runResearchExport(ctx, e, e.args[1:])
 		case researchUploadCommand:
 			return runResearchUpload(ctx, e, e.args[1:])
+		case assignCommand:
+			return runAssignHolding(ctx, e, e.args[1:])
+		case rebalanceCommand:
+			return runRebalanceBooks(ctx, e, e.args[1:])
 		}
 	}
 	opts, err := parseOptions(e)

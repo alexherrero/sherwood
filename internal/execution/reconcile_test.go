@@ -291,9 +291,7 @@ func (h *harness) assign(t *testing.T, strategy, sym, shares string) {
 		if err := bk.Assign(strategy, sym, q(shares)); err != nil {
 			return err
 		}
-		h.clock.Set(h.clock.Now().Add(time.Second))
-		_, _, err = bk.Write(context.Background(), tx, holdings.SourceFills, h.clock.Now())
-		return err
+		return bk.WriteMoves(context.Background(), tx)
 	})
 	if err != nil {
 		t.Fatal(err)
