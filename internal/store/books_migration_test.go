@@ -4,6 +4,7 @@ import (
 	"context"
 	"io/fs"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -77,7 +78,7 @@ func TestStrategyBooksMigrationMakesEverythingUnassigned(t *testing.T) {
 		if err := rows.Scan(&id, &strategy, &sym, &qty, &cost, &opened); err != nil {
 			t.Fatal(err)
 		}
-		got = append(got, strings.Join([]string{strategy, sym, qty, cost, opened}, " ")+" @"+string(rune('0'+id)))
+		got = append(got, strings.Join([]string{strategy, sym, qty, cost, opened}, " ")+" @"+strconv.Itoa(id))
 	}
 	_ = rows.Close()
 	want := []string{"unassigned AAAA 10 12.50 2026-03-02 @2", "unassigned BBBB 0.5 300.123456 2026-04-01 @2"}
