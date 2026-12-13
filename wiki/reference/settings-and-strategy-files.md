@@ -346,17 +346,54 @@ Each strategy has these fields:
 
 | Field | Type | Required | Accepted values |
 |---|---|---|---|
-| `name` | text | yes | Unique across the file |
+| `name` | text | yes | Unique across the file; not `unassigned` |
 | `portfolio_share` | share | yes | Above 0, at most 1 |
 | `stocks` | list of stock symbols | yes | At least one well-formed symbol, no repeats |
 | `include_watchlist` | true or false | no | `true` or `false`; left out means `false` |
 | `rules` | list of rules | yes | At least one rule |
 
-- **`name`** identifies the strategy in signals, orders and errors. Errors: `strategies[1].name is missing`, `strategy name "example-trend" is used more than once`.
-- **`portfolio_share`** is the strategy's share of the portfolio. Errors: `strategy "example-trend": portfolio_share is missing`, `strategy "example-trend": portfolio_share is 0, but it must be greater than 0`.
+- **`name`** identifies the strategy in signals, orders, errors and its book (see [Strategy books](#strategy-books)). `unassigned` is taken by the book of shares and cash no strategy owns. Errors: `strategies[1].name is missing`, `strategy name "example-trend" is used more than once`, `strategy name "unassigned" is reserved for the shares and cash no strategy owns; choose another name`.
+- **`portfolio_share`** is the strategy's share of the portfolio. It sets the strategy's starting cash once, and `sherwood rebalance-books` uses it after that (see [Strategy books](#strategy-books)). Changing it in the file moves no cash by itself. Errors: `strategy "example-trend": portfolio_share is missing`, `strategy "example-trend": portfolio_share is 0, but it must be greater than 0`.
 - **`stocks`** are the symbols this strategy may trade, written like the watchlist's. Errors: `strategy "example-trend": stocks is missing or empty`, `strategy "example-trend": stocks[0] is "aapl", which is not a stock symbol (…)`, `strategy "example-trend": stocks lists AAPL more than once`.
 - **`include_watchlist`** turns on running this strategy's rules over the watchlist in force as well as its own `stocks`: the file's watchlist plus any stock added from AI Ideas (see [Adding a stock from AI Ideas](#adding-a-stock-from-ai-ideas)). Its own stocks come first and each watched stock is added once. It also widens a `momentum_ranking`, which then ranks the watched stocks alongside the strategy's own. Leave it out, or write `false`, and the strategy looks only at its own `stocks`. `sherwood check-strategy` prints a line for each strategy that sets it. The back-test runs such a strategy over the file's watchlist, since stocks added from the app live only in the database on the NAS.
 - **`rules`** are the rules the strategy runs, described below. Error: `strategy "example-trend": rules is missing or empty`.
+
+### Strategy books
+
+Each strategy keeps its own book inside the one broker account: its shares of each stock, at its own average cost, and its cash. The broker still sees one holding per stock. A strategy's rules see only its own book, its trims and exits sell only its own shares, its buys spend only its own cash, and each book keeps its own protective stop on each stock it holds. Reconciliation compares the broker with the sum of all the books.
+
+Shares and cash that no strategy owns sit in the `unassigned` book. Everything recorded before books existed starts there, and so does every import from the broker. Unassigned shares get no rule signals, but they keep a protective stop.
+
+**Starting cash.** The first after-close run that can value the account gives each strategy its `portfolio_share` of that value, taken from the unassigned cash. It happens once per strategy; a strategy you add to the file later gets its own at the next run. When the unassigned cash runs short, the strategy gets what is there and the log says how much was missing. The move is recorded in Settings' recent changes.
+
+**Assigning imported shares.** Move shares from the unassigned book to a strategy with `assign-holding` on the NAS. The shares keep their average cost. Leave out the share count to move every unassigned share of the stock. It sends no order and calls no broker.
+
+```sh
+docker exec -it sherwood sherwood assign-holding AAPL example-trend 10
+```
+
+```text
+Moved 10 shares of AAPL from the unassigned book to example-trend.
+example-trend now holds 10 shares of AAPL at an average cost of 150.00; 5 shares are still unassigned.
+Recorded in the settings history. No order was sent and no broker was called.
+```
+
+It refuses, and records nothing, a strategy that is not in the strategy file and more shares than are unassigned.
+
+**Rebalancing cash.** `rebalance-books` works out, at the latest checked closes, how much cash each strategy's book needs for its value to meet its `portfolio_share`. Books over their share give cash back first, then books under it take from the unassigned cash, in the file's order, as far as it goes. Only cash moves: a book that is over its share in stocks keeps them, and the line says how much is left over. It prints the moves and makes them only when you type `yes`.
+
+```sh
+docker exec -it sherwood sherwood rebalance-books
+```
+
+```text
+The account is worth 10000.00 at the latest checked closes. The unassigned book has 3000.00 of cash.
+example-trend: worth 3500.00, target 4000.00. Takes 500.00 from the unassigned book (cash 1000.00 to 1500.00).
+example-pullback: worth 3000.00, target 3000.00. No move.
+Type yes to make these moves:
+```
+
+It refuses when a holding has no checked close or no cash has been recorded, and when the books change between the plan and your `yes`. Each move is recorded in Settings' recent changes, as `books.<strategy>.cash`.
 
 ### `rules`
 

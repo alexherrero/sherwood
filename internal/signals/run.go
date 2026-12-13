@@ -48,12 +48,26 @@ type Result struct {
 // in one transaction. Rows already recorded for the date are left as they
 // are. A date whose prices are missing or were never checked records nothing
 // and is not an error.
+//
+// Every strategy's rules see all of held; RunBooks gives each strategy its
+// own book instead.
 func (r *Runner) Run(ctx context.Context, date time.Time, strategy *config.Strategy, held []holdings.Holding) (*Result, error) {
+	return r.run(ctx, Inputs{Date: date, Strategy: strategy, Holdings: held})
+}
+
+// RunBooks is Run with each strategy's rules seeing only its own book of
+// books, so a trim or exit acts on that strategy's shares alone.
+func (r *Runner) RunBooks(ctx context.Context, date time.Time, strategy *config.Strategy, books holdings.Books) (*Result, error) {
+	return r.run(ctx, Inputs{Date: date, Strategy: strategy, Holdings: books.Set.Holdings, Books: &books})
+}
+
+func (r *Runner) run(ctx context.Context, in Inputs) (*Result, error) {
 	if r.Store == nil || r.Clock == nil || r.Log == nil {
 		return nil, errors.New("signals: the runner needs a store, a clock and a logger")
 	}
-	date = clock.DateOf(date)
-	in := Inputs{Date: date, Strategy: strategy, Holdings: held}
+	date := clock.DateOf(in.Date)
+	strategy := in.Strategy
+	in.Date = date
 	q := r.Store.Reader()
 	day, err := prices.LoadDay(ctx, q, date)
 	switch {

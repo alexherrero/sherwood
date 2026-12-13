@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -250,5 +251,49 @@ func TestAFailedListingHalts(t *testing.T) {
 	}
 	if !h.halted(t).Has(halt.BrokerError) {
 		t.Errorf("halts = %+v, want broker_error", h.halted(t).Active)
+	}
+}
+
+// TestReconciliationComparesTheBrokerWithEveryBook is task 007's check: the
+// broker's total for a stock is compared with the sum of every strategy's
+// book and the unassigned book, so a share missing at the broker halts
+// trading however the books split it.
+func TestReconciliationComparesTheBrokerWithEveryBook(t *testing.T) {
+	h := newHarness(t, passAll{})
+	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: prevShut, Cash: money.MustParseMoney("10000.00"), Holdings: []holdings.Holding{{Symbol: "AAA",
+			Quantity: q("10"), AverageCost: money.MustParseMoney("10.00"), Opened: prevShut}}}); err != nil {
+		t.Fatal(err)
+	}
+	// 6 shares are test-trend's, 3 another strategy's, and 1 unassigned.
+	h.assign(t, "test-trend", "AAA", "6")
+	h.assign(t, "other-made-up", "AAA", "3")
+	h.agree(map[string]string{"AAA": "10"})
+	if res := h.reconcile(t); len(res.Differences) != 0 {
+		t.Fatalf("books that add up to the broker's 10: differences %q", res.Differences)
+	}
+	h.agree(map[string]string{"AAA": "9"})
+	res := h.reconcile(t)
+	want := "AAA: sherwood holds 10 shares, the broker 9."
+	if !strings.Contains(strings.Join(res.Differences, " "), want) || !h.halted(t).Has(halt.Reconciliation) {
+		t.Fatalf("differences %q, halts %+v; want %q and a reconciliation halt", res.Differences, h.halted(t).Active, want)
+	}
+}
+
+// assign moves shares from the unassigned book to strategy's.
+func (h *harness) assign(t *testing.T, strategy, sym, shares string) {
+	t.Helper()
+	err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+		bk, err := holdings.ReadBook(context.Background(), tx)
+		if err != nil {
+			return err
+		}
+		if err := bk.Assign(strategy, sym, q(shares)); err != nil {
+			return err
+		}
+		return bk.WriteMoves(context.Background(), tx)
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }

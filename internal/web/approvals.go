@@ -412,6 +412,10 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 			value = value.Add(h.Value(last))
 		}
 	}
+	bookCash, err := holdings.StrategyCash(ctx, tx)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
 	session, err := orders.ForDate(ctx, tx, o.Date)
 	if err != nil {
 		return risk.Snapshot{}, err
@@ -443,6 +447,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:          watched,
 		Held:               held,
 		Cash:               cash,
+		StrategyCash:       bookCash,
 		Value:              value,
 		PreviousCloseValue: value,
 		LastCloses:         closes,
@@ -480,7 +485,7 @@ func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except int6
 				continue
 			}
 		}
-		d := risk.DayOrder{Symbol: o.Symbol, Kind: riskKind(o.Type)}
+		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Type)}
 		switch {
 		case o.Price != nil:
 			d.Value = o.Price.Mul(o.Quantity)

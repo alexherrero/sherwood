@@ -45,8 +45,8 @@ func (k Kind) IsSell() bool { return k == Sell || k == ProtectiveSell }
 
 // Order is the order being checked.
 type Order struct {
-	// Strategy names the strategy that made the order. The check does not
-	// use it; it is here so a verdict can be traced.
+	// Strategy names the strategy that made the order. A buy must fit its
+	// book's cash (Snapshot.StrategyCash).
 	Strategy string
 	Symbol   string
 	Kind     Kind
@@ -69,8 +69,10 @@ type Order struct {
 // filled nothing, and the order being checked itself. A resting protective
 // stop counts only once it has filled, wholly or partly, in the session.
 type DayOrder struct {
-	Symbol string
-	Kind   Kind
+	// Strategy names the strategy that made the order.
+	Strategy string
+	Symbol   string
+	Kind     Kind
 	// Value is the order's value: shares times the limit or stop price, or
 	// times the last close for an ordinary sell.
 	Value money.Money
@@ -106,6 +108,11 @@ type Snapshot struct {
 	Held map[string]money.Quantity
 	// Cash is the cash on hand, before the session's open buys settle.
 	Cash money.Money
+	// StrategyCash is each strategy book's cash, before its open buys
+	// settle. A buy may cost no more than its strategy's free cash. Nil
+	// means the books were not read, and only the account's cash is checked;
+	// every caller that sends or proposes an order sets it.
+	StrategyCash map[string]money.Money
 	// Value is the portfolio's value now: cash plus holdings.
 	Value money.Money
 	// PreviousCloseValue is the portfolio's value at the previous close.

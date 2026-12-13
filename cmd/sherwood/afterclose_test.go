@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"reflect"
@@ -16,11 +17,13 @@ import (
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/holdings/holdingstest"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/notify/notifytest"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/prices/pricestest"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/scheduler"
@@ -314,8 +317,19 @@ func TestAfterCloseCatchesUpWithEachDatesOwnBarsAndHoldings(t *testing.T) {
 		AsOf: at(t, "2026-11-24", 10, 0), Holdings: []holdings.Holding{held}, Cash: money.MustParseMoney("100.00")}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := holdings.Record(ctx, h.store, holdings.Snapshot{Source: holdings.SourceFills,
-		AsOf: at(t, "2026-11-24", 17, 0), Cash: money.MustParseMoney("130.00")}); err != nil {
+	holdingstest.Own(t, h.store, "test-breakout")
+	err := orders.Update(ctx, h.store, func(tx *sql.Tx) error {
+		bk, err := holdings.ReadBook(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := bk.Sell("test-breakout", "BBB", money.MustParseQuantity("3"), money.MustParsePrice("10.00")); err != nil {
+			return err
+		}
+		_, _, err = bk.Write(ctx, tx, holdings.SourceFills, at(t, "2026-11-24", 17, 0))
+		return err
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -518,6 +532,7 @@ func (h *acHarness) recordCash(t *testing.T, date, amount string) {
 		AsOf: at(t, date, 10, 0), Cash: money.MustParseMoney(amount)}); err != nil {
 		t.Fatal(err)
 	}
+	holdingstest.Own(t, h.store, "test-breakout")
 }
 
 func TestAfterCloseProposesOrdersAndExpiresThemNextClose(t *testing.T) {
@@ -665,5 +680,39 @@ func TestAfterCloseRunsAnOptedInStrategyOverAStockAddedFromTheApp(t *testing.T) 
 				t.Errorf("orders %q, want %q", got, c.orders)
 			}
 		})
+	}
+}
+
+// TestTheFirstRunSetsEachStrategysStartingCash is task 007's starting cash
+// check: imported cash is unassigned, and the first run gives test-breakout
+// its portfolio_share (0.50) of the account's value, once, before the rules,
+// so its buy is not refused for want of cash.
+func TestTheFirstRunSetsEachStrategysStartingCash(t *testing.T) {
+	h := newAC(t, at(t, "2026-11-24", 9, 0), 1)
+	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: at(t, "2026-11-24", 10, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	h.runAt(t, at(t, "2026-11-24", 16, 30))
+	b, err := holdings.CurrentBooks(context.Background(), h.store.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.CashOf("test-breakout").String() != "500.00" || b.CashOf(holdings.Unassigned).String() != "500.00" {
+		t.Errorf("cash: test-breakout %s, unassigned %s; want 500.00 each", b.CashOf("test-breakout"), b.CashOf(holdings.Unassigned))
+	}
+	if got := h.strings(t, `SELECT setting || ' ' || new_value || ' ' || source FROM settings_changes WHERE setting LIKE 'books.%'`); strings.Join(got, "|") != "books.test-breakout.starting_cash 500.00 nas" {
+		t.Errorf("history %q", got)
+	}
+	if got, want := h.orderText(t), []string{"2026-11-25 AAA buy awaiting_approval"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("orders %q, want %q", got, want)
+	}
+	if !strings.Contains(h.logs.String(), `"msg":"strategy starting cash set"`) {
+		t.Errorf("no starting cash logged:\n%s", h.logs.String())
+	}
+	// The next run sets nothing again.
+	h.runAt(t, at(t, "2026-11-25", 16, 30))
+	if got := h.strings(t, `SELECT count(*) FROM settings_changes WHERE setting LIKE 'books.%'`); got[0] != "1" {
+		t.Errorf("%s book changes after the second run, want 1", got[0])
 	}
 }

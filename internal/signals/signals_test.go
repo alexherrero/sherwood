@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -492,4 +493,61 @@ func stopText(p *money.Price) string {
 		return "none"
 	}
 	return p.String()
+}
+
+// TestEachStrategysRulesSeeOnlyItsOwnBook is task 007's rule check: BBB is
+// in only test-other's book, so only test-other's rules sell it or suggest
+// a stop for it; the unassigned DDD gets no suggestion at all.
+func TestEachStrategysRulesSeeOnlyItsOwnBook(t *testing.T) {
+	h := newHarness(t)
+	held := standardDay(t, h)
+	ctx := context.Background()
+	if _, _, err := holdings.Record(ctx, h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: date(t, tradingDate).Add(10 * time.Hour), Holdings: held, Cash: money.MustParseMoney("1000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := h.store.Writer().BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bk, err := holdings.ReadBook(ctx, tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := bk.Assign("test-other", "BBB", money.MustParseQuantity("3")); err != nil {
+		t.Fatal(err)
+	}
+	if err := bk.WriteMoves(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	books, err := holdings.CurrentBooks(ctx, h.store.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	strategy := loadStrategy(t, breakoutRules)
+	other := strategy.Strategies[0]
+	other.Name = "test-other"
+	strategy.Strategies = append(strategy.Strategies, other)
+	res, err := h.runner.RunBooks(ctx, date(t, tradingDate), strategy, books)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, s := range res.Signals {
+		got = append(got, s.Strategy+" "+s.Symbol+" "+string(s.Kind))
+	}
+	for _, s := range res.Suggestions {
+		got = append(got, s.Strategy+" "+s.Symbol+" suggestion")
+	}
+	slices.Sort(got)
+	first := strategy.Strategies[0].Name
+	want := []string{first + " AAA buy", "test-other AAA buy", "test-other BBB stop_sell", "test-other BBB suggestion"}
+	slices.Sort(want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("signals and suggestions:\n got %q\nwant %q", got, want)
+	}
 }

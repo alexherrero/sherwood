@@ -79,10 +79,17 @@ func (h *harness) hold(t *testing.T, cash string, held map[string]string) {
 // way the execution layer leaves a sent order.
 func (h *harness) accepted(t *testing.T, k signals.Kind, sym, shares string, price *money.Price, date time.Time) orders.Order {
 	t.Helper()
+	return h.acceptedAs(t, "example-test", k, sym, shares, price, date)
+}
+
+// acceptedAs is accepted for strategy.
+func (h *harness) acceptedAs(t *testing.T, strategy string, k signals.Kind, sym, shares string, price *money.Price,
+	date time.Time) orders.Order {
+	t.Helper()
 	var o orders.Order
 	err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
 		var err error
-		o, _, err = orders.Create(context.Background(), tx, orders.New{Strategy: "example-test", Symbol: sym,
+		o, _, err = orders.Create(context.Background(), tx, orders.New{Strategy: strategy, Symbol: sym,
 			Date: date, Kind: k, Quantity: q(shares), Price: price, Reason: "test: made-up reason", StrategyHash: hash},
 			orders.Proposer, before)
 		if err != nil {
@@ -392,5 +399,50 @@ func TestCashIsReadEvenWhenAHoldingCannotBeValued(t *testing.T) {
 	}
 	if c, err := h.pb.Cash(ctx); err != nil || c.String() != "1234.50" {
 		t.Fatalf("Cash = %s, %v; want 1234.50", c, err)
+	}
+}
+
+// TestAStopSellsOnlyItsOwnBooksShares is task 007's paper check: two books
+// hold AAA, each with its own stop; the bar reaches only example-test's, so
+// only its shares sell and only its book takes the cash.
+func TestAStopSellsOnlyItsOwnBooksShares(t *testing.T) {
+	h := newHarness(t)
+	h.hold(t, "1000.00", map[string]string{"AAA": "10"})
+	err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+		bk, err := holdings.ReadBook(context.Background(), tx)
+		if err != nil {
+			return err
+		}
+		if err := bk.Assign("example-test", "AAA", q("4")); err != nil {
+			return err
+		}
+		return bk.WriteMoves(context.Background(), tx)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine := h.acceptedAs(t, "example-test", signals.KindStopSell, "AAA", "4", p("9.50"), session)
+	spare := h.acceptedAs(t, holdings.Unassigned, signals.KindStopSell, "AAA", "6", p("9.00"), session)
+
+	h.settle(t, bar("AAA", "9.60", "9.70", "9.20", "9.40"))
+	if h.order(t, mine.ID).State != orders.Filled || h.order(t, spare.ID).State != orders.Accepted {
+		t.Fatalf("example-test's stop is %s and the unassigned one %s, want filled and accepted",
+			h.order(t, mine.ID).State, h.order(t, spare.ID).State)
+	}
+	b, err := holdings.CurrentBooks(context.Background(), h.store.Reader())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, held := b.Find("example-test", "AAA"); held {
+		t.Error("example-test still holds AAA")
+	}
+	if got, _ := b.Find(holdings.Unassigned, "AAA"); got.Quantity.String() != "6" {
+		t.Errorf("unassigned holds %s AAA, want 6", got.Quantity)
+	}
+	if got := b.CashOf("example-test").String(); got != "38.00" {
+		t.Errorf("example-test's cash = %s, want 38.00 from 4 at 9.50", got)
+	}
+	if got := b.CashOf(holdings.Unassigned).String(); got != "1000.00" {
+		t.Errorf("unassigned cash = %s, want 1000.00", got)
 	}
 }

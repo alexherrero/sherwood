@@ -309,6 +309,7 @@ func TestBadValuesAreRefusedByName(t *testing.T) {
 		{"bad strategy stock", "stocks: [AAPL]", "stocks: [$AAPL]", `strategy "alpha": stocks[0] is "$AAPL"`},
 		{"empty stocks", "stocks: [AAPL]", "stocks: []", `strategy "alpha": stocks is missing or empty`},
 		{"duplicate name", "name: beta", "name: alpha", `strategy name "alpha" is used more than once`},
+		{"reserved name", "name: beta", "name: unassigned", `strategy name "unassigned" is reserved`},
 		{"missing name", "  - name: beta\n    portfolio_share: 0.40", "  - portfolio_share: 0.40", "strategies[1].name is missing"},
 		{"version wrong", "version: 1", "version: 2", "version is 2, but this build reads version 1"},
 		{"unknown limit", "  min_paper_weeks: 4", "  min_paper_weeks: 4\n  max_leverage: 2", "field max_leverage not found"},

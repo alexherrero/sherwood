@@ -223,6 +223,27 @@ func TestEachLimit(t *testing.T) {
 		}, CheckCash, true, "$500.00 of cash is free"},
 		{"negative cash", buy, func(_ *Order, s *Snapshot) { s.Cash = m("-5.00") },
 			CheckCash, false, "-$5.00 of cash free"},
+		// Task 007: a strategy buys only with its own book's cash.
+		{"the strategy's book covers the buy", buy, func(o *Order, s *Snapshot) {
+			o.Strategy = "steady"
+			s.StrategyCash = map[string]money.Money{"steady": m("50.50"), "swing": m("400.00")}
+		}, CheckCash, true, "steady's book has $50.50 of cash free"},
+		{"the strategy's book is short though the account is not", buy, func(o *Order, s *Snapshot) {
+			o.Strategy = "steady"
+			s.StrategyCash = map[string]money.Money{"steady": m("50.49"), "swing": m("449.51")}
+		}, CheckCash, false, "more than the $50.49 of cash free in steady's book"},
+		{"only the strategy's own open buys hold its cash", buy, func(o *Order, s *Snapshot) {
+			o.Strategy = "steady"
+			s.StrategyCash = map[string]money.Money{"steady": m("100.00"), "swing": m("400.00")}
+			s.DayOrders = []DayOrder{
+				{Strategy: "swing", Symbol: "DDD", Kind: Buy, Value: m("300.00"), Open: true},
+				{Strategy: "steady", Symbol: "EEE", Kind: Buy, Value: m("60.00"), Open: true},
+			}
+		}, CheckCash, false, "more than the $40.00 of cash free in steady's book"},
+		{"a strategy with no book has no cash", buy, func(o *Order, s *Snapshot) {
+			o.Strategy = "new-made-up"
+			s.StrategyCash = map[string]money.Money{"steady": m("500.00")}
+		}, CheckCash, false, "more than the $0.00 of cash free in new-made-up's book"},
 
 		// On the watchlist or held.
 		{"on the watchlist", buy, nil, CheckWatchlist, true, "CCC is on the watchlist"},

@@ -14,6 +14,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
+	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
@@ -251,6 +252,11 @@ func (a *afterClose) settle(ctx context.Context, log *slog.Logger, r scheduler.R
 	if res.Holdings != nil {
 		in.set, in.SnapshotID = *res.Holdings, res.Holdings.ID
 		in.cash, in.CashID, in.Cash = res.Cash, res.Cash.ID, &res.Cash.Amount
+		books, err := holdings.BooksOf(ctx, a.store.Reader(), &in.set, in.cash)
+		if err != nil {
+			return err
+		}
+		in.books = books
 	}
 	return nil
 }

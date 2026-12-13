@@ -17,6 +17,10 @@ import (
 // StrategyVersion is the only strategy file format version this build reads.
 const StrategyVersion = 1
 
+// UnassignedBook names the book of shares and cash that no strategy owns
+// yet, so no strategy may take that name.
+const UnassignedBook = "unassigned"
+
 // MaxHoldings is the design's hard ceiling on holdings. The strategy file's
 // max_holdings may be lower, never higher.
 const MaxHoldings = 20
@@ -389,6 +393,9 @@ func checkStrategies(p *problems, defs []strategyDefFile) []StrategyDef {
 			p.add("%s.name is missing", where)
 		} else {
 			where = fmt.Sprintf("strategy %q", f.Name)
+			if f.Name == UnassignedBook {
+				p.add("strategy name %q is reserved for the shares and cash no strategy owns; choose another name", f.Name)
+			}
 			if names[f.Name] {
 				p.add("strategy name %q is used more than once", f.Name)
 			}

@@ -298,10 +298,12 @@ func rank(k signals.Kind) int {
 // inputs is what a proposal reads besides the orders.
 type inputs struct {
 	signals     []signals.Signal
-	stops       map[string]*money.Price // "strategy\x00symbol" → the stop rules' stop
-	closes      map[string]money.Price  // the date's checked closes
-	primary     string                  // the date's primary price source
-	held        map[string]money.Quantity
+	stops       map[string]*money.Price   // "strategy\x00symbol" → the stop rules' stop
+	closes      map[string]money.Price    // the date's checked closes
+	primary     string                    // the date's primary price source
+	held        map[string]money.Quantity // the account's shares, for the risk check
+	books       holdings.Books            // each strategy's book, for sizing sells
+	bookCash    map[string]money.Money    // each strategy's cash, for the risk check
 	cash        money.Money
 	value       money.Money // cash plus holdings at the date's close; zero when not valued
 	date        time.Time
@@ -313,7 +315,7 @@ func stopKey(strategy, symbol string) string { return strategy + "\x00" + symbol
 func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, error) {
 	q := p.cfg.Store.Reader()
 	in := &inputs{date: date, stops: map[string]*money.Price{}, closes: map[string]money.Price{},
-		held: map[string]money.Quantity{}}
+		held: map[string]money.Quantity{}, bookCash: map[string]money.Money{}}
 	var err error
 	if in.signals, err = signals.Load(ctx, q, date); err != nil {
 		return nil, err
@@ -349,6 +351,16 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 	if d.Cash != nil {
 		in.cash = d.Cash.Amount
 	}
+	var set *holdings.Set
+	if d.Holdings.ID != 0 {
+		set = &d.Holdings
+	}
+	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
+		return nil, err
+	}
+	for _, name := range in.books.Names() {
+		in.bookCash[name] = in.books.CashOf(name)
+	}
 	total := in.cash
 	var unpriced []string
 	for _, h := range d.Holdings.Holdings {
@@ -383,7 +395,9 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 			Reason: s.Reason, StrategyHash: s.StrategyHash},
 		risk: risk.Order{Strategy: s.Strategy, Symbol: s.Symbol, Session: session},
 	}
-	held := in.held[s.Symbol]
+	// A strategy sells only its own shares.
+	own, _ := in.books.Find(s.Strategy, s.Symbol)
+	held := own.Quantity
 
 	switch s.Kind {
 	case signals.KindStopSell:
@@ -489,15 +503,16 @@ func percent(f decimal.Decimal) string {
 func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, watched []string, sw halt.State, healthy bool,
 	day []risk.DayOrder) risk.Snapshot {
 	return risk.Snapshot{
-		Now:       now,
-		Calendar:  p.cfg.Calendar,
-		Preview:   true,
-		Limits:    lim,
-		Sectors:   p.cfg.Strategy.Sectors,
-		Watchlist: watched,
-		Held:      in.held,
-		Cash:      in.cash,
-		Value:     in.value,
+		Now:          now,
+		Calendar:     p.cfg.Calendar,
+		Preview:      true,
+		Limits:       lim,
+		Sectors:      p.cfg.Strategy.Sectors,
+		Watchlist:    watched,
+		Held:         in.held,
+		Cash:         in.cash,
+		StrategyCash: in.bookCash,
+		Value:        in.value,
 		// The session's previous close is the signal's date's close.
 		PreviousCloseValue: in.value,
 		LastCloses:         in.closes,
@@ -528,7 +543,7 @@ func dayOrders(list []orders.Order, except int64, closes map[string]money.Price)
 		default:
 			continue
 		}
-		d := risk.DayOrder{Symbol: o.Symbol, Kind: riskKind(o.Kind)}
+		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Kind)}
 		switch {
 		case o.Price != nil:
 			d.Value = o.Price.Mul(o.Quantity)

@@ -154,20 +154,28 @@ type run struct {
 	res     *Result
 	snap    risk.Snapshot
 	closes  map[string]money.Price
-	// held is the shares held, less the session's sells sent so far.
+	// held is the account's shares, less the session's sells sent so far.
 	held map[string]money.Quantity
+	// owned is each book's shares, less the session's sells sent so far.
+	owned map[book]money.Quantity
 	// sells, stops and buys are the session's approved orders.
 	sells, stops, buys []orders.Order
-	// resting are each stock's stops resting at the broker.
-	resting map[string][]orders.Order
-	// suggested is the highest stop the strategies' stop rules gave each
-	// holding at the previous close, and the strategy that gave it.
-	suggested map[string]suggestion
-	// lost is the price of each stock's newest sent stop when the broker
+	// resting are each book's stops resting at the broker.
+	resting map[book][]orders.Order
+	// suggested is the highest stop the strategy's stop rules gave each of
+	// its holdings at the previous close.
+	suggested map[book]money.Price
+	// lost is the price of each book's newest sent stop when the broker
 	// cancelled or expired it (reconciliation found it gone without
-	// filling) and no stop has been sent since: the stop that replaces it
-	// is never lower.
-	lost map[string]money.Price
+	// filling) and no stop has been sent for the book since: the stop that
+	// replaces it is never lower.
+	lost map[book]money.Price
+	// leftover is, for each stock, the highest price of the stops resting
+	// or lost for more shares than their book owns: stops placed before
+	// the books existed, carrying one strategy's name for every share. The
+	// unassigned book's stop is never lower, so the shares it takes over
+	// stay as well protected as they were.
+	leftover map[string]money.Price
 	// noStops is set while you have cancelled the protective stops from
 	// the phone app: no stop is placed or raised until the switch is reset.
 	noStops bool
@@ -176,9 +184,28 @@ type run struct {
 	strategy *config.Strategy
 }
 
-type suggestion struct {
-	price    money.Price
-	strategy string
+// book names one strategy's holding of one stock: the unit that keeps its
+// own resting stop.
+type book struct {
+	strategy, symbol string
+}
+
+func bookOf(o orders.Order) book { return book{o.Strategy, o.Symbol} }
+
+func (b book) less(c book) bool {
+	if b.symbol != c.symbol {
+		return b.symbol < c.symbol
+	}
+	return b.strategy < c.strategy
+}
+
+// covers is the shares the stops cover together.
+func covers(stops []orders.Order) money.Quantity {
+	var n money.Quantity
+	for _, o := range stops {
+		n = n.Add(o.Quantity)
+	}
+	return n
 }
 
 // load reads everything the run needs.
@@ -189,7 +216,8 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
 	r := &run{e: e, session: session, prev: prev, held: map[string]money.Quantity{},
-		resting: map[string][]orders.Order{}, suggested: map[string]suggestion{}}
+		owned: map[book]money.Quantity{}, resting: map[book][]orders.Order{}, suggested: map[book]money.Price{},
+		leftover: map[string]money.Price{}}
 
 	set, err := holdings.Current(ctx, q)
 	if err != nil && !errors.Is(err, holdings.ErrNone) {
@@ -198,6 +226,17 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	for _, h := range set.Holdings {
 		r.held[h.Symbol] = h.Quantity
 	}
+	switch books, err := holdings.CurrentBooks(ctx, q); {
+	case errors.Is(err, holdings.ErrNone):
+	case err != nil:
+		return nil, fmt.Errorf("execution: %w", err)
+	default:
+		for _, name := range books.Names() {
+			for _, h := range books.Holdings(name) {
+				r.owned[book{name, h.Symbol}] = h.Quantity
+			}
+		}
+	}
 	var cash money.Money
 	switch c, err := holdings.LatestCash(ctx, q); {
 	case errors.Is(err, holdings.ErrNone):
@@ -205,6 +244,10 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		return nil, fmt.Errorf("execution: %w", err)
 	default:
 		cash = c.Amount
+	}
+	bookCash, err := holdings.StrategyCash(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
 	}
 	if r.closes, err = prices.LatestCloses(ctx, q, prev); err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
@@ -244,11 +287,23 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	}
 	for _, o := range open {
 		if o.Type == orders.Stop {
-			r.resting[o.Symbol] = append(r.resting[o.Symbol], o)
+			r.resting[bookOf(o)] = append(r.resting[bookOf(o)], o)
 		}
 	}
 	if r.lost, err = lostStops(ctx, q); err != nil {
 		return nil, err
+	}
+	for b, rest := range r.resting {
+		if covers(rest).Cmp(r.owned[b]) > 0 {
+			for _, o := range rest {
+				r.raiseLeftover(b.symbol, o.Price)
+			}
+		}
+	}
+	for b, p := range r.lost {
+		if r.owned[b].IsZero() {
+			r.raiseLeftover(b.symbol, &p)
+		}
 	}
 	sugg, err := signals.LoadSuggestions(ctx, q, prev)
 	if err != nil {
@@ -258,8 +313,9 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		if s.Stop == nil {
 			continue
 		}
-		if cur, ok := r.suggested[s.Symbol]; !ok || s.Stop.Cmp(cur.price) > 0 {
-			r.suggested[s.Symbol] = suggestion{*s.Stop, s.Strategy}
+		b := book{s.Strategy, s.Symbol}
+		if cur, ok := r.suggested[b]; !ok || s.Stop.Cmp(cur) > 0 {
+			r.suggested[b] = *s.Stop
 		}
 	}
 
@@ -287,6 +343,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		Sectors:            e.strategy.Sectors,
 		Watchlist:          watched,
 		Cash:               cash,
+		StrategyCash:       bookCash,
 		Value:              acct.Value,
 		PreviousCloseValue: previous,
 		LastCloses:         r.closes,
@@ -329,7 +386,7 @@ func riskKind(o orders.Order) risk.Kind {
 
 // dayOrder is o as one of the session's other orders.
 func (r *run) dayOrder(o orders.Order) risk.DayOrder {
-	d := risk.DayOrder{Symbol: o.Symbol, Kind: riskKind(o)}
+	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
 	switch {
 	case o.Price != nil:
 		d.Value = o.Price.Mul(o.Quantity)
@@ -439,8 +496,10 @@ func (r *run) sell(ctx context.Context, o orders.Order) error {
 		return fmt.Errorf("execution: order %d: %w", o.ID, err) // the shares-held check passed, so this cannot happen
 	}
 	r.held[o.Symbol] = left
-	if err := r.restop(ctx, o.Symbol); err != nil {
-		return err
+	for _, b := range r.take(o) {
+		if err := r.restop(ctx, b); err != nil {
+			return err
+		}
 	}
 	sent, err := r.e.send(ctx, o, v)
 	if err != nil {
@@ -466,38 +525,99 @@ func (r *run) buy(ctx context.Context, o orders.Order) error {
 	return nil
 }
 
-// protect brings every holding's resting stop up to date, and sends or sets
-// aside the session's approved protective sells.
+// raiseLeftover raises the stock's leftover stop price to p.
+func (r *run) raiseLeftover(sym string, p *money.Price) {
+	if p == nil {
+		return
+	}
+	if cur, ok := r.leftover[sym]; !ok || p.Cmp(cur) > 0 {
+		r.leftover[sym] = *p
+	}
+}
+
+// take counts o's shares out of its strategy's book, and any shortfall out
+// of the unassigned book (a sell sized before the books existed covers every
+// share under one name), and returns the books it changed.
+func (r *run) take(o orders.Order) []book {
+	own := bookOf(o)
+	n := least(o.Quantity, r.owned[own])
+	r.owned[own], _ = r.owned[own].Sub(n)
+	touched := []book{own}
+	short, _ := o.Quantity.Sub(n)
+	if !short.IsZero() && own.strategy != holdings.Unassigned {
+		spare := book{holdings.Unassigned, o.Symbol}
+		r.owned[spare], _ = r.owned[spare].Sub(least(short, r.owned[spare]))
+		touched = append(touched, spare)
+	}
+	return touched
+}
+
+func least(a, b money.Quantity) money.Quantity {
+	if a.Cmp(b) < 0 {
+		return a
+	}
+	return b
+}
+
+// protect brings every book's resting stop up to date, and sends or sets
+// aside the session's approved protective sells. Books whose stops cover
+// more shares than they own are worked first: their stops only shrink or go,
+// so a stock's stops never cover more shares than are held while the other
+// books' stops grow.
 func (r *run) protect(ctx context.Context) error {
-	var symbols []string
-	for s, q := range r.held {
-		if !q.IsZero() {
-			symbols = append(symbols, s)
+	seen := map[book]bool{}
+	var books []book
+	add := func(b book) {
+		if !seen[b] {
+			seen[b] = true
+			books = append(books, b)
 		}
 	}
-	for s := range r.resting {
-		symbols = append(symbols, s)
+	for b, q := range r.owned {
+		if !q.IsZero() {
+			add(b)
+		}
+	}
+	for b := range r.resting {
+		add(b)
 	}
 	for _, o := range r.stops {
-		symbols = append(symbols, o.Symbol)
+		add(bookOf(o))
 	}
-	slices.Sort(symbols)
-	for _, s := range slices.Compact(symbols) {
-		if err := r.restop(ctx, s); err != nil {
+	slices.SortFunc(books, func(a, b book) int {
+		switch {
+		case a.less(b):
+			return -1
+		case b.less(a):
+			return 1
+		}
+		return 0
+	})
+	var shrink, grow []book
+	for _, b := range books {
+		if covers(r.resting[b]).Cmp(r.owned[b]) > 0 {
+			shrink = append(shrink, b)
+		} else {
+			grow = append(grow, b)
+		}
+	}
+	for _, b := range append(shrink, grow...) {
+		if err := r.restop(ctx, b); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// restop makes the stock's resting stop cover exactly the shares held now,
-// at the highest stop known, with one stop order.
-func (r *run) restop(ctx context.Context, sym string) error {
-	held := r.held[sym]
-	rest := r.resting[sym]
+// restop makes the book's resting stop cover exactly the shares it owns
+// now, at the highest stop known, with one stop order. Other books' stops on
+// the same stock are left alone.
+func (r *run) restop(ctx context.Context, b book) error {
+	held := r.owned[b]
+	rest := r.resting[b]
 	var cands, others []orders.Order
 	for _, o := range r.stops {
-		if o.Symbol == sym {
+		if bookOf(o) == b {
 			cands = append(cands, o)
 		} else {
 			others = append(others, o)
@@ -512,21 +632,23 @@ func (r *run) restop(ctx context.Context, sym string) error {
 			target = &v
 		}
 	}
-	covered := money.Quantity{}
+	covered := covers(rest)
 	for _, o := range rest {
 		raise(o.Price)
-		covered = covered.Add(o.Quantity)
 	}
 	for _, o := range cands {
 		raise(o.Price)
 	}
 	if len(rest) == 0 {
-		if p, ok := r.lost[sym]; ok {
+		if p, ok := r.lost[b]; ok {
 			raise(&p)
 		}
 	}
-	if s, ok := r.suggested[sym]; ok {
-		raise(&s.price)
+	if p, ok := r.suggested[b]; ok {
+		raise(&p)
+	}
+	if p, ok := r.leftover[b.symbol]; ok && b.strategy == holdings.Unassigned {
+		raise(&p)
 	}
 	if target == nil {
 		return nil // nothing rests and no stop is known
@@ -537,7 +659,7 @@ func (r *run) restop(ctx context.Context, sym string) error {
 
 	var carrier *orders.Order
 	if !held.IsZero() {
-		c, err := r.carrier(ctx, sym, held, *target, rest, cands)
+		c, err := r.carrier(ctx, b, held, *target, cands)
 		if err != nil {
 			return err
 		}
@@ -575,27 +697,27 @@ func (r *run) restop(ctx context.Context, sym string) error {
 		// it off, because a stop must never cover shares that are not held.
 		if covered.Cmp(held) <= 0 {
 			if !held.IsZero() {
-				r.e.log.Warn("resting stop not resized", "symbol", sym, "quantity", covered,
+				r.e.log.Warn("resting stop not resized", "strategy", b.strategy, "symbol", b.symbol, "quantity", covered,
 					"reason", "no stop order could be made for the shares held, so the one resting stays")
 			}
 			return nil
 		}
-		return r.callOff(ctx, sym, rest, "Called off: it covered more shares than will be held.")
+		return r.callOff(ctx, b, rest, "Called off: it covered more shares than will be held.")
 	}
-	if err := r.callOff(ctx, sym, rest, fmt.Sprintf("Replaced by order %d.", carrier.ID)); err != nil {
+	if err := r.callOff(ctx, b, rest, fmt.Sprintf("Replaced by order %d.", carrier.ID)); err != nil {
 		return err
 	}
 	sent, err := r.e.send(ctx, *carrier, v)
 	if err != nil {
 		return err
 	}
-	r.resting[sym] = []orders.Order{sent}
+	r.resting[b] = []orders.Order{sent}
 	r.res.Sent = append(r.res.Sent, sent)
 	return nil
 }
 
 // callOff cancels each resting stop at the broker, one call each.
-func (r *run) callOff(ctx context.Context, sym string, rest []orders.Order, why string) error {
+func (r *run) callOff(ctx context.Context, b book, rest []orders.Order, why string) error {
 	for _, o := range rest {
 		o, err := r.e.cancel(ctx, o, orders.Broker, why)
 		if err != nil {
@@ -603,97 +725,83 @@ func (r *run) callOff(ctx context.Context, sym string, rest []orders.Order, why 
 		}
 		r.res.Called = append(r.res.Called, o)
 	}
-	delete(r.resting, sym)
+	delete(r.resting, b)
 	return nil
 }
 
-// carrier finds or makes the approved stop order that will be the holding's
+// carrier finds or makes the approved stop order that will be the book's
 // one stop: an approved stop for the session with exactly the shares and
-// price, or a new one. A new order needs its own key (strategy, stock and
-// session), so it takes the first strategy, of those that set or own a stop
-// on the stock, whose key is free. It returns nil when no key is free.
-func (r *run) carrier(ctx context.Context, sym string, held money.Quantity, target money.Price,
-	rest, cands []orders.Order) (*orders.Order, error) {
+// price, or a new one under the book's strategy. Its key (strategy, stock
+// and session) allows one new stop per book per session; it returns nil when
+// that key is already taken.
+func (r *run) carrier(ctx context.Context, b book, held money.Quantity, target money.Price,
+	cands []orders.Order) (*orders.Order, error) {
 	for _, o := range cands {
 		if o.Quantity.Equal(held) && o.Price.Equal(target) {
 			return &o, nil
 		}
 	}
-	var names []string
-	for _, o := range rest {
-		names = append(names, o.Strategy)
+	whose := b.strategy + "'s"
+	if b.strategy == holdings.Unassigned {
+		whose = "the unassigned"
 	}
-	for _, o := range cands {
-		names = append(names, o.Strategy)
-	}
-	if s, ok := r.suggested[sym]; ok {
-		names = append(names, s.strategy)
-	}
-	for _, def := range r.strategy.Strategies {
-		if slices.Contains(def.Stocks, sym) {
-			names = append(names, def.Name)
-		}
-	}
-	tried := map[string]bool{}
-	for _, name := range names {
-		if name == "" || tried[name] {
-			continue
-		}
-		tried[name] = true
-		var made orders.Order
-		var created bool
-		err := orders.Update(ctx, r.e.store, func(tx *sql.Tx) error {
-			now := r.e.clock.Now()
-			o, ok, err := orders.Create(ctx, tx, orders.New{
-				Strategy: name, Symbol: sym, Date: r.session, Kind: signals.KindStopSell,
-				Quantity: held, Price: &target, StrategyHash: r.e.strategy.Hash,
-				Reason: fmt.Sprintf("Resting stop for all %s shares held, at %s.", held, target),
-			}, orders.Execution, now)
-			if err != nil || !ok {
-				made, created = o, ok
-				return err
-			}
-			made, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Approved, Actor: orders.Execution,
-				Reason: "A protective stop goes without approval.", At: now})
-			created = true
+	var made orders.Order
+	var created bool
+	err := orders.Update(ctx, r.e.store, func(tx *sql.Tx) error {
+		now := r.e.clock.Now()
+		o, ok, err := orders.Create(ctx, tx, orders.New{
+			Strategy: b.strategy, Symbol: b.symbol, Date: r.session, Kind: signals.KindStopSell,
+			Quantity: held, Price: &target, StrategyHash: r.e.strategy.Hash,
+			Reason: fmt.Sprintf("Resting stop for all %s shares in %s book, at %s.", held, whose, target),
+		}, orders.Execution, now)
+		if err != nil || !ok {
+			made, created = o, ok
 			return err
-		})
-		if err = r.e.sw.OrderError(ctx, err); err != nil {
-			return nil, err
 		}
-		if created {
-			return &made, nil
-		}
+		made, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Approved, Actor: orders.Execution,
+			Reason: "A protective stop goes without approval.", At: now})
+		created = true
+		return err
+	})
+	if err = r.e.sw.OrderError(ctx, err); err != nil {
+		return nil, err
 	}
-	r.e.log.Warn("no stop order could be made", "symbol", sym, "reason",
-		"every strategy's stop order for this stock and session is already taken")
+	if created {
+		return &made, nil
+	}
+	r.e.log.Warn("no stop order could be made", "strategy", b.strategy, "symbol", b.symbol, "reason",
+		"this book's stop order for this stock and session is already taken")
 	return nil, nil
 }
 
-// lostStops reads, for each stock, the price of its newest sent stop order
+// lostStops reads, for each book, the price of its newest sent stop order
 // when reconciliation found it cancelled or expired at the broker, unless a
-// stop has been sent for the stock since.
-func lostStops(ctx context.Context, q orders.Querier) (map[string]money.Price, error) {
-	rows, err := q.QueryContext(ctx, `SELECT symbol, price FROM orders AS o
+// stop has been sent for the book since.
+func lostStops(ctx context.Context, q orders.Querier) (map[book]money.Price, error) {
+	rows, err := q.QueryContext(ctx, `SELECT strategy, symbol, price FROM orders AS o
 		WHERE order_type = 'stop' AND state IN ('cancelled', 'expired') AND price IS NOT NULL
 		  AND (SELECT actor FROM order_history WHERE order_id = o.id ORDER BY id DESC LIMIT 1) = ?
-		  AND NOT EXISTS (SELECT 1 FROM orders AS n WHERE n.symbol = o.symbol AND n.order_type = 'stop' AND n.id > o.id
+		  AND NOT EXISTS (SELECT 1 FROM orders AS n WHERE n.symbol = o.symbol AND n.strategy = o.strategy
+		      AND n.order_type = 'stop' AND n.id > o.id
 		      AND n.state NOT IN ('proposed', 'awaiting_approval', 'approved', 'declined', 'blocked'))`, string(orders.Reconciliation))
 	if err != nil {
 		return nil, fmt.Errorf("execution: reading lost stops: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	out := map[string]money.Price{}
+	out := map[book]money.Price{}
 	for rows.Next() {
-		var sym, text string
-		if err := rows.Scan(&sym, &text); err != nil {
+		var b book
+		var text string
+		if err := rows.Scan(&b.strategy, &b.symbol, &text); err != nil {
 			return nil, fmt.Errorf("execution: reading lost stops: %w", err)
 		}
 		p, err := money.ParsePrice(text)
 		if err != nil {
 			return nil, fmt.Errorf("execution: reading lost stops: %w", err)
 		}
-		out[sym] = p
+		if cur, ok := out[b]; !ok || p.Cmp(cur) > 0 {
+			out[b] = p
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("execution: reading lost stops: %w", err)

@@ -284,8 +284,8 @@ func recordInBook(ctx context.Context, tx *sql.Tx, o orders.Order, qty money.Qua
 		return holdings.Set{}, holdings.Cash{}, err
 	}
 	if o.Side == signals.SideBuy {
-		bk.Buy(o.Symbol, qty, price, date)
-	} else if err := bk.Sell(o.Symbol, qty, price); err != nil {
+		bk.Buy(o.Strategy, o.Symbol, qty, price, date)
+	} else if err := bk.Sell(o.Strategy, o.Symbol, qty, price); err != nil {
 		return holdings.Set{}, holdings.Cash{}, errDifference{fmt.Sprintf(
 			"%s: the broker reports %s shares sold at $%s, which sherwood's holdings cannot take: %v.",
 			describe(o), qty, price, err)}
