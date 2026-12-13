@@ -1,0 +1,73 @@
+{{define "content" -}}
+{{with .Data -}}
+<header class="page-head stock-head">
+<a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Portfolio</a>
+<h1>Strategies</h1>
+</header>
+{{if .Recorded -}}
+<section class="card compare-chart" aria-labelledby="compare-title">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="compare-title">Change in value</h2>
+<span class="card-subtitle">All start at 0%</span>
+</div>
+{{with .Chart -}}
+<figure class="chart chart--lines">
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<line class="chart-ref" x1="0" y1="{{.Zero}}" x2="{{.Width}}" y2="{{.Zero}}"/>
+{{- range .Lines}}
+<g class="{{.Class}}">
+<path class="chart-line" d="{{.Path}}"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+<text class="chart-name" x="{{.LabelX}}" y="{{.LabelY}}">{{.Name}}</text>
+</g>
+{{- end}}
+</svg>
+<figcaption class="chart-text">{{$.Data.ChartText}}</figcaption>
+</figure>
+{{- else -}}
+<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
+{{- end}}
+<nav class="segments chart-ranges" aria-label="Chart range">
+<ul>
+{{- range .Ranges}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+<p class="field-hint chart-source">Each book's value at the checked closes, recorded after each evening run. The latest is from the {{.AsOf}} close.</p>
+</section>
+{{- else -}}
+<section class="card empty-state" aria-label="Record">
+<p class="empty-title">No values recorded yet.</p>
+<p class="empty-body">After each evening run, sherwood records what every strategy's book is worth. The comparison starts with the first one.</p>
+</section>
+{{- end}}
+{{range .Strategies -}}
+<section class="card strategy-card" aria-labelledby="strategy-{{.Name}}">
+<a class="strategy-link" href="{{.Href}}">
+<div class="summary-top">
+<p class="summary-total"><span class="strategy-name" id="strategy-{{.Name}}">{{.Name}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span>{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</p>
+{{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.RangeWords}}</span></span>{{end}}
+</div>
+</a>
+<dl class="strategy-rows">
+<div><dt>Return since start</dt><dd>{{with .Since}}<span class="delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}</span>{{else}}Not available{{end}}</dd></div>
+<div><dt>Worst drop from peak</dt><dd>{{.WorstDrop}}</dd></div>
+</dl>
+<dl class="stat-grid stat-grid--3">
+<div><dt>Holdings</dt><dd>{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}}</dd></div>
+<div><dt>Trades filled</dt><dd>{{.Trades}}</dd></div>
+<div><dt>Win rate</dt><dd>{{.WinRate}}<span class="row-meta">{{.WinOf}}</span></dd></div>
+</dl>
+</section>
+{{- end}}
+{{with .Unassigned -}}
+<section class="strategy-unassigned" aria-label="Unassigned">
+<p><span class="strategy-name">Unassigned</span><span class="row-meta">Shares and cash no strategy owns{{if .Holdings}}, {{.Holdings}} {{if eq .Holdings 1}}stock{{else}}stocks{{end}}{{end}}</span></p>
+<p class="strategy-unassigned-value">{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</p>
+</section>
+{{- end}}
+<p class="field-hint">Returns compare each book's value with its first recorded one, so cash moved between books by rebalance-books, and shares moved by assign-holding, count as a gain or loss. The win rate counts sells recorded since this page was added, against what their shares cost.</p>
+{{- end}}
+{{- end}}
+{{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}

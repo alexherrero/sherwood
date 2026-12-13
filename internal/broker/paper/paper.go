@@ -440,13 +440,19 @@ func (b *Broker) work(ctx context.Context, tx *sql.Tx, o orders.Order, date time
 		res.Unfilled = append(res.Unfilled, Worked{o, f.Reason})
 		return nil
 	}
+	var cost *money.Money
 	if o.Side == signals.SideBuy {
 		book.Buy(o.Strategy, o.Symbol, f.Quantity, f.Price, date)
-	} else if err := book.Sell(o.Strategy, o.Symbol, f.Quantity, f.Price); err != nil {
-		return fmt.Errorf("%w: order %d: %w", ErrSettle, o.ID, err)
+	} else {
+		if c, ok := book.Books().SellCost(o.Strategy, o.Symbol, f.Quantity); ok {
+			cost = &c
+		}
+		if err := book.Sell(o.Strategy, o.Symbol, f.Quantity, f.Price); err != nil {
+			return fmt.Errorf("%w: order %d: %w", ErrSettle, o.ID, err)
+		}
 	}
 	after, rec, err := orders.RecordFill(ctx, tx, o.ID, orders.NewFill{
-		Date: date, Quantity: f.Quantity, Price: f.Price, Reason: f.Reason, Actor: orders.Broker, At: now,
+		Date: date, Quantity: f.Quantity, Price: f.Price, Reason: f.Reason, Actor: orders.Broker, At: now, Cost: cost,
 	})
 	if err != nil {
 		return err

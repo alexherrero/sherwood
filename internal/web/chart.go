@@ -1,8 +1,10 @@
 package web
 
 import (
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/money"
 )
@@ -174,4 +176,128 @@ func abs(n int) int {
 // places, so nothing is lost.
 func priceCents(p money.Price) int64 {
 	return p.Decimal().Shift(money.CentPlaces).IntPart()
+}
+
+// The Strategies chart draws one line per strategy on the full chart's
+// canvas, each as its change from its own first value in the range, so
+// every line starts at 0%. Each line ends in its strategy's name, so the
+// chart needs no legend and no color to tell the lines apart.
+
+// lineSeries is one strategy's line: its points in date order.
+type lineSeries struct {
+	Name   string
+	points []linePoint
+}
+
+// linePoint is one date's change from the line's first value, in basis
+// points (1% is 100).
+type linePoint struct {
+	date time.Time
+	bp   int64
+}
+
+// lineView is one line drawn: its path, its end and its name's place.
+type lineView struct {
+	Name string
+	Path string
+	// Class picks the line's stroke, one of chartSeries.
+	Class          string
+	Last           chartPoint
+	LabelX, LabelY int
+}
+
+// linesView is a drawn Strategies chart, ready for a template.
+type linesView struct {
+	Width, Height int
+	// Zero is the height of the 0% line.
+	Zero  int
+	Lines []lineView
+}
+
+// ViewBox is the SVG viewBox attribute's value.
+func (c linesView) ViewBox() string {
+	return "0 0 " + strconv.Itoa(c.Width) + " " + strconv.Itoa(c.Height)
+}
+
+// chartSeries are the line classes, in turn; past the last they repeat.
+var chartSeries = []string{"chart-series--1", "chart-series--2", "chart-series--3", "chart-series--4", "chart-series--5"}
+
+// lineLabelRoom is the room kept at the right for the names, in SVG units.
+const lineLabelRoom = 280
+
+// drawLines draws the lines against dates, the chart's x axis in order. A
+// line missing a date is drawn straight across it. It reports false when
+// there are fewer than two dates or no line.
+func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
+	if len(dates) < 2 || len(lines) == 0 {
+		return linesView{}, false
+	}
+	lo, hi := int64(0), int64(0)
+	for _, l := range lines {
+		for _, p := range l.points {
+			lo, hi = min(lo, p.bp), max(hi, p.bp)
+		}
+	}
+	width, height, pad := chartWidth, chartHeight, chartPad
+	plot := int64(width - lineLabelRoom)
+	h := int64(height - 2*pad)
+	y := func(v int64) int {
+		if hi == lo {
+			return height / 2
+		}
+		return pad + int((hi-v)*h/(hi-lo))
+	}
+	index := make(map[time.Time]int, len(dates))
+	for i, d := range dates {
+		index[d] = i
+	}
+	last := int64(len(dates) - 1)
+	x := func(d time.Time) int { return int(int64(index[d]) * plot / last) }
+
+	v := linesView{Width: width, Height: height, Zero: y(0)}
+	for i, l := range lines {
+		var b strings.Builder
+		for j, p := range l.points {
+			if j == 0 {
+				b.WriteByte('M')
+			} else {
+				b.WriteByte('L')
+			}
+			b.WriteString(strconv.Itoa(x(p.date)))
+			b.WriteByte(',')
+			b.WriteString(strconv.Itoa(y(p.bp)))
+		}
+		end := l.points[len(l.points)-1]
+		lv := lineView{Name: l.Name, Path: b.String(), Class: chartSeries[i%len(chartSeries)],
+			Last: chartPoint{X: x(end.date), Y: y(end.bp)}}
+		lv.LabelX = lv.Last.X + markLabelGap
+		lv.LabelY = lv.Last.Y + markLabelGap
+		v.Lines = append(v.Lines, lv)
+	}
+	spreadLabels(v.Lines, height)
+	return v, true
+}
+
+// spreadLabels moves the names apart so no two overlap, keeping each as
+// near its line's end as it can, and inside the canvas.
+func spreadLabels(lines []lineView, height int) {
+	gap := markLabelHeight - markLabelGap
+	order := make([]int, len(lines))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(a, b int) int { return lines[a].LabelY - lines[b].LabelY })
+	floor := gap
+	for _, i := range order {
+		lines[i].LabelY = max(lines[i].LabelY, floor)
+		floor = lines[i].LabelY + gap
+	}
+	// Names pushed past the bottom move back up together, but never past
+	// the top: with more names than fit, the lowest overlap instead.
+	ceiling := height - markLabelGap
+	for k := len(order) - 1; k >= 0; k-- {
+		i := order[k]
+		lines[i].LabelY = max(min(lines[i].LabelY, ceiling), gap)
+		ceiling = lines[i].LabelY - gap
+	}
 }

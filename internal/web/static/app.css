@@ -1446,3 +1446,154 @@ textarea {
   margin: 0 0 var(--space-2);
   color: var(--muted);
 }
+
+/*
+ * 15. Strategies (.compare-chart, .chart--lines, .chart-series--*, .chart-name,
+ *     .strategy-card, .strategy-link, .strategy-name, .strategy-rows,
+ *     .stat-grid--3, .tag--paused, .strategy-unassigned)
+ *     One line per strategy, each ending in its name and drawn with its own
+ *     stroke pattern, so the lines are told apart without colour. One card per
+ *     strategy with its value as the largest number; the unassigned book is a
+ *     plain, muted row beneath them.
+ */
+.chart--lines {
+  color: var(--text);
+}
+
+.chart--lines .chart-line {
+  stroke-width: 4;
+}
+
+.chart-series--1 { color: var(--gain); }
+.chart-series--2 { color: var(--text); }
+.chart-series--3 { color: var(--focus); }
+.chart-series--4 { color: var(--warn); }
+.chart-series--5 { color: var(--muted); }
+
+.chart-series--2 .chart-line { stroke-dasharray: 24 10; }
+.chart-series--3 .chart-line { stroke-dasharray: 8 8; }
+.chart-series--4 .chart-line { stroke-dasharray: 2 10; }
+.chart-series--5 .chart-line { stroke-dasharray: 24 8 4 8; }
+
+.chart-name {
+  fill: currentColor;
+  font-size: 40px;
+  font-weight: 700;
+  dominant-baseline: middle;
+}
+
+.strategy-card {
+  margin-bottom: var(--space-4);
+}
+
+.strategy-link {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+}
+
+.strategy-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.strategy-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.tag--paused {
+  border-color: var(--badge);
+  color: var(--warn);
+  background: var(--warn-bg);
+  padding: 0.125rem 0.5rem;
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.strategy-rows {
+  margin: var(--space-3) 0;
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--line-subtle);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.strategy-rows div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.strategy-rows div + div {
+  margin-top: var(--space-1);
+}
+
+.strategy-rows dt {
+  color: var(--muted);
+}
+
+.strategy-rows dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.stat-grid--3 {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.stat-grid--3 dd {
+  font-size: 1.0625rem;
+}
+
+.stat-grid--3 .row-meta {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.strategy-unassigned {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-2);
+  border-top: 1px solid var(--line-subtle);
+  color: var(--muted);
+}
+
+.strategy-unassigned p {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.strategy-unassigned .strategy-name {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.strategy-unassigned-value {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.book-filter ul {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+}
+
+.book-filter li {
+  flex: 0 0 auto;
+}
+
+.book-filter a {
+  padding: 0 var(--space-3);
+  white-space: nowrap;
+}

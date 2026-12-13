@@ -103,8 +103,12 @@ func SettleByHand(ctx context.Context, st *store.Store, cal *clock.Calendar, now
 		if at.Before(o.Updated) {
 			at = o.Updated
 		}
+		cost, err := sellCost(ctx, tx, o, inc)
+		if err != nil {
+			return err
+		}
 		cur, fill, err := orders.RecordFill(ctx, tx, o.ID, orders.NewFill{Date: date, Quantity: inc, Price: f.Price,
-			Actor: orders.Operator, At: at,
+			Actor: orders.Operator, At: at, Cost: cost,
 			Reason: fmt.Sprintf("Settled by hand with settle-order: %s more shares at $%s, as the broker's app shows, for %s filled in all.",
 				inc, f.Price, f.Filled)})
 		var te *orders.TransitionError
