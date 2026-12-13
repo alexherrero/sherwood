@@ -12,6 +12,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -303,6 +304,7 @@ type inputs struct {
 	primary     string                    // the date's primary price source
 	held        map[string]money.Quantity // the account's shares, for the risk check
 	books       holdings.Books            // each strategy's book, for sizing sells
+	paused      map[string]string         // each paused strategy's reason
 	cash        money.Money
 	value       money.Money // cash plus holdings at the date's close; zero when not valued
 	date        time.Time
@@ -354,6 +356,11 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 	if d.Holdings.ID != 0 {
 		set = &d.Holdings
 	}
+	paused, err := books.Paused(ctx, q)
+	if err != nil {
+		return nil, err
+	}
+	in.paused = books.Reasons(paused)
 	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
 		return nil, err
 	}
@@ -508,7 +515,7 @@ func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, watche
 		Watchlist: watched,
 		Held:      in.held,
 		Cash:      in.cash,
-		Books:     risk.NewBooks(p.cfg.Strategy.Strategies, lim, bookHeld, bookCash),
+		Books:     risk.NewBooks(p.cfg.Strategy.Strategies, lim, bookHeld, bookCash, in.paused),
 		Value:     in.value,
 		// The session's previous close is the signal's date's close.
 		PreviousCloseValue: in.value,

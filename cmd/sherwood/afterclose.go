@@ -307,6 +307,9 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 	if err := a.startingCash(ctx, log, in, value, valued); err != nil {
 		return err
 	}
+	if err := a.peaks(ctx, log, day, r.TradingDate); err != nil {
+		return err
+	}
 	runner := &signals.Runner{Store: a.store, Clock: a.clock, Log: log}
 	res, err := runner.RunBooks(ctx, r.TradingDate, in.strategy, in.books)
 	if err != nil {
@@ -427,6 +430,40 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 	}
 	log.Info("portfolio valued", "amount", total, "reason", how)
 	return total, in.cash != nil, nil
+}
+
+// peaks values each strategy's book at the date's agreed closes, raises its
+// recorded peak, and pauses a strategy whose book has fallen its
+// max_loss_from_peak below its peak (books.CheckPeaks), with an alert. The
+// pause applies to the proposal that follows: its buys are refused.
+func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Day, date time.Time) error {
+	bars, err := prices.UsableBars(ctx, a.store.Reader(), day.Date)
+	if err != nil {
+		return err
+	}
+	closes := make(map[string]money.Price, len(bars))
+	for _, b := range bars {
+		if !day.Excluded(b.Symbol) {
+			closes[b.Symbol] = b.Close
+		}
+	}
+	top, err := limits.Effective(ctx, a.store.Reader(), a.strategy)
+	if err != nil {
+		return err
+	}
+	made, err := books.CheckPeaks(ctx, a.store, a.strategy, top, closes, date, a.clock.Now())
+	if err != nil {
+		return err
+	}
+	for _, p := range made {
+		log.Warn("strategy paused", "strategy", p.Strategy, "reason", p.Reason)
+	}
+	if len(made) > 0 {
+		if err := a.alerts.Notify(ctx, notify.StrategyPaused()); err != nil {
+			log.Warn("strategy pause not notified", "reason", err.Error())
+		}
+	}
+	return nil
 }
 
 // startingCash gives each strategy without a starting cash yet its

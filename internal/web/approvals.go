@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/feed"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -416,6 +417,10 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
+	paused, err := books.Paused(ctx, tx)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
 	session, err := orders.ForDate(ctx, tx, o.Date)
 	if err != nil {
 		return risk.Snapshot{}, err
@@ -447,7 +452,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:          watched,
 		Held:               held,
 		Cash:               cash,
-		Books:              risk.NewBooks(s.strategy.Strategies, lim, bookHeld, bookCash),
+		Books:              risk.NewBooks(s.strategy.Strategies, lim, bookHeld, bookCash, books.Reasons(paused)),
 		Value:              value,
 		PreviousCloseValue: value,
 		LastCloses:         closes,

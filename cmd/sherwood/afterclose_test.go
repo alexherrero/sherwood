@@ -721,3 +721,54 @@ func TestTheFirstRunSetsEachStrategysStartingCash(t *testing.T) {
 		t.Errorf("%s book changes after the second run, want 1", got[0])
 	}
 }
+
+// A run that finds a strategy's book too far below its peak pauses it,
+// says so with an alert, and the proposal that follows refuses its buys.
+func TestARunPausesAStrategyFarBelowItsPeak(t *testing.T) {
+	h := newAC(t, at(t, "2026-11-24", 9, 0), 1)
+	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: at(t, "2026-11-24", 10, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	h.runAt(t, at(t, "2026-11-24", 16, 30))
+	if got := h.strings(t, `SELECT strategy || ' ' || value || ' ' || trading_date FROM book_peaks`); strings.Join(got, "|") != "test-breakout 500.00 2026-11-24" {
+		t.Fatalf("peaks %q, want test-breakout's 500.00", got)
+	}
+	// As if the book had once been worth twice as much.
+	if _, err := h.store.Writer().Exec(`UPDATE book_peaks SET value = '1000.00', trading_date = '2026-11-20'`); err != nil {
+		t.Fatal(err)
+	}
+	h.runAt(t, at(t, "2026-11-25", 16, 30))
+	if got := h.strings(t, `SELECT strategy || ' ' || action || ' ' || source FROM strategy_pauses`); strings.Join(got, "|") != "test-breakout pause nas" {
+		t.Fatalf("pauses %q, want test-breakout paused", got)
+	}
+	if !strings.Contains(h.logs.String(), `"msg":"strategy paused"`) {
+		t.Errorf("no pause logged:\n%s", h.logs.String())
+	}
+	if sent := h.alerts.Sent(); !slices.Contains(sent, notify.StrategyPaused()) {
+		t.Errorf("alerts %v, want a strategy-paused alert", sent)
+	}
+}
+
+// A paused strategy's buy is blocked at proposal with the pause's reason.
+func TestAPausedStrategysBuyIsBlockedAtProposal(t *testing.T) {
+	h := newAC(t, at(t, "2026-11-24", 9, 0), 1)
+	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: at(t, "2026-11-24", 10, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.store.Writer().Exec(`INSERT INTO strategy_pauses (strategy, action, at, source, reason) VALUES ('test-breakout', 'pause', ?, 'nas', 'The book fell too far from its peak.')`,
+		store.FormatTime(at(t, "2026-11-24", 10, 0))); err != nil {
+		t.Fatal(err)
+	}
+	h.runAt(t, at(t, "2026-11-24", 16, 30))
+	if got, want := h.orderText(t), []string{"2026-11-25 AAA buy blocked"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("orders %q, want %q", got, want)
+	}
+	if got := h.strings(t, `SELECT count(*) FROM orders WHERE risk_verdict LIKE '%fell too far from its peak%'`); got[0] != "1" {
+		t.Errorf("%s orders blocked with the pause's reason, want 1", got[0])
+	}
+	if got := h.strings(t, `SELECT count(*) FROM book_peaks`); got[0] != "0" {
+		t.Errorf("%s peaks recorded for a paused strategy, want 0", got[0])
+	}
+}

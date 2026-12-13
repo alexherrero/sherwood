@@ -120,7 +120,7 @@ func TestBaseOrdersPassEveryCheck(t *testing.T) {
 func TestEachKindRunsItsOwnList(t *testing.T) {
 	want := map[Kind][]string{
 		Buy: {CheckStockShare, CheckOrderValue, CheckOrderCount, CheckDailyLoss, CheckHoldings, CheckSectorShare,
-			CheckCash, CheckWatchlist, CheckLimitPrice, CheckSameDay, CheckSwitch, CheckMarketOpen},
+			CheckCash, CheckWatchlist, CheckLimitPrice, CheckSameDay, CheckPaused, CheckSwitch, CheckMarketOpen},
 		Sell:           {CheckOrderValue, CheckOrderCount, CheckDailyLoss, CheckSharesHeld, CheckSameDay, CheckSwitch, CheckMarketOpen},
 		ProtectiveSell: {CheckSharesHeld, CheckMarketOpen},
 	}
@@ -578,5 +578,31 @@ func TestKindNames(t *testing.T) {
 		if k.String() != want {
 			t.Errorf("Kind(%d) = %q, want %q", int(k), k.String(), want)
 		}
+	}
+}
+
+// A paused strategy's buys are refused with the pause's reason; its sells
+// and protective sells still pass, and another strategy still buys.
+func TestAPausedStrategyCannotBuyButCanSell(t *testing.T) {
+	s := snapshot()
+	b := s.Books["test"]
+	b.Paused = "test's book fell 21% from its peak."
+	s.Books["test"] = b
+	v := Check(buy(), s)
+	if v.Passed() || !strings.Contains(v.Reason(), "fell 21% from its peak") {
+		t.Fatalf("paused buy: %s", v)
+	}
+	for _, o := range []Order{sell(), protective()} {
+		if v := Check(o, s); !v.Passed() {
+			t.Errorf("paused strategy's %s refused:\n%s", o.Kind, v)
+		}
+	}
+	other := s.Books["test"]
+	other.Paused = ""
+	s.Books["other"] = other
+	o := buy()
+	o.Strategy = "other"
+	if v := Check(o, s); !find(t, v, CheckPaused).Passed {
+		t.Errorf("another strategy's buy refused as paused:\n%s", v)
 	}
 }

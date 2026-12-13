@@ -64,6 +64,8 @@ type settingsData struct {
 	Paper   paperRecord
 	// Gate is the live-mode gate (live.go).
 	Gate liveView
+	// Strategies is each strategy's limits and pause (strategies.go).
+	Strategies []strategyView
 }
 
 type pushView struct {
@@ -80,6 +82,9 @@ func loadSettings(s *Server, r *http.Request) (any, error) {
 		d.Result = &res
 	}
 	if res, ok := liveResults[r.URL.Query().Get("live")]; ok {
+		d.Result = &res
+	}
+	if res, ok := strategyResults[r.URL.Query().Get("strategy")]; ok {
 		d.Result = &res
 	}
 	if err := s.loadLimits(r.Context(), &d); err != nil {

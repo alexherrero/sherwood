@@ -204,6 +204,9 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 		d.Changes = append(d.Changes, cv)
 	}
 
+	if d.Strategies, err = s.loadStrategies(ctx, tx, applied.Limits); err != nil {
+		return err
+	}
 	if d.Gate, err = s.loadLive(ctx, tx); err != nil {
 		return err
 	}

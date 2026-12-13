@@ -137,16 +137,20 @@ type Book struct {
 	Held map[string]money.Quantity
 	// Cash is the book's cash, before its open buys settle.
 	Cash money.Money
+	// Paused is why the strategy is paused, or "" when it is not. A paused
+	// strategy's buys are refused; its sells are not.
+	Paused string
 }
 
 // NewBooks builds Snapshot.Books from the strategies' limits, under the
 // top-level limits in force (config.StrategyLimits.Under), and each book's
-// shares and cash, by strategy name. A strategy with nothing recorded yet
-// gets an empty book.
-func NewBooks(defs []config.StrategyDef, top config.Limits, held map[string]map[string]money.Quantity, cash map[string]money.Money) map[string]Book {
+// shares and cash and each paused strategy's reason, by strategy name. A
+// strategy with nothing recorded yet gets an empty book.
+func NewBooks(defs []config.StrategyDef, top config.Limits, held map[string]map[string]money.Quantity,
+	cash map[string]money.Money, paused map[string]string) map[string]Book {
 	out := make(map[string]Book, len(defs))
 	for _, d := range defs {
-		out[d.Name] = Book{Limits: d.Limits.Under(top), Held: held[d.Name], Cash: cash[d.Name]}
+		out[d.Name] = Book{Limits: d.Limits.Under(top), Held: held[d.Name], Cash: cash[d.Name], Paused: paused[d.Name]}
 	}
 	return out
 }
@@ -176,6 +180,7 @@ const (
 	CheckLimitPrice  = "Limit price near the last close"
 	CheckSharesHeld  = "Shares held"
 	CheckSameDay     = "No buy and sell of one stock in one day"
+	CheckPaused      = "Strategy not paused"
 	CheckSwitch      = "Stop switch off and broker healthy"
 	CheckMarketOpen  = "Market open"
 )

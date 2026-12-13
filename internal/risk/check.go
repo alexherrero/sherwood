@@ -36,6 +36,7 @@ func Check(o Order, s Snapshot) Verdict {
 			c.watchlist(),
 			c.limitPrice(),
 			c.sameDay(),
+			c.notPaused(),
 			c.switchAndBroker(),
 			c.marketOpen(),
 		}
@@ -467,6 +468,20 @@ func (c checker) sameDay() Result {
 		}
 	}
 	return pass(name, fmt.Sprintf("%s has no opposite order today.", c.o.Symbol))
+}
+
+// notPaused: the strategy is not paused after its book fell past its
+// max_loss_from_peak. Applies to buys; a paused strategy may still sell.
+func (c checker) notPaused() Result {
+	const name = CheckPaused
+	b, r := c.book(name)
+	if r != nil {
+		return *r
+	}
+	if b.Paused != "" {
+		return refuse(name, b.Paused)
+	}
+	return pass(name, fmt.Sprintf("%s is not paused.", c.o.Strategy))
 }
 
 // switchAndBroker: the stop switch is off and the broker is healthy. Protective

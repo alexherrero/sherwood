@@ -96,6 +96,39 @@
 </ul>
 {{- end}}
 </section>
+<section class="card" aria-labelledby="strategies">
+<div class="card-head">
+<h2 class="card-title" id="strategies">Strategies</h2>
+</div>
+<div class="card-body stack">
+<p>Each strategy trades its own book within its own limits. A strategy pauses when its book falls too far below its highest value: its buys are refused, and its stops keep working. Only you resume it, here.</p>
+</div>
+{{- range .Strategies}}
+<div class="card-body stack">
+<p class="field-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}</p>
+{{- if .Paused}}
+<p>Paused {{.PausedAt}}. {{.Paused}}</p>
+{{- end}}
+</div>
+<ul class="rows">
+{{- range .Limits}}
+<li class="row"><span class="row-label">{{.Words}}</span><span class="row-value">{{.Value}}</span></li>
+{{- end}}
+</ul>
+{{- if .Paused}}
+<form class="card-body stack" method="post" action="/settings/strategies/resume">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="strategy" value="{{.Name}}">
+<div class="field">
+<label class="field-label" for="resume-{{.Name}}">Why resume {{.Name}}</label>
+<input class="field-input" id="resume-{{.Name}}" name="reason" type="text" autocomplete="off" maxlength="500" required>
+<p class="field-hint">Your reason is recorded with the resume. Only an approval device can resume a strategy.</p>
+</div>
+<button type="submit" class="button button--primary button--full">Resume {{.Name}}</button>
+</form>
+{{- end}}
+{{- end}}
+</section>
 <section class="card" aria-labelledby="paper-record">
 <div class="card-head">
 <h2 class="card-title" id="paper-record">Paper record</h2>

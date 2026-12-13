@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
@@ -249,6 +250,10 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
+	paused, err := books.Paused(ctx, q)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
 	if r.closes, err = prices.LatestCloses(ctx, q, prev); err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
@@ -343,7 +348,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		Sectors:            e.strategy.Sectors,
 		Watchlist:          watched,
 		Cash:               cash,
-		Books:              risk.NewBooks(e.strategy.Strategies, lim, bookHeld, bookCash),
+		Books:              risk.NewBooks(e.strategy.Strategies, lim, bookHeld, bookCash, books.Reasons(paused)),
 		Value:              acct.Value,
 		PreviousCloseValue: previous,
 		LastCloses:         r.closes,
