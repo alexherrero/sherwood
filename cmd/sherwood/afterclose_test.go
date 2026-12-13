@@ -772,3 +772,30 @@ func TestAPausedStrategysBuyIsBlockedAtProposal(t *testing.T) {
 		t.Errorf("%s peaks recorded for a paused strategy, want 0", got[0])
 	}
 }
+
+// Each run records every book's value at the checked closes, under the
+// job's name; a book holding a stock with no checked close is skipped with
+// the reason.
+func TestARunRecordsEachBooksValue(t *testing.T) {
+	h := newAC(t, at(t, "2026-11-24", 9, 0), 1)
+	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+		AsOf: at(t, "2026-11-24", 10, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	h.runAt(t, at(t, "2026-11-24", 16, 30))
+	h.runAt(t, at(t, "2026-11-25", 16, 30))
+	got := h.strings(t, `SELECT trading_date || ' ' || run || ' ' || strategy || ' ' || coalesce(value, 'none') || ' ' || coalesce(peak, 'none') || ' ' || skipped
+		FROM book_values ORDER BY id`)
+	want := []string{
+		"2026-11-24 after-close test-breakout 500.00 500.00 ",
+		"2026-11-24 after-close unassigned 500.00 500.00 ",
+		"2026-11-25 after-close test-breakout 500.00 500.00 ",
+		"2026-11-25 after-close unassigned 500.00 500.00 ",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("book values %q, want %q", got, want)
+	}
+	if !strings.Contains(h.logs.String(), `"msg":"book valued"`) {
+		t.Errorf("no book value logged:\n%s", h.logs.String())
+	}
+}

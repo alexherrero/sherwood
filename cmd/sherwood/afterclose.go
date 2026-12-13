@@ -307,7 +307,7 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 	if err := a.startingCash(ctx, log, in, value, valued); err != nil {
 		return err
 	}
-	if err := a.peaks(ctx, log, day, r.TradingDate); err != nil {
+	if err := a.peaks(ctx, log, day, r); err != nil {
 		return err
 	}
 	runner := &signals.Runner{Store: a.store, Clock: a.clock, Log: log}
@@ -432,11 +432,12 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 	return total, in.cash != nil, nil
 }
 
-// peaks values each strategy's book at the date's agreed closes, raises its
-// recorded peak, and pauses a strategy whose book has fallen its
+// peaks values each book at the date's agreed closes and records it, the
+// record the Strategies page compares (books.RecordValues); then raises each
+// strategy's recorded peak and pauses a strategy whose book has fallen its
 // max_loss_from_peak below its peak (books.CheckPeaks), with an alert. The
 // pause applies to the proposal that follows: its buys are refused.
-func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Day, date time.Time) error {
+func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Day, r scheduler.Run) error {
 	bars, err := prices.UsableBars(ctx, a.store.Reader(), day.Date)
 	if err != nil {
 		return err
@@ -447,7 +448,18 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 			closes[b.Symbol] = b.Close
 		}
 	}
-	made, err := books.CheckPeaks(ctx, a.store, a.strategy, closes, date, a.clock.Now())
+	values, err := books.RecordValues(ctx, a.store, a.strategy, closes, r.TradingDate, r.Job, a.clock.Now())
+	if err != nil {
+		return err
+	}
+	for _, v := range values {
+		if v.Skipped != "" {
+			log.Warn("book not valued", "strategy", v.Strategy, "reason", v.Skipped)
+			continue
+		}
+		log.Info("book valued", "strategy", v.Strategy, "amount", v.Value, "reason", "highest value so far "+v.Peak.String())
+	}
+	made, err := books.CheckPeaks(ctx, a.store, a.strategy, closes, r.TradingDate, a.clock.Now())
 	if err != nil {
 		return err
 	}
