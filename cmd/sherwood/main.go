@@ -16,8 +16,8 @@
 // records them (see importholdings.go). "sherwood settle-order" records by
 // hand a fill reconciliation can't, read from the broker's app, and calls no
 // broker (see settleorder.go). "sherwood assign-holding" and "sherwood
-// rebalance-books" move shares and cash between the strategy books and call
-// no broker (see books.go). "sherwood rules", "sherwood
+// fund-books" move shares and cash between the strategy books and call no
+// broker (see books.go). "sherwood rules", "sherwood
 // check-strategy" and "sherwood fetch-bars" serve the setup skill on the Mac
 // (see setup.go), and "sherwood research-export" and "sherwood
 // research-upload" serve the nightly research job there (see research.go).
@@ -177,8 +177,12 @@ func run(ctx context.Context, e env) (err error) {
 			return runResearchUpload(ctx, e, e.args[1:])
 		case assignCommand:
 			return runAssignHolding(ctx, e, e.args[1:])
-		case rebalanceCommand:
-			return runRebalanceBooks(ctx, e, e.args[1:])
+		case fundCommand:
+			return runFundBooks(ctx, e, e.args[1:])
+		case retiredRebalanceCommand:
+			return fmt.Errorf("%w: %s is now %s, which moves only the difference between each strategy's capital "+
+				"in the strategy file and the capital it has been given, so gains and losses stay in the book", errBooks,
+				retiredRebalanceCommand, fundCommand)
 		}
 	}
 	opts, err := parseOptions(e)

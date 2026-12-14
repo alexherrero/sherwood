@@ -16,7 +16,7 @@ import (
 func TestEachBookIsValuedAfterARunWithItsPeak(t *testing.T) {
 	ctx := context.Background()
 	s := open(t)
-	f := file("0.40", "0.30")
+	f := file("800.00", "200.00")
 	day := func(n int) time.Time { return time.Date(2026, 11, 16+n, 0, 0, 0, 0, clock.Eastern) }
 	closes := func(c string) map[string]money.Price { return map[string]money.Price{"AAAA": money.MustParsePrice(c)} }
 	run := func(n int, c map[string]money.Price, job string) []Value {
@@ -58,7 +58,7 @@ func TestEachBookIsValuedAfterARunWithItsPeak(t *testing.T) {
 	// 10 AAAA and 1000.00 of cash are imported; steady gets 800.00 and swing
 	// 200.00 of it, and steady 4 of the shares.
 	record(t, s, "1000.00")
-	if _, err := StartingCash(ctx, s, f, usd("2000.00"), t0); err != nil {
+	if _, err := FundNew(ctx, s, f, t0); err != nil {
 		t.Fatal(err)
 	}
 	four := money.MustParseQuantity("4")
@@ -122,7 +122,7 @@ func TestEachBookIsValuedAfterARunWithItsPeak(t *testing.T) {
 
 	// A book the file no longer names is still valued, after the file's
 	// strategies and before the unassigned book.
-	f = file("0.40")
+	f = file("800.00")
 	made = run(4, closes("10.00"), "after-close")
 	var names []string
 	for _, v := range made {

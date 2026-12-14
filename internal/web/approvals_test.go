@@ -366,6 +366,9 @@ func TestAnUnknownOrderIsNotChanged(t *testing.T) {
 
 func TestTheApprovalSnapshotReadsHoldingsCashAndTheSessionsOrders(t *testing.T) {
 	f := newFixture(t)
+	f.recordPrices("2026-11-13",
+		priceCheck{symbol: "AAA", outcome: "agreed", close: "11.00"},
+		priceCheck{symbol: "BBB", held: true, outcome: "agreed", close: "21.00"})
 	f.recordPrices("2026-11-16",
 		priceCheck{symbol: "AAA", outcome: "agreed", close: "12.00"},
 		priceCheck{symbol: "BBB", held: true, outcome: "agreed", close: "20.00"})
@@ -383,11 +386,13 @@ func TestTheApprovalSnapshotReadsHoldingsCashAndTheSessionsOrders(t *testing.T) 
 	if !snap.Held["BBB"].Equal(money.MustParseQuantity("5")) || !snap.Cash.Equal(money.MustParseMoney("1000.00")) {
 		t.Errorf("held %v, cash %s", snap.Held, snap.Cash)
 	}
-	if want := money.MustParseMoney("1100.00"); !snap.Value.Equal(want) || !snap.PreviousCloseValue.Equal(want) {
-		t.Errorf("value %s, previous %s; want %s", snap.Value, snap.PreviousCloseValue, want)
-	}
 	if !snap.LastCloses["AAA"].Equal(money.MustParsePrice("12.00")) {
 		t.Errorf("last closes %v", snap.LastCloses)
+	}
+	// Each strategy's daily loss is measured from the closes of the day
+	// before.
+	if !snap.PriorCloses["BBB"].Equal(money.MustParsePrice("21.00")) || !snap.PriorCloses["AAA"].Equal(money.MustParsePrice("11.00")) {
+		t.Errorf("prior closes %v, want the 2026-11-13 closes", snap.PriorCloses)
 	}
 	if len(snap.DayOrders) != 1 || snap.DayOrders[0].Symbol != "BBB" || !snap.DayOrders[0].Open ||
 		!snap.DayOrders[0].Value.Equal(money.MustParseMoney("40.20")) {
@@ -398,13 +403,16 @@ func TestTheApprovalSnapshotReadsHoldingsCashAndTheSessionsOrders(t *testing.T) 
 	}
 }
 
-func TestAPortfolioWithAnUnpricedHoldingIsValuedAtZero(t *testing.T) {
+// An unpriced holding has no close in the snapshot, so a check that values a
+// book holding it refuses: it fails closed.
+func TestAnUnpricedHoldingHasNoClose(t *testing.T) {
 	f := newFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "1000.00", holding(t, "BBB", "5", "18.00"))
 	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "approved")
-	if _, snap := f.checker.last(t); !snap.Value.IsZero() || !snap.Cash.Equal(money.MustParseMoney("1000.00")) {
-		t.Errorf("value %s, cash %s; want the value zero so the check fails closed", snap.Value, snap.Cash)
+	_, snap := f.checker.last(t)
+	if _, ok := snap.LastCloses["BBB"]; ok || !snap.Cash.Equal(money.MustParseMoney("1000.00")) {
+		t.Errorf("last closes %v, cash %s; want no close for BBB", snap.LastCloses, snap.Cash)
 	}
 }
 

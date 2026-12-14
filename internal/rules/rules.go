@@ -76,9 +76,9 @@ type SizeInput struct {
 	// Stop is the stop the strategy's stop rule sets for the new shares.
 	// size_by_risk needs it; size_fixed_amount ignores it.
 	Stop *money.Price
-	// Capital is the strategy's capital: its portfolio_share of the
-	// portfolio's value. size_by_risk risks a share of it; size_fixed_amount
-	// ignores it.
+	// Capital is the strategy's capital: its book's value, cash plus its
+	// shares at their closes. size_by_risk risks a share of it;
+	// size_fixed_amount ignores it.
 	Capital money.Money
 	// Policy is the strategy file's share policy. Counts are rounded down.
 	Policy money.QuantityPolicy

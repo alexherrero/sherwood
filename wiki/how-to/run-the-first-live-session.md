@@ -19,10 +19,12 @@ You need:
 Sherwood trades the account it is logged in to. The small starting amount is held by the strategy file's limits, which the risk check applies to every order:
 
 - `max_order_value`, the most a single order may be worth;
-- `max_stock_share`, the largest share of the portfolio one stock may hold;
-- `max_orders_per_day`, the most orders sent in a day;
-- `daily_loss_limit`, the day's loss at which trading halts;
-- `max_holdings`, the most holdings sherwood may have.
+- `max_stock_share`, the largest share of a strategy's book one stock may hold;
+- `max_orders_per_day`, the most orders one strategy sends in a day;
+- `daily_loss_limit`, one strategy's loss in a trading day that stops it for the next session;
+- `max_holdings`, the most holdings each strategy may have.
+
+Each strategy's `capital` caps it too: a strategy spends only the dollars it was given.
 
 Set them low for the first session. For example, in the strategy file on the NAS:
 
@@ -108,10 +110,10 @@ The `send-orders` job sends the approved orders and places the protective stops.
 
 ### Every 15 minutes
 
-From 09:30 until 15:45, the `open-orders-check` and `daily-loss-check` jobs run in each slot.
+From 09:30 until 15:45, the `open-orders-check` job runs in each slot.
 
-- Activity's Jobs list shows both succeeding, with the start times moving on every 15 minutes.
-- The log says `open orders agree with the broker` and `daily loss under the limit`.
+- Activity's Jobs list shows it succeeding, with the start times moving on every 15 minutes.
+- The log says `open orders agree with the broker`.
 - When a resting order fills during the day, the next check finds it, and Orders shows the fill "by reconciliation". Portfolio's holdings and cash move with it.
 - When an order that had already partly filled fills further, the next check halts with `reconciliation`, because the broker gives only an average price for the whole order. Read the new shares' price in the broker's app and record them with `sherwood settle-order`, as in [A partial fill that grows](../operational/runbook#a-partial-fill-that-grows), then reset.
 
@@ -155,7 +157,7 @@ These checks need the real account, so they are yours. Note what you find for ea
 - [ ] **A partial fill that grows, if one happens.** Does the broker's app show each execution's own price, or only the average? `settle-order` needs each execution's price. After you record it, Portfolio's average cost and cash match the app, and the next check passes.
 - [ ] **Which cash.** After the first fill, compare the cash on Portfolio with the app's cash, buying power and withdrawable cash. Sherwood reads the broker's cash, not buying power. Does it include unsettled sale proceeds?
 - [ ] **Fees and other cash movements.** After the first sell, did the cash differ by a few cents, from regulatory fees? Dividends, interest and deposits also move cash, and reconciliation halts on any difference. Note whether a small tolerance would be worth adding later.
-- [ ] **The account value.** During market hours and outside them, compare the value the daily loss check uses with the total in the broker's app. Is the "down X from Y" figure right, when the check halts or in the log?
+- [ ] **Each strategy's daily loss.** After a down day, read a strategy's daily loss line in an approval's risk check. Does the loss match its shares times the fall in each stock's close?
 
 ### The broker connection
 

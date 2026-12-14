@@ -67,7 +67,7 @@
 <p class="strategy-unassigned-value">{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</p>
 </section>
 {{- end}}
-<p class="field-hint">Returns compare each book's value with its first recorded one, so cash moved between books by rebalance-books, and shares moved by assign-holding, count as a gain or loss. The win rate counts sells recorded since this page was added, against what their shares cost.</p>
+<p class="field-hint">Returns compare each book's value with its first recorded one, so cash moved between books by fund-books, and shares moved by assign-holding, count as a gain or loss. The win rate counts sells recorded since this page was added, against what their shares cost.</p>
 {{- end}}
 {{- end}}
 {{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}

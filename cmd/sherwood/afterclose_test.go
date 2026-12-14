@@ -62,7 +62,7 @@ sectors:
   FFF: sector-b
 strategies:
   - name: test-breakout
-    portfolio_share: 0.50
+    capital: "500.00"
     stocks: [AAA, BBB]
     limits:
       max_holdings: 20
@@ -688,37 +688,77 @@ func TestAfterCloseRunsAnOptedInStrategyOverAStockAddedFromTheApp(t *testing.T) 
 	}
 }
 
-// TestTheFirstRunSetsEachStrategysStartingCash is task 007's starting cash
-// check: imported cash is unassigned, and the first run gives test-breakout
-// its portfolio_share (0.50) of the account's value, once, before the rules,
-// so its buy is not refused for want of cash.
-func TestTheFirstRunSetsEachStrategysStartingCash(t *testing.T) {
+// TestEachStrategyIsGivenItsCapitalOnceTheCashIsThere is task 013's
+// capital check: imported cash is unassigned. A run with less unassigned
+// cash than test-breakout's capital (500.00) gives it nothing and says so,
+// and its buy is refused for want of cash; the first run with enough gives
+// it the whole capital, once. TestTheFirstRunGivesCapitalBeforeTheRules
+// shows the capital arrives before the rules run.
+func TestEachStrategyIsGivenItsCapitalOnceTheCashIsThere(t *testing.T) {
+	h := newAC(t, at(t, "2026-11-24", 9, 0), 1)
+	record := func(asOf time.Time, cash string) {
+		t.Helper()
+		if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
+			AsOf: asOf, Cash: money.MustParseMoney(cash)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cash := func() (string, string) {
+		t.Helper()
+		b, err := holdings.CurrentBooks(context.Background(), h.store.Reader())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b.CashOf("test-breakout").String(), b.CashOf(holdings.Unassigned).String()
+	}
+	history := func() string {
+		t.Helper()
+		return strings.Join(h.strings(t, `SELECT setting || ' ' || new_value || ' ' || source FROM settings_changes WHERE setting LIKE 'books.%'`), "|")
+	}
+
+	record(at(t, "2026-11-24", 10, 0), "300.00")
+	h.runAt(t, at(t, "2026-11-24", 16, 30))
+	if strategy, unassigned := cash(); strategy != "0.00" || unassigned != "300.00" {
+		t.Errorf("short: cash test-breakout %s, unassigned %s; want 0.00 and 300.00", strategy, unassigned)
+	}
+	if got := history(); got != "" {
+		t.Errorf("short: history %q, want none", got)
+	}
+	if !strings.Contains(h.logs.String(), `"msg":"strategy waiting for its capital"`) {
+		t.Errorf("short: no wait logged:\n%s", h.logs.String())
+	}
+	if got, want := h.orderText(t), []string{"2026-11-25 AAA buy blocked"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("short: orders %q, want %q", got, want)
+	}
+
+	// Cash arrives; the next run gives the whole capital.
+	record(at(t, "2026-11-25", 10, 0), "1000.00")
+	h.runAt(t, at(t, "2026-11-25", 16, 30))
+	if strategy, unassigned := cash(); strategy != "500.00" || unassigned != "500.00" {
+		t.Errorf("cash test-breakout %s, unassigned %s; want 500.00 each", strategy, unassigned)
+	}
+	if got := history(); got != "books.test-breakout.capital 500.00 nas" {
+		t.Errorf("history %q", got)
+	}
+	if !strings.Contains(h.logs.String(), `"msg":"strategy given its capital"`) {
+		t.Errorf("no capital logged:\n%s", h.logs.String())
+	}
+	// The next run gives nothing again.
+	h.runAt(t, at(t, "2026-11-27", 16, 30))
+	if got := history(); got != "books.test-breakout.capital 500.00 nas" {
+		t.Errorf("after a third run, history %q", got)
+	}
+}
+
+func TestTheFirstRunGivesCapitalBeforeTheRules(t *testing.T) {
 	h := newAC(t, at(t, "2026-11-24", 9, 0), 1)
 	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
 		AsOf: at(t, "2026-11-24", 10, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
 		t.Fatal(err)
 	}
 	h.runAt(t, at(t, "2026-11-24", 16, 30))
-	b, err := holdings.CurrentBooks(context.Background(), h.store.Reader())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if b.CashOf("test-breakout").String() != "500.00" || b.CashOf(holdings.Unassigned).String() != "500.00" {
-		t.Errorf("cash: test-breakout %s, unassigned %s; want 500.00 each", b.CashOf("test-breakout"), b.CashOf(holdings.Unassigned))
-	}
-	if got := h.strings(t, `SELECT setting || ' ' || new_value || ' ' || source FROM settings_changes WHERE setting LIKE 'books.%'`); strings.Join(got, "|") != "books.test-breakout.starting_cash 500.00 nas" {
-		t.Errorf("history %q", got)
-	}
 	if got, want := h.orderText(t), []string{"2026-11-25 AAA buy awaiting_approval"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("orders %q, want %q", got, want)
-	}
-	if !strings.Contains(h.logs.String(), `"msg":"strategy starting cash set"`) {
-		t.Errorf("no starting cash logged:\n%s", h.logs.String())
-	}
-	// The next run sets nothing again.
-	h.runAt(t, at(t, "2026-11-25", 16, 30))
-	if got := h.strings(t, `SELECT count(*) FROM settings_changes WHERE setting LIKE 'books.%'`); got[0] != "1" {
-		t.Errorf("%s book changes after the second run, want 1", got[0])
 	}
 }
 

@@ -75,17 +75,18 @@ type Strategy struct {
 	Watchlist  []string
 	Strategies []StrategyDef
 	// Sectors gives each stock's sector, for the sector limit. It must cover
-	// every stock on the watchlist and in a strategy when
-	// Limits.MaxSectorShare is set; otherwise it may be empty. Sector names
-	// are compared exactly as written.
+	// every stock of each strategy whose sector limit is set (and the
+	// watchlist, when that strategy includes it); otherwise it may be empty.
+	// Sector names are compared exactly as written.
 	Sectors map[string]string
 }
 
 // Limits are the file's top-level limits. Every field except MaxSectorShare
 // and MaxLossFromPeak is required in the file; the code holds no default
-// values. MaxStockShare, MaxOrderValue, MaxOrdersPerDay and MaxLossFromPeak
-// are each strategy's limit unless the strategy sets its own: the risk check
-// reads them from StrategyDef.Limits, never from here.
+// values. MaxStockShare, MaxOrderValue, MaxOrdersPerDay, MaxLossFromPeak,
+// DailyLossLimit and MaxSectorShare are each strategy's limit unless the
+// strategy sets its own: the risk check reads them from StrategyDef.Limits,
+// never from here.
 type Limits struct {
 	// MaxStockShare is a strategy's largest share of its own book (0 to 1)
 	// in one stock after a buy fills.
@@ -100,12 +101,12 @@ type Limits struct {
 	// may fall below its highest recorded value before the strategy pauses.
 	// Nil means each strategy sets its own.
 	MaxLossFromPeak *Decimal
-	// DailyLossLimit is the loss since the previous close, in dollars, at
-	// which all trading stops for the rest of the day, at most two decimal
+	// DailyLossLimit is a strategy's loss over one trading day, in dollars,
+	// at which its trading stops for the next session, at most two decimal
 	// places.
 	DailyLossLimit money.Money
-	// MaxSectorShare is the largest share of the portfolio (0 to 1) in one
-	// sector. Nil means no sector limit.
+	// MaxSectorShare is the largest share of a strategy's book (0 to 1) in
+	// one sector. Nil means no sector limit.
 	MaxSectorShare *Decimal
 	// MaxLimitDistance is how far (0 to 1, as a share of the last close) a
 	// buy's limit price may sit from the last close.
@@ -126,9 +127,10 @@ type Limits struct {
 // StrategyDef is one named strategy.
 type StrategyDef struct {
 	Name string
-	// PortfolioShare is the strategy's share of the portfolio, 0 to 1.
-	PortfolioShare Decimal
-	Stocks         []string
+	// Capital is the dollars the strategy is given at the start, from the
+	// unassigned book's cash.
+	Capital money.Money
+	Stocks  []string
 	// IncludeWatchlist is the file's include_watchlist: when true, the
 	// strategy's rules also run over every stock on the watchlist in force,
 	// the file's watchlist plus the stocks added from the phone app (see
@@ -156,6 +158,12 @@ type StrategyLimits struct {
 	// MaxLossFromPeak is how far (above 0 and below 1) the strategy's book
 	// may fall below its highest recorded value before the strategy pauses.
 	MaxLossFromPeak Decimal
+	// DailyLossLimit is the strategy's loss over one trading day, in
+	// dollars, at which its trading stops for the next session.
+	DailyLossLimit money.Money
+	// MaxSectorShare is the largest share of the strategy's book (0 to 1) in
+	// one sector after a buy fills. Nil means no sector limit.
+	MaxSectorShare *Decimal
 	// Own lists the limits the strategy sets itself, by their names in the
 	// file, such as max_order_value; the rest come from the top level.
 	Own []string
@@ -178,7 +186,23 @@ func (l StrategyLimits) Under(top Limits) StrategyLimits {
 	if !own("max_loss_from_peak") && top.MaxLossFromPeak != nil {
 		l.MaxLossFromPeak = *top.MaxLossFromPeak
 	}
+	if !own("daily_loss_limit") {
+		l.DailyLossLimit = top.DailyLossLimit
+	}
+	if !own("max_sector_share") {
+		l.MaxSectorShare = clonePtr(top.MaxSectorShare)
+	}
 	return l
+}
+
+// clonePtr copies the value d points to, so a strategy's limits never share
+// one with the top level.
+func clonePtr(d *Decimal) *Decimal {
+	if d == nil {
+		return nil
+	}
+	c := *d
+	return &c
 }
 
 // Rule is one rule entry: a rule type and its settings as written.
@@ -214,6 +238,7 @@ type limitsFile struct {
 
 type strategyDefFile struct {
 	Name             string              `yaml:"name"`
+	Capital          *amountText         `yaml:"capital"`
 	PortfolioShare   *Decimal            `yaml:"portfolio_share"`
 	Stocks           []string            `yaml:"stocks"`
 	IncludeWatchlist bool                `yaml:"include_watchlist"`
@@ -229,6 +254,8 @@ type strategyLimitsFile struct {
 	MaxStockShare   *Decimal     `yaml:"max_stock_share"`
 	MaxOrdersPerDay *wholeNumber `yaml:"max_orders_per_day"`
 	MaxLossFromPeak *Decimal     `yaml:"max_loss_from_peak"`
+	DailyLossLimit  *amountText  `yaml:"daily_loss_limit"`
+	MaxSectorShare  *Decimal     `yaml:"max_sector_share"`
 }
 
 type ruleFile struct {
@@ -454,8 +481,6 @@ func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []Strategy
 	}
 	out := make([]StrategyDef, 0, len(defs))
 	names := make(map[string]bool, len(defs))
-	total := new(big.Rat)
-	places := 0
 	for i, f := range defs {
 		where := fmt.Sprintf("strategies[%d]", i)
 		if f.Name == "" {
@@ -471,13 +496,14 @@ func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []Strategy
 			names[f.Name] = true
 		}
 		def := StrategyDef{Name: f.Name, IncludeWatchlist: f.IncludeWatchlist}
-		if f.PortfolioShare == nil {
-			p.add("%s: portfolio_share is missing", where)
-		} else {
-			def.PortfolioShare = *f.PortfolioShare
-			share(p, where+": portfolio_share", def.PortfolioShare, false, false)
-			total.Add(total, def.PortfolioShare.Rat())
-			places = max(places, def.PortfolioShare.Places())
+		switch {
+		case f.PortfolioShare != nil:
+			p.add("%s: portfolio_share is no longer used: each strategy is given a dollar amount at the start. "+
+				"Replace portfolio_share with capital, such as capital: \"1000.00\", the dollars it starts with from the unassigned cash", where)
+		case f.Capital == nil:
+			p.add("%s: capital is missing; give the dollars the strategy starts with, such as capital: \"1000.00\"", where)
+		default:
+			def.Capital = amount(p, where+": capital", *f.Capital)
 		}
 		if len(f.Stocks) == 0 {
 			p.add("%s: stocks is missing or empty", where)
@@ -498,12 +524,6 @@ func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []Strategy
 		def.Limits = checkStrategyLimits(p, where, f.Limits, top)
 		out = append(out, def)
 	}
-	if total.Cmp(ratOne) > 0 {
-		// FloatString formats the exact rational as decimal text; with the
-		// shares' own number of places it is exact.
-		p.add("the strategies' portfolio_share values add up to %s, which is more than the whole portfolio (1)",
-			total.FloatString(places))
-	}
 	return out
 }
 
@@ -515,7 +535,8 @@ func checkStrategyLimits(p *problems, where string, f *strategyLimitsFile, top L
 	if f == nil {
 		f = &strategyLimitsFile{}
 	}
-	l := StrategyLimits{MaxOrderValue: top.MaxOrderValue, MaxStockShare: top.MaxStockShare, MaxOrdersPerDay: top.MaxOrdersPerDay}
+	l := StrategyLimits{MaxOrderValue: top.MaxOrderValue, MaxStockShare: top.MaxStockShare, MaxOrdersPerDay: top.MaxOrdersPerDay,
+		DailyLossLimit: top.DailyLossLimit, MaxSectorShare: clonePtr(top.MaxSectorShare)}
 	field := func(name string) string {
 		l.Own = append(l.Own, name)
 		return where + ": limits." + name
@@ -541,6 +562,14 @@ func checkStrategyLimits(p *problems, where string, f *strategyLimitsFile, top L
 			p.add("%s is %d, but it must be at least 1", name, l.MaxOrdersPerDay)
 		}
 	}
+	if f.DailyLossLimit != nil {
+		l.DailyLossLimit = amount(p, field("daily_loss_limit"), *f.DailyLossLimit)
+	}
+	if f.MaxSectorShare != nil {
+		d := *f.MaxSectorShare
+		l.MaxSectorShare = &d
+		share(p, field("max_sector_share"), d, false, false)
+	}
 	switch {
 	case f.MaxLossFromPeak != nil:
 		l.MaxLossFromPeak = *f.MaxLossFromPeak
@@ -557,9 +586,9 @@ func checkStrategyLimits(p *problems, where string, f *strategyLimitsFile, top L
 const maxSectorLen = 40
 
 // checkSectors checks the sectors map: each key a stock symbol, each sector a
-// short name. When the sector limit is set, every stock on the watchlist and
-// in a strategy must have a sector, because the risk check could not measure
-// a buy of a stock with none.
+// short name. Every stock of a strategy whose sector limit is set must have
+// a sector, and the watchlist's too when that strategy includes it, because
+// the risk check could not measure a buy of a stock with none.
 func checkSectors(p *problems, sectors map[string]string, s *Strategy) map[string]string {
 	symbols := make([]string, 0, len(sectors))
 	for sym := range sectors {
@@ -583,26 +612,42 @@ func checkSectors(p *problems, sectors map[string]string, s *Strategy) map[strin
 		}
 		out[sym] = name
 	}
-	if s.Limits.MaxSectorShare == nil {
+	need, why := s.SectorsNeeded()
+	if len(need) == 0 {
 		return out
 	}
 	if len(sectors) == 0 {
-		p.add("sectors is missing, but limits.max_sector_share is set, so every stock on the watchlist and in a strategy needs a sector")
+		p.add("sectors is missing, but max_sector_share is set for %s, so each of its stocks needs a sector", why[need[0]])
 		return out
 	}
-	seen := make(map[string]bool)
-	need := slices.Clone(s.Watchlist)
-	for _, def := range s.Strategies {
-		need = append(need, def.Stocks...)
-	}
 	for _, sym := range need {
-		if seen[sym] {
-			continue
-		}
-		seen[sym] = true
 		if _, ok := sectors[sym]; !ok {
-			p.add("sectors has no sector for %s, but limits.max_sector_share is set", sym)
+			p.add("sectors has no sector for %s, but max_sector_share is set for %s", sym, why[sym])
 		}
 	}
 	return out
+}
+
+// SectorsNeeded lists the stocks that need a sector, in the file's order:
+// each stock of a strategy whose sector limit is set, and the watchlist's
+// when that strategy includes it. why names, for each, the first strategy
+// that needs it.
+func (s *Strategy) SectorsNeeded() (need []string, why map[string]string) {
+	why = make(map[string]string)
+	for _, def := range s.Strategies {
+		if def.Limits.MaxSectorShare == nil {
+			continue
+		}
+		syms := def.Stocks
+		if def.IncludeWatchlist {
+			syms = append(slices.Clone(syms), s.Watchlist...)
+		}
+		for _, sym := range syms {
+			if _, ok := why[sym]; !ok {
+				why[sym] = fmt.Sprintf("strategy %q", def.Name)
+				need = append(need, sym)
+			}
+		}
+	}
+	return need, why
 }

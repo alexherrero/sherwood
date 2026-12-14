@@ -49,7 +49,7 @@ func strategyText(t *testing.T, rulesText string) string {
 	return head + `
 strategies:
   - name: test-breakout
-    portfolio_share: 0.50
+    capital: "500.00"
     stocks: [AAA, BBB, CCC, DDD]
     limits:
       max_holdings: 20

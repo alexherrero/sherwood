@@ -68,13 +68,34 @@ func TestCheckStrategyAcceptsTheExample(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"is valid", "strategy hash: " + s.Hash, "- example-trend: portfolio_share 0.40, stocks AAPL, MSFT"} {
+	for _, want := range []string{"is valid", "strategy hash: " + s.Hash, "- example-trend: capital 1000.00, stocks AAPL, MSFT",
+		"limits, against example-trend's book: max_holdings 10, max_order_value 100.00 (top level)",
+		"daily_loss_limit 50.00 (top level)", "max_loss_from_peak 0.10, daily_loss_limit 20.00, max_sector_share 0.30 (top level)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
 	}
 	if strings.Contains(out, "note:") {
 		t.Errorf("the example should give no notes:\n%s", out)
+	}
+}
+
+// A strategy file written before task 013 gives each strategy a share of the
+// account; check-strategy refuses it and names capital.
+func TestCheckStrategyRefusesPortfolioShare(t *testing.T) {
+	f := writeExamples(t, nil, func(s string) string {
+		return replaceOnce(t, s, "    capital: \"500.00\"\n", "    portfolio_share: 0.30\n")
+	})
+	out, _, err := runCmd(t, env{}, "check-strategy", "-strategy", f.strategy)
+	if !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("err = %v, want ErrInvalid", err)
+	}
+	if !strings.Contains(err.Error(), `strategy "example-pullback": portfolio_share is no longer used`) ||
+		!strings.Contains(err.Error(), `Replace portfolio_share with capital`) {
+		t.Errorf("error does not name capital: %v", err)
+	}
+	if out != "" {
+		t.Errorf("a failed check printed %q", out)
 	}
 }
 

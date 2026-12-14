@@ -60,7 +60,7 @@ sectors:
   BBB: sector-b
 strategies:
   - name: test-trend
-    portfolio_share: 0.50
+    capital: "500.00"
     stocks: [AAA, BBB]
     limits:
       max_holdings: 20
@@ -118,18 +118,30 @@ func newHarness(t *testing.T, checker risk.Checker) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The session before the previous one closed at the same prices, so no
+	// strategy has lost money over the last trading day.
+	h.storeClosesOn(t, dayBeforePrev, map[string]string{"AAA": "10.00", "BBB": "20.00"})
 	h.storeCloses(t, map[string]string{"AAA": "10.00", "BBB": "20.00"})
 	h.fake.Acct = broker.Account{Cash: money.MustParseMoney("10000.00"), Value: money.MustParseMoney("10100.00")}
 	return h
 }
 
+// dayBeforePrev is the trading day before the previous session.
+var dayBeforePrev = time.Date(2026, 2, 27, 0, 0, 0, 0, clock.Eastern)
+
 // storeCloses checks and stores flat bars for the previous session.
 func (h *harness) storeCloses(t *testing.T, closes map[string]string) {
+	t.Helper()
+	h.storeClosesOn(t, prev, closes)
+}
+
+// storeClosesOn checks and stores flat bars for the session of date.
+func (h *harness) storeClosesOn(t *testing.T, date time.Time, closes map[string]string) {
 	t.Helper()
 	primary, check := pricestest.New("primary"), pricestest.New("cross")
 	var syms []string
 	for sym, c := range closes {
-		b := pricestest.Bar(sym, "2026-03-02", c, c, c, c, 1000)
+		b := pricestest.Bar(sym, date.Format(clock.DateLayout), c, c, c, c, 1000)
 		primary.Add(b)
 		check.Add(b)
 		syms = append(syms, sym)
@@ -137,7 +149,7 @@ func (h *harness) storeCloses(t *testing.T, closes map[string]string) {
 	log, _ := loggingtest.New(t)
 	f := &prices.Fetcher{Primary: primary, Check: check, Clock: h.clock, Calendar: clock.NYSE(), Store: h.store,
 		Log: log, HistoryDays: 5}
-	day, err := f.FetchDay(context.Background(), prev, prices.Stocks{Watched: syms},
+	day, err := f.FetchDay(context.Background(), date, prices.Stocks{Watched: syms},
 		h.strategy.Limits.PriceCrossCheckTolerance)
 	if err != nil || !day.Usable {
 		t.Fatalf("FetchDay = %+v, %v", day, err)
@@ -679,5 +691,26 @@ func TestApprovedOrdersNeverSentExpireWithTheirSession(t *testing.T) {
 	}
 	if len(h.fake.Calls()) != 0 {
 		t.Error("expiry called the broker")
+	}
+}
+
+// TestAStrategysDailyLossBlocksItsSends is task 013's send check: test-trend's
+// 5 AAA fell from 30.00 to 10.00 over the last trading day, a 100.00 loss
+// that reaches its daily loss limit, so its buy is blocked at the send.
+func TestAStrategysDailyLossBlocksItsSends(t *testing.T) {
+	h := newHarness(t, risk.Standard{})
+	h.storeClosesOn(t, dayBeforePrev, map[string]string{"AAA": "30.00", "BBB": "20.00"})
+	h.hold(t, map[string]string{"AAA": "5"})
+	buy := h.approved(t, signals.KindBuy, "BBB", "1", p("20.20"))
+	res := h.send(t)
+	blocked := h.get(t, buy.ID)
+	if blocked.State != orders.Blocked || len(res.Blocked) != 1 {
+		t.Fatalf("buy is %s, want blocked", blocked.State)
+	}
+	if !strings.Contains(blocked.Verdict, "Refused: "+risk.CheckDailyLoss+". test-trend's shares lost $100.00 over the last trading day") {
+		t.Errorf("verdict %q does not refuse on test-trend's daily loss", blocked.Verdict)
+	}
+	if h.fake.Count(brokertest.Place) != 0 {
+		t.Errorf("the blocked buy reached the broker: %+v", h.fake.Calls())
 	}
 }

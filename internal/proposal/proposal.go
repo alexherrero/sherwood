@@ -58,8 +58,7 @@ type Proposer struct {
 }
 
 type strategyRules struct {
-	set   rules.Set
-	share decimal.Decimal
+	set rules.Set
 }
 
 // New checks cfg and parses the strategies' rules.
@@ -95,11 +94,7 @@ func New(cfg Config) (*Proposer, error) {
 		if err != nil {
 			return nil, err
 		}
-		share, err := decimal.NewFromString(def.PortfolioShare.String())
-		if err != nil {
-			return nil, fmt.Errorf("proposal: strategy %q: portfolio_share %q: %w", def.Name, def.PortfolioShare, err)
-		}
-		p.defs[def.Name] = strategyRules{set: set, share: share}
+		p.defs[def.Name] = strategyRules{set: set}
 	}
 	return p, nil
 }
@@ -167,9 +162,6 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 		return res, nil
 	}
 
-	if in.unvaluedWhy != "" {
-		log.Warn("portfolio not valued for the risk check", "reason", in.unvaluedWhy)
-	}
 	now := p.cfg.Clock.Now()
 	opened := !now.Before(session.Open)
 	healthy := p.cfg.BrokerHealthy(ctx)
@@ -302,17 +294,36 @@ func rank(k signals.Kind) int {
 
 // inputs is what a proposal reads besides the orders.
 type inputs struct {
-	signals     []signals.Signal
-	stops       map[string]*money.Price   // "strategy\x00symbol" → the stop rules' stop
-	closes      map[string]money.Price    // the date's checked closes
-	primary     string                    // the date's primary price source
-	held        map[string]money.Quantity // the account's shares, for the risk check
-	books       holdings.Books            // each strategy's book, for sizing sells
-	paused      map[string]string         // each paused strategy's reason
-	cash        money.Money
-	value       money.Money // cash plus holdings at the date's close; zero when not valued
-	date        time.Time
-	unvaluedWhy string
+	signals []signals.Signal
+	stops   map[string]*money.Price   // "strategy\x00symbol" → the stop rules' stop
+	closes  map[string]money.Price    // the date's checked closes
+	prior   map[string]money.Price    // the closes of the trading day before
+	primary string                    // the date's primary price source
+	held    map[string]money.Quantity // the account's shares, for the risk check
+	books   holdings.Books            // each strategy's book, for sizing sells
+	paused  map[string]string         // each paused strategy's reason
+	cash    money.Money
+	date    time.Time
+}
+
+// bookValue is a strategy's capital for sizing: its book's cash plus its
+// shares at the date's closes. why says why the book could not be valued,
+// with a zero value.
+func (in *inputs) bookValue(strategy string) (v money.Money, why string) {
+	v = in.books.CashOf(strategy)
+	var unpriced []string
+	for _, h := range in.books.Holdings(strategy) {
+		c, ok := in.closes[h.Symbol]
+		if !ok {
+			unpriced = append(unpriced, h.Symbol)
+			continue
+		}
+		v = v.Add(h.Value(c))
+	}
+	if len(unpriced) > 0 {
+		return money.Money{}, fmt.Sprintf("%s's book could not be valued: no agreed close for %v", strategy, unpriced)
+	}
+	return v, ""
 }
 
 func stopKey(strategy, symbol string) string { return strategy + "\x00" + symbol }
@@ -368,24 +379,17 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
 		return nil, err
 	}
-	total := in.cash
-	var unpriced []string
 	for _, h := range d.Holdings.Holdings {
 		in.held[h.Symbol] = h.Quantity
-		c, ok := in.closes[h.Symbol]
-		if !ok {
-			unpriced = append(unpriced, h.Symbol)
-			continue
-		}
-		total = total.Add(h.Value(c))
 	}
-	switch {
-	case len(unpriced) > 0:
-		in.unvaluedWhy = fmt.Sprintf("no agreed close for %v", unpriced)
-	case d.Cash == nil:
-		in.unvaluedWhy = "no cash reading has been recorded"
-	default:
-		in.value = total
+	// Each strategy's daily loss is measured from the closes of the
+	// trading day before the signal's date.
+	before, err := p.cfg.Calendar.PreviousTradingDay(date)
+	if err != nil {
+		return nil, fmt.Errorf("proposal: %w", err)
+	}
+	if in.prior, err = prices.LatestCloses(ctx, q, before); err != nil {
+		return nil, err
 	}
 	return in, nil
 }
@@ -471,7 +475,7 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	if err != nil {
 		return plan{}, "", err
 	}
-	capital := money.FromDecimal(in.value.Decimal().Mul(def.share).Truncate(money.CentPlaces))
+	capital, unvalued := in.bookValue(s.Strategy)
 	size, err := def.set.Sizing.Size(rules.SizeInput{Symbol: s.Symbol, Price: limit, Stop: stop,
 		Capital: capital, Policy: p.policy})
 	if err != nil {
@@ -485,8 +489,10 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 		if size.Reason != "" {
 			why += ": " + size.Reason
 		}
-		if in.unvaluedWhy != "" {
-			why += " (the portfolio could not be valued: " + in.unvaluedWhy + ")"
+		if unvalued != "" {
+			why += " (" + unvalued + ")"
+		} else if !capital.IsPositive() {
+			why += " (" + s.Strategy + "'s book has no value yet: it has not been given its capital)"
 		}
 		return plan{}, why, nil
 	}
@@ -520,13 +526,12 @@ func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, own ma
 		Held:      in.held,
 		Cash:      in.cash,
 		Books:     risk.NewBooks(own, bookHeld, bookCash, in.paused),
-		Value:     in.value,
 		// The session's previous close is the signal's date's close.
-		PreviousCloseValue: in.value,
-		LastCloses:         in.closes,
-		DayOrders:          day,
-		SwitchOff:          !sw.On(),
-		BrokerHealthy:      healthy,
+		LastCloses:    in.closes,
+		PriorCloses:   in.prior,
+		DayOrders:     day,
+		SwitchOff:     !sw.On(),
+		BrokerHealthy: healthy,
 	}
 }
 

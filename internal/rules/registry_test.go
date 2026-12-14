@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/money"
 )
 
 // registryDiff lists every name on one side only.
@@ -218,7 +219,7 @@ func TestBadSettings(t *testing.T) {
 // strategyWith builds an in-memory strategy file with one strategy.
 func strategyWith(stocks []string, rules ...config.Rule) *config.Strategy {
 	return &config.Strategy{Strategies: []config.StrategyDef{{
-		Name: "example", PortfolioShare: config.MustDecimal("0.5"), Stocks: stocks, Rules: rules,
+		Name: "example", Capital: money.MustParseMoney("500.00"), Stocks: stocks, Rules: rules,
 	}}}
 }
 

@@ -1,6 +1,6 @@
 // Package books moves cash and shares between the strategy books outside of
-// fills: each strategy's starting cash, assigning imported shares to a
-// strategy, and rebalancing cash to the strategy file's portfolio shares.
+// fills: funding each strategy with its capital, and assigning imported
+// shares to a strategy.
 //
 // None of these changes the account's totals, so each is written as a new
 // revision of the books (holdings.Book.WriteMoves), and each is recorded in
@@ -16,8 +16,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
-
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
@@ -27,6 +25,12 @@ import (
 
 // The kinds of book setting in the settings history.
 const (
+	// KindCapital records the capital a strategy has been given so far:
+	// books.<strategy>.capital, old value before, new value after.
+	KindCapital = "capital"
+	// KindStartingCash and KindCash are the records of the portfolio-share
+	// books before capital (v2.3.0): a strategy's starting cash, and a
+	// rebalance's move of its cash. They are still read, never written.
 	KindStartingCash = "starting_cash" // books.<strategy>.starting_cash
 	KindCash         = "cash"          // books.<strategy>.cash
 	KindShares       = "shares"        // books.<strategy>.shares.<SYMBOL>
@@ -56,7 +60,7 @@ func ParseSetting(name string) (s Setting, ok bool) {
 	if i := strings.LastIndex(rest, "."+KindShares+"."); i > 0 {
 		return Setting{Strategy: rest[:i], Kind: KindShares, Symbol: rest[i+len(KindShares)+2:]}, true
 	}
-	for _, k := range []string{KindStartingCash, KindCash} {
+	for _, k := range []string{KindCapital, KindStartingCash, KindCash} {
 		if strategy, found := strings.CutSuffix(rest, "."+k); found && strategy != "" {
 			return Setting{Strategy: strategy, Kind: k}, true
 		}
@@ -67,37 +71,13 @@ func ParseSetting(name string) (s Setting, ok bool) {
 var (
 	// ErrUnknownStrategy means a strategy the strategy file does not name.
 	ErrUnknownStrategy = errors.New("books: no such strategy in the strategy file")
-	// ErrUnvalued means the account could not be valued: a holding has no
-	// checked close, or no cash reading has been recorded.
-	ErrUnvalued = errors.New("books: the account cannot be valued")
+	// ErrNoCash means no cash reading has been recorded, so there is no
+	// unassigned cash to fund a strategy from.
+	ErrNoCash = errors.New("books: no cash reading has been recorded yet")
 	// ErrChanged means the books changed between the plan you were shown
 	// and the move.
 	ErrChanged = errors.New("books: the books changed since the moves were worked out; run it again")
 )
-
-func share(def config.StrategyDef) (decimal.Decimal, error) {
-	d, err := decimal.NewFromString(def.PortfolioShare.String())
-	if err != nil {
-		return decimal.Decimal{}, fmt.Errorf("books: strategy %q: portfolio_share %q: %w", def.Name, def.PortfolioShare, err)
-	}
-	return d, nil
-}
-
-// targetOf is share × value, in whole cents, rounded down.
-func targetOf(def config.StrategyDef, value money.Money) (money.Money, error) {
-	sh, err := share(def)
-	if err != nil {
-		return money.Money{}, err
-	}
-	return money.FromDecimal(value.Decimal().Mul(sh).Truncate(money.CentPlaces)), nil
-}
-
-func minMoney(a, b money.Money) money.Money {
-	if a.Cmp(b) < 0 {
-		return a
-	}
-	return b
-}
 
 func inTx(ctx context.Context, s *store.Store, f func(tx *sql.Tx) error) error {
 	tx, err := s.Writer().BeginTx(ctx, nil)
@@ -114,31 +94,109 @@ func inTx(ctx context.Context, s *store.Store, f func(tx *sql.Tx) error) error {
 	return nil
 }
 
-// Funded is one strategy's starting cash.
-type Funded struct {
-	Strategy string
-	// Target is portfolio_share × the account's value.
-	Target money.Money
-	// Amount is what the unassigned book could give: Target, or less when
-	// the unassigned cash was short.
+// Given is the capital a strategy has been given so far.
+type Given struct {
 	Amount money.Money
+	// Funded is false for a strategy that has never been given its capital.
+	Funded bool
 }
 
-// StartingCash gives each strategy in file that has never had its starting
-// cash set its starting cash: portfolio_share × value (the account's value
-// at the run's close), moved from the unassigned book's cash, or as much of
-// it as the unassigned book has. It is set once per strategy, so a strategy
-// added to the file later gets its own at the next run; a later change to
-// portfolio_share moves cash only through Rebalance. It does nothing before
-// any holdings or cash have been recorded, or when value is not positive.
-func StartingCash(ctx context.Context, s *store.Store, file *config.Strategy, value money.Money, at time.Time) ([]Funded, error) {
-	if !value.IsPositive() {
-		return nil, nil
+// ReadGiven returns the capital each of file's strategies has been given so
+// far, by name: the newest books.<strategy>.capital record. A strategy funded
+// before capital existed (v2.3.0) counts its starting cash plus each later
+// rebalance move of its cash.
+func ReadGiven(ctx context.Context, q Querier, file *config.Strategy) (map[string]Given, error) {
+	out := make(map[string]Given, len(file.Strategies))
+	for _, def := range file.Strategies {
+		g, err := givenTo(ctx, q, def.Name)
+		if err != nil {
+			return nil, err
+		}
+		out[def.Name] = g
 	}
+	return out, nil
+}
+
+func givenTo(ctx context.Context, q Querier, strategy string) (Given, error) {
+	rows, err := q.QueryContext(ctx, `SELECT setting, coalesce(old_value, ''), coalesce(new_value, '') FROM settings_changes
+		WHERE setting IN (?, ?, ?) ORDER BY id`,
+		Setting{Strategy: strategy, Kind: KindCapital}.Name(), Setting{Strategy: strategy, Kind: KindStartingCash}.Name(),
+		Setting{Strategy: strategy, Kind: KindCash}.Name())
+	if err != nil {
+		return Given{}, fmt.Errorf("books: reading %s's capital: %w", strategy, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var g Given
+	parse := func(name, text string) (money.Money, error) {
+		if text == "" {
+			return money.Money{}, nil
+		}
+		m, err := money.ParseMoney(text)
+		if err != nil {
+			return money.Money{}, fmt.Errorf("books: reading %s: %w", name, err)
+		}
+		return m, nil
+	}
+	for rows.Next() {
+		var name, oldV, newV string
+		if err := rows.Scan(&name, &oldV, &newV); err != nil {
+			return Given{}, fmt.Errorf("books: reading %s's capital: %w", strategy, err)
+		}
+		set, _ := ParseSetting(name)
+		after, err := parse(name, newV)
+		if err != nil {
+			return Given{}, err
+		}
+		switch set.Kind {
+		case KindCapital:
+			g = Given{Amount: after, Funded: true}
+		case KindStartingCash: // a short v2.3.0 funding may have given nothing
+			g = Given{Amount: after, Funded: after.IsPositive()}
+		case KindCash:
+			before, err := parse(name, oldV)
+			if err != nil {
+				return Given{}, err
+			}
+			g.Amount = g.Amount.Add(after.Sub(before))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Given{}, fmt.Errorf("books: reading %s's capital: %w", strategy, err)
+	}
+	return g, nil
+}
+
+// Funded is one strategy's first funding at an after-close run.
+type Funded struct {
+	Strategy string
+	// Capital is the strategy's capital in the strategy file.
+	Capital money.Money
+	// Moved is true when the capital moved from the unassigned book. It is
+	// false when the unassigned cash, Spare, was short of it: nothing moved.
+	Moved bool
+	Spare money.Money
+}
+
+// FundNew gives each strategy in file that has never been given its capital
+// its whole capital from the unassigned book's cash, in the file's order. A
+// strategy whose capital the unassigned cash cannot cover in full gets
+// nothing, is listed with Moved false, and is tried again at the next call.
+// It does nothing before any holdings or cash have been recorded. A strategy
+// already funded keeps what it has: a later change to its capital moves cash
+// only through Plan and Fund (sherwood fund-books).
+func FundNew(ctx context.Context, s *store.Store, file *config.Strategy, at time.Time) ([]Funded, error) {
 	var out []Funded
 	err := inTx(ctx, s, func(tx *sql.Tx) error {
-		if _, err := holdings.CurrentBooks(ctx, tx); err != nil {
+		b, err := holdings.CurrentBooks(ctx, tx)
+		if err != nil {
 			return err // ErrNone: nothing recorded yet
+		}
+		if !b.HasCash {
+			return nil
+		}
+		given, err := ReadGiven(ctx, tx, file)
+		if err != nil {
+			return err
 		}
 		bk, err := holdings.ReadBook(ctx, tx)
 		if err != nil {
@@ -146,29 +204,20 @@ func StartingCash(ctx context.Context, s *store.Store, file *config.Strategy, va
 		}
 		moved := false
 		for _, def := range file.Strategies {
-			name := Setting{Strategy: def.Name, Kind: KindStartingCash}.Name()
-			var n int
-			if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM settings_changes WHERE setting = ?`, name).Scan(&n); err != nil {
-				return fmt.Errorf("books: reading %s: %w", name, err)
-			}
-			if n > 0 {
+			if given[def.Name].Funded {
 				continue
 			}
-			target, err := targetOf(def, value)
-			if err != nil {
+			f := Funded{Strategy: def.Name, Capital: def.Capital, Spare: bk.Books().CashOf(holdings.Unassigned)}
+			if f.Spare.Cmp(def.Capital) < 0 {
+				out = append(out, f)
+				continue
+			}
+			if err := bk.MoveCash(holdings.Unassigned, def.Name, def.Capital); err != nil {
 				return err
 			}
-			f := Funded{Strategy: def.Name, Target: target}
-			if spare := bk.Books().CashOf(holdings.Unassigned); spare.IsPositive() {
-				f.Amount = minMoney(target, spare)
-			}
-			if f.Amount.IsPositive() {
-				if err := bk.MoveCash(holdings.Unassigned, def.Name, f.Amount); err != nil {
-					return err
-				}
-				moved = true
-			}
-			if err := limits.RecordChange(ctx, tx, at, name, "", f.Amount.String(), limits.NAS); err != nil {
+			f.Moved, moved = true, true
+			if err := limits.RecordChange(ctx, tx, at, Setting{Strategy: def.Name, Kind: KindCapital}.Name(), "",
+				def.Capital.String(), limits.NAS); err != nil {
 				return err
 			}
 			out = append(out, f)
@@ -244,94 +293,79 @@ func Assign(ctx context.Context, s *store.Store, file *config.Strategy, symbol, 
 	return a, nil
 }
 
-// Move is one strategy's line of a rebalance.
+// Move is one strategy's line of fund-books.
 type Move struct {
 	Strategy string
-	// Value is the book's value now (cash plus holdings at the latest
-	// closes) and Target its portfolio_share of the account's value.
-	Value, Target money.Money
+	// Capital is the strategy's capital in the file; Given is the capital
+	// it has been given so far, and GivenAfter what it will have been given
+	// after the move.
+	Capital, Given, GivenAfter money.Money
 	// Before and After are the book's cash around the move. After is less
 	// than Before when cash goes back to the unassigned book.
 	Before, After money.Money
-	// Short is what the move could not cover: the unassigned cash ran out,
-	// or the book's value over its target is in shares, not cash.
+	// Short is what the move could not cover: the unassigned cash was short
+	// of a whole raise (nothing moves), or the capital to give back is held
+	// in shares, not cash.
 	Short money.Money
 }
 
 // Moved reports whether the move changes the book's cash.
 func (m Move) Moved() bool { return !m.Before.Equal(m.After) }
 
-// Plan works out the rebalance of b to file's portfolio shares at closes,
-// without changing anything. Books over their target give back cash first,
-// as much as they hold, then books under it take cash from the unassigned
-// book in the file's order, as far as it goes. It refuses (ErrUnvalued) an
-// account it cannot value.
-func Plan(b holdings.Books, file *config.Strategy, closes map[string]money.Price) ([]Move, money.Money, error) {
+// Plan works out fund-books without changing anything: for each strategy in
+// file, the difference between its capital and the capital it has been given
+// so far (given, from ReadGiven). Gains and losses stay in the book: only
+// capital moves. Books whose capital went down give cash back first, as far
+// as their cash goes; then books whose capital went up, or that were never
+// funded, take the whole difference from the unassigned book in the file's
+// order, or nothing when the unassigned cash is short of it.
+func Plan(b holdings.Books, file *config.Strategy, given map[string]Given) ([]Move, error) {
 	if !b.HasCash {
-		return nil, money.Money{}, fmt.Errorf("%w: no cash reading has been recorded", ErrUnvalued)
-	}
-	var unpriced []string
-	valueOf := func(hs []holdings.Holding) money.Money {
-		var v money.Money
-		for _, h := range hs {
-			c, ok := closes[h.Symbol]
-			if !ok {
-				unpriced = append(unpriced, h.Symbol)
-				continue
-			}
-			v = v.Add(h.Value(c))
-		}
-		return v
-	}
-	total := b.Cash.Amount.Add(valueOf(b.Set.Holdings))
-	if len(unpriced) > 0 {
-		return nil, money.Money{}, fmt.Errorf("%w: no checked close for %s", ErrUnvalued, strings.Join(unpriced, ", "))
+		return nil, ErrNoCash
 	}
 	spare := b.CashOf(holdings.Unassigned)
 	moves := make([]Move, len(file.Strategies))
 	for i, def := range file.Strategies {
-		target, err := targetOf(def, total)
-		if err != nil {
-			return nil, money.Money{}, err
-		}
 		cash := b.CashOf(def.Name)
-		moves[i] = Move{Strategy: def.Name, Value: cash.Add(valueOf(b.Holdings(def.Name))), Target: target,
-			Before: cash, After: cash}
+		g := given[def.Name].Amount
+		moves[i] = Move{Strategy: def.Name, Capital: def.Capital, Given: g, GivenAfter: g, Before: cash, After: cash}
 	}
 	for i := range moves { // give back first
 		m := &moves[i]
-		over := m.Value.Sub(m.Target)
+		over := m.Given.Sub(m.Capital)
 		if !over.IsPositive() {
 			continue
 		}
 		back := money.Money{}
 		if m.Before.IsPositive() {
-			back = minMoney(over, m.Before)
+			back = over
+			if m.Before.Cmp(over) < 0 {
+				back = m.Before
+			}
 		}
-		m.After, m.Short = m.Before.Sub(back), over.Sub(back)
+		m.After, m.GivenAfter, m.Short = m.Before.Sub(back), m.Given.Sub(back), over.Sub(back)
 		spare = spare.Add(back)
 	}
-	for i := range moves { // then take, in the file's order
+	for i := range moves { // then take, in the file's order, all or nothing
 		m := &moves[i]
-		under := m.Target.Sub(m.Value)
+		under := m.Capital.Sub(m.Given)
 		if !under.IsPositive() {
 			continue
 		}
-		take := money.Money{}
-		if spare.IsPositive() {
-			take = minMoney(under, spare)
+		if spare.Cmp(under) < 0 {
+			m.Short = under
+			continue
 		}
-		m.After, m.Short = m.Before.Add(take), under.Sub(take)
-		spare = spare.Sub(take)
+		m.After, m.GivenAfter = m.Before.Add(under), m.Capital
+		spare = spare.Sub(under)
 	}
-	return moves, total, nil
+	return moves, nil
 }
 
-// Rebalance makes the moves Plan gives now, which must equal want (the plan
-// you were shown; ErrChanged otherwise), and records each book's new cash in
-// the settings history.
-func Rebalance(ctx context.Context, s *store.Store, file *config.Strategy, closes map[string]money.Price,
-	want []Move, at time.Time) error {
+// Fund makes the moves Plan gives now, which must equal want (the plan you
+// were shown; ErrChanged otherwise), and records each moved strategy's
+// capital given in the settings history.
+func Fund(ctx context.Context, s *store.Store, file *config.Strategy, want []Move, at time.Time) error {
 	return inTx(ctx, s, func(tx *sql.Tx) error {
 		bk, err := holdings.ReadBook(ctx, tx)
 		if err != nil {
@@ -341,12 +375,16 @@ func Rebalance(ctx context.Context, s *store.Store, file *config.Strategy, close
 		if err != nil {
 			return err
 		}
-		moves, _, err := Plan(b, file, closes)
+		given, err := ReadGiven(ctx, tx, file)
+		if err != nil {
+			return err
+		}
+		moves, err := Plan(b, file, given)
 		if err != nil {
 			return err
 		}
 		if !slices.EqualFunc(moves, want, func(x, y Move) bool {
-			return x.Strategy == y.Strategy && x.Before.Equal(y.Before) && x.After.Equal(y.After)
+			return x.Strategy == y.Strategy && x.Before.Equal(y.Before) && x.After.Equal(y.After) && x.Given.Equal(y.Given)
 		}) {
 			return ErrChanged
 		}
@@ -374,11 +412,16 @@ func Rebalance(ctx context.Context, s *store.Store, file *config.Strategy, close
 			return err
 		}
 		for _, m := range moves {
-			if m.Moved() {
-				if err := limits.RecordChange(ctx, tx, at, Setting{Strategy: m.Strategy, Kind: KindCash}.Name(),
-					m.Before.String(), m.After.String(), limits.NAS); err != nil {
-					return err
-				}
+			if !m.Moved() {
+				continue
+			}
+			before := ""
+			if given[m.Strategy].Funded {
+				before = m.Given.String()
+			}
+			if err := limits.RecordChange(ctx, tx, at, Setting{Strategy: m.Strategy, Kind: KindCapital}.Name(),
+				before, m.GivenAfter.String(), limits.NAS); err != nil {
+				return err
 			}
 		}
 		return nil

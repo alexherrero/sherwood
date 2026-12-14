@@ -29,8 +29,10 @@ type StrategySpec struct {
 	// Words is the limit in a few plain words.
 	Words string
 	Kind  Kind
-	get   func(config.StrategyLimits) string
-	set   func(*config.StrategyLimits, string)
+	// Optional is true for a limit that may be unset (no limit).
+	Optional bool
+	get      func(config.StrategyLimits) string
+	set      func(*config.StrategyLimits, string)
 }
 
 var strategySpecs = []StrategySpec{
@@ -49,6 +51,24 @@ var strategySpecs = []StrategySpec{
 	{Key: "max_loss_from_peak", Words: "Pauses after a fall from its peak of", Kind: ShareBelowOne,
 		get: func(l config.StrategyLimits) string { return decimalText(l.MaxLossFromPeak) },
 		set: func(l *config.StrategyLimits, v string) { l.MaxLossFromPeak = config.MustDecimal(v) }},
+	{Key: "daily_loss_limit", Words: "Stops for a day after losing", Kind: Amount,
+		get: func(l config.StrategyLimits) string { return l.DailyLossLimit.String() },
+		set: func(l *config.StrategyLimits, v string) { l.DailyLossLimit = money.MustParseMoney(v) }},
+	{Key: "max_sector_share", Words: "Largest share of its book in one sector", Kind: Share, Optional: true,
+		get: func(l config.StrategyLimits) string {
+			if l.MaxSectorShare == nil {
+				return ""
+			}
+			return decimalText(*l.MaxSectorShare)
+		},
+		set: func(l *config.StrategyLimits, v string) {
+			if v == "" {
+				l.MaxSectorShare = nil
+				return
+			}
+			d := config.MustDecimal(v)
+			l.MaxSectorShare = &d
+		}},
 }
 
 // StrategySpecs returns a strategy's tightenable limits, in the order
@@ -70,7 +90,7 @@ func (s StrategySpec) Value(l config.StrategyLimits) string { return s.get(l) }
 
 // spec is s as a Spec, to parse and compare values.
 func (s StrategySpec) spec(setting string) Spec {
-	return Spec{Name: Name(setting), Words: s.Words, Kind: s.Kind}
+	return Spec{Name: Name(setting), Words: s.Words, Kind: s.Kind, Optional: s.Optional}
 }
 
 // StrategySetting is the settings_changes name of strategy's limit key.
@@ -102,7 +122,8 @@ type StrategyApplied struct {
 
 // fromTop names the top-level limits that are each strategy's default, by
 // the strategy limit they stand for.
-var fromTop = map[Name]string{OrderValue: "max_order_value", StockShare: "max_stock_share", OrdersPerDay: "max_orders_per_day"}
+var fromTop = map[Name]string{OrderValue: "max_order_value", StockShare: "max_stock_share", OrdersPerDay: "max_orders_per_day",
+	DailyLoss: "daily_loss_limit", SectorShare: "max_sector_share"}
 
 // ReadStrategies returns each strategy's limits in force, by name. A
 // strategy's limits start from the strategy file: its own, and the
@@ -194,6 +215,22 @@ func StrategiesInForce(ctx context.Context, q Querier, s *config.Strategy) (map[
 		out[name] = sa.Limits
 	}
 	return out, nil
+}
+
+// WatchNeedsSector reports whether a stock added to the watchlist needs a
+// sector: whether a strategy that includes the watchlist has a sector limit
+// in force.
+func WatchNeedsSector(ctx context.Context, q Querier, s *config.Strategy) (bool, error) {
+	in, err := StrategiesInForce(ctx, q, s)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range s.Strategies {
+		if d.IncludeWatchlist && in[d.Name].MaxSectorShare != nil {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // TightenStrategy records a tightening of one of strategy's limits from the

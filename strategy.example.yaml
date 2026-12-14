@@ -6,23 +6,27 @@
 # never committed (it is in .gitignore).
 #
 # Sherwood refuses to start if this file fails validation or if any limit is
-# missing. Shares are fractions of the whole portfolio, so 0.10 means 10%.
-# Amounts are dollars with at most two decimal places.
+# missing. Shares are fractions of the whole, so 0.10 means 10%. Amounts are
+# dollars with at most two decimal places.
+#
+# Every limit is measured against each strategy's own book: its shares and
+# cash. Stocks and cash in the account that no strategy owns (the unassigned
+# book, such as stocks you manage by hand) never count toward a limit.
 
 version: 1
 
 # The risk check's limits. The code has no defaults: every limit must be set
 # here, except max_sector_share, which may be left out to turn the sector
 # limit off, and max_loss_from_peak, which may be left out when every
-# strategy sets its own. The first four are each strategy's limits, checked
+# strategy sets its own. The first six are each strategy's limits, checked
 # against its own book, unless the strategy sets its own under its limits.
 limits:
   max_stock_share: 0.10            # largest share of a strategy's book in one stock
   max_order_value: "100.00"        # largest value of a single order
   max_orders_per_day: 3            # most orders one strategy sends in one trading day
   max_loss_from_peak: 0.15         # a strategy pauses after its book falls this far below its highest value
-  daily_loss_limit: "50.00"        # the portfolio's loss since the previous close that stops all trading for the day
-  max_sector_share: 0.30           # optional: largest share of the portfolio in one sector
+  daily_loss_limit: "50.00"        # a strategy's loss over one trading day that stops its trading for the next session
+  max_sector_share: 0.30           # optional: largest share of a strategy's book in one sector
   max_limit_distance: 0.05         # how far a buy's limit price may be from the last close
   buy_limit_margin: 0.01           # buy limit price is this far above the previous close
   fractional_shares: false         # trade fractional share counts
@@ -39,24 +43,28 @@ watchlist:
   - MSFT
   - KO
 
-# Each stock's sector, for the sector limit. When max_sector_share is set,
-# every stock on the watchlist and in a strategy needs a sector here, or
-# sherwood refuses to start, and a stock can be added from the Feed view
-# only if it has one. Name sectors however you like, but spell each one the
+# Each stock's sector, for the sector limit. Every stock of a strategy with a
+# max_sector_share (its own or the top level's) needs a sector here, and the
+# watchlist's too when that strategy has include_watchlist, or sherwood
+# refuses to start; then a stock can be added from the Feed view only if it
+# has one. Name sectors however you like, but spell each one the
 # same way every time. Leave this section out when there is no sector limit.
 sectors:
   AAPL: technology
   MSFT: technology
   KO: consumer-staples
 
-# Each strategy is a named set of rules, the stocks it may trade, its share of
-# the portfolio and its own limits. The shares must add up to no more than 1,
-# and a file holds at most 10 strategies. Each strategy sets max_holdings (at
-# most 50) and may set its own max_order_value, max_stock_share,
-# max_orders_per_day and max_loss_from_peak in place of the top-level ones.
+# Each strategy is a named set of rules, the stocks it may trade, its capital
+# and its own limits. A file holds at most 10 strategies. capital is the
+# dollars the strategy starts with: the first after-close run with that much
+# cash in the unassigned book moves it there, whole or not at all.
+# "sherwood fund-books" moves the difference after you change it. Each
+# strategy sets max_holdings (at most 50) and may set its own
+# max_order_value, max_stock_share, max_orders_per_day, max_loss_from_peak,
+# daily_loss_limit and max_sector_share in place of the top-level ones.
 strategies:
   - name: example-trend
-    portfolio_share: 0.40
+    capital: "1000.00"             # the dollars this strategy starts with
     stocks: [AAPL, MSFT]
     limits:
       max_holdings: 10             # most stocks this strategy holds at once, at most 50
@@ -73,12 +81,13 @@ strategies:
           amount: "100.00"
 
   - name: example-pullback
-    portfolio_share: 0.30
+    capital: "500.00"
     stocks: [KO]
     limits:
       max_holdings: 5
       max_order_value: "50.00"     # optional: this strategy's own limit in place of the top-level one
       max_loss_from_peak: 0.10
+      daily_loss_limit: "20.00"    # optional: this strategy stops for a session after losing this in one trading day
     # optional: also run these rules over the watchlist in force, including
     # stocks added from the Feed view. Left out, it means false.
     include_watchlist: true

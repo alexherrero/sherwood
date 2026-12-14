@@ -99,7 +99,7 @@ type Snapshot struct {
 	// limits are in Books.
 	Limits config.Limits
 	// Sectors gives each stock's sector, from the strategy file. It is read
-	// only when Limits.MaxSectorShare is set.
+	// only for a strategy whose sector limit is set.
 	Sectors map[string]string
 	// Watchlist is the watchlist in force: the strategy file's, plus the
 	// stocks added from the phone app (limits.Watchlist).
@@ -114,12 +114,12 @@ type Snapshot struct {
 	// NewBooks). A buy or an ordinary sell whose strategy has no book here is
 	// refused.
 	Books map[string]Book
-	// Value is the portfolio's value now: cash plus holdings.
-	Value money.Money
-	// PreviousCloseValue is the portfolio's value at the previous close.
-	PreviousCloseValue money.Money
 	// LastCloses is each stock's last checked close.
 	LastCloses map[string]money.Price
+	// PriorCloses is each stock's checked close on the trading day before
+	// LastCloses' day. A strategy's daily loss is its shares' fall from
+	// these closes to LastCloses.
+	PriorCloses map[string]money.Price
 	// DayOrders are the session's other orders; see DayOrder.
 	DayOrders []DayOrder
 
@@ -174,7 +174,7 @@ const (
 	CheckOrderCount  = "Orders in one day"
 	CheckDailyLoss   = "Daily loss limit"
 	CheckHoldings    = "Number of holdings"
-	CheckSectorShare = "One sector's share of the portfolio"
+	CheckSectorShare = "One sector's share of the strategy's book"
 	CheckCash        = "Cash only"
 	CheckWatchlist   = "On the watchlist or held"
 	CheckLimitPrice  = "Limit price near the last close"

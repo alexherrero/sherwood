@@ -62,7 +62,7 @@ sectors:
   EEE: sector-c
 strategies:
   - name: test-breakout
-    portfolio_share: 0.50
+    capital: "500.00"
     stocks: [AAA, BBB, DDD, EEE]
     limits:
       max_holdings: 20
@@ -163,9 +163,13 @@ func newHarnessFor(t *testing.T, strategy *config.Strategy,
 	}
 	f := &prices.Fetcher{Primary: primary, Check: check, Clock: h.clock, Calendar: clock.NYSE(), Store: s,
 		Log: log, HistoryDays: 10}
-	if _, err := f.FetchDay(ctx, date(t, signalDate), prices.Stocks{Held: []string{"BBB", "DDD", "EEE"},
-		Watched: []string{"AAA", "BBB", "DDD", "EEE"}}, config.MustDecimal("0.02")); err != nil {
-		t.Fatal(err)
+	// The day before is checked too: each strategy's daily loss is measured
+	// from its closes.
+	for _, d := range []string{history[len(history)-2], signalDate} {
+		if _, err := f.FetchDay(ctx, date(t, d), prices.Stocks{Held: []string{"BBB", "DDD", "EEE"},
+			Watched: []string{"AAA", "BBB", "DDD", "EEE"}}, config.MustDecimal("0.02")); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	held := []holdings.Holding{
@@ -577,6 +581,34 @@ func TestATighteningFromThePhoneAppliesAtProposal(t *testing.T) {
 	}
 	if !strings.Contains(list[2].Verdict, "Refused: "+risk.CheckOrderValue) {
 		t.Errorf("the buy's verdict is %q, want refused on order value", list[2].Verdict)
+	}
+}
+
+// TestAStrategysDailyLossStopsItsOrders is task 013's wiring check: the
+// strategy's shares lost 35.00 from the day before (BBB 100.00 to 89.00 on
+// 3, EEE 10.00 to 9.50 on 4), so with its daily loss limit tightened to
+// 35.00 its buy and its ordinary sell are blocked; the protective sell still
+// goes.
+func TestAStrategysDailyLossStopsItsOrders(t *testing.T) {
+	h := newHarness(t)
+	if _, err := limits.TightenStrategy(context.Background(), h.store, h.strategy, h.clock.Now(), "test-breakout",
+		"daily_loss_limit", "35.00"); err != nil {
+		t.Fatal(err)
+	}
+	h.propose(t, h.day)
+	want := []string{
+		sessionDate + " BBB stop_sell stop approved 3 90.00",
+		sessionDate + " EEE sell sell_at_open blocked 4 -",
+		sessionDate + " AAA buy day_limit_buy blocked 9 11.11",
+	}
+	list := h.orders(t)
+	if got := orderText(list); !reflect.DeepEqual(got, want) {
+		t.Fatalf("orders:\n got %q\nwant %q", got, want)
+	}
+	for _, o := range list[1:] {
+		if !strings.Contains(o.Verdict, "Refused: "+risk.CheckDailyLoss+". test-breakout's shares lost $35.00 over the last trading day") {
+			t.Errorf("%s's verdict is %q, want refused on the daily loss", o.Symbol, o.Verdict)
+		}
 	}
 }
 

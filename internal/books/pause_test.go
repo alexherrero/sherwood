@@ -18,7 +18,7 @@ import (
 // pauseFile has steady, which pauses after a 20% fall, and swing, which
 // inherits the top level's 50%.
 func pauseFile() *config.Strategy {
-	f := file("0.5", "0.5")
+	f := file("500.00", "500.00")
 	f.Hash = "made-up-hash"
 	f.Strategies[0].Limits = config.StrategyLimits{MaxLossFromPeak: config.MustDecimal("0.20"), Own: []string{"max_loss_from_peak"}}
 	f.Strategies[1].Limits = config.StrategyLimits{MaxLossFromPeak: config.MustDecimal("0.50")}

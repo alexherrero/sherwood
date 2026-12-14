@@ -25,7 +25,9 @@ type Config struct {
 	Strategy *config.Strategy
 	// Bars are each stock's daily bars, oldest first, keyed by symbol.
 	Bars map[string][]prices.Bar
-	// Capital is the starting capital the strategies' shares are taken of.
+	// Capital, when above zero, is every strategy's starting capital in place
+	// of its own capital in the strategy file. Zero gives each strategy its
+	// own.
 	Capital money.Money
 	// From and To bound the dates traded, both inclusive, read as Eastern
 	// dates. The zero time leaves that end open. Bars before From are still
@@ -62,9 +64,10 @@ type Trade struct {
 
 // Result is one strategy's back-test.
 type Result struct {
-	Name           string
-	PortfolioShare string
-	Capital        money.Money
+	Name string
+	// Capital is the strategy's starting capital: its own from the strategy
+	// file, or Config.Capital when that is set.
+	Capital money.Money
 	// First and Last are the first and last trading dates replayed. Days is
 	// how many there were.
 	First, Last time.Time
@@ -85,8 +88,10 @@ type Result struct {
 // Report is a back-test of every strategy in a strategy file.
 type Report struct {
 	StrategyHash string
-	Capital      money.Money
-	Results      []Result
+	// Capital is Config.Capital: every strategy's starting capital, or zero
+	// when each started with its own.
+	Capital money.Money
+	Results []Result
 }
 
 // Run back-tests every strategy in cfg.Strategy, in the file's order.
@@ -94,8 +99,8 @@ func Run(cfg Config) (*Report, error) {
 	if cfg.Strategy == nil {
 		return nil, fmt.Errorf("%w: no strategy file", ErrConfig)
 	}
-	if !cfg.Capital.IsPositive() {
-		return nil, fmt.Errorf("%w: starting capital must be above zero", ErrConfig)
+	if cfg.Capital.IsNegative() {
+		return nil, fmt.Errorf("%w: starting capital must not be below zero", ErrConfig)
 	}
 	if err := rules.Validate(cfg.Strategy); err != nil {
 		return nil, err
@@ -180,15 +185,17 @@ func runStrategy(cfg Config, def config.StrategyDef) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
-	share, err := decimal.NewFromString(def.PortfolioShare.String())
-	if err != nil {
-		return nil, fmt.Errorf("%w: portfolio_share %q", ErrConfig, def.PortfolioShare)
+	capital := def.Capital
+	if cfg.Capital.IsPositive() {
+		capital = cfg.Capital
+	}
+	if !capital.IsPositive() {
+		return nil, fmt.Errorf("%w: the strategy's capital must be above zero", ErrConfig)
 	}
 	margin, err := decimal.NewFromString(cfg.Strategy.Limits.BuyLimitMargin.String())
 	if err != nil {
 		return nil, fmt.Errorf("%w: buy_limit_margin %q", ErrConfig, cfg.Strategy.Limits.BuyLimitMargin)
 	}
-	capital := money.FromDecimal(cfg.Capital.Decimal().Mul(share).Truncate(money.CentPlaces))
 	s := &sim{
 		cfg:     cfg,
 		def:     def,
@@ -200,7 +207,7 @@ func runStrategy(cfg Config, def config.StrategyDef) (*Result, error) {
 		series:  map[string]*series{},
 		cash:    capital,
 		held:    map[string]*position{},
-		res:     &Result{Name: def.Name, PortfolioShare: def.PortfolioShare.String(), Capital: capital},
+		res:     &Result{Name: def.Name, Capital: capital},
 	}
 	s.symbols = slices.Compact(s.symbols)
 

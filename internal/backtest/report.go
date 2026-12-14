@@ -33,14 +33,18 @@ func (r *Report) Write(w io.Writer, trades bool) error {
 	p := func(format string, a ...any) { _, _ = fmt.Fprintf(bw, format+"\n", a...) }
 	p("Sherwood back-test")
 	p("Strategy file hash: %s", r.StrategyHash)
-	p("Starting capital: %s", r.Capital)
+	if r.Capital.IsPositive() {
+		p("Starting capital: %s for each strategy (-capital)", r.Capital)
+	} else {
+		p("Starting capital: each strategy's own capital in the strategy file")
+	}
 	p("Orders from one day's close are filled on the next trading day by the paper fill model.")
 	p("This replays past prices. It is not a forecast, and it is not financial advice.")
 	for _, res := range r.Results {
 		p("")
 		p("%s", res.Name)
 		p("  Trading days:     %s to %s (%d)", date(res.First), date(res.Last), res.Days)
-		p("  Capital:          %s (%s of the starting capital)", res.Capital, res.PortfolioShare)
+		p("  Capital:          %s", res.Capital)
 		p("  Final value:      %s", res.Final.RoundCents())
 		p("  Return:           %s", percent(res.Return))
 		p("  Max drawdown:     %s", percent(res.MaxDrawdown))
