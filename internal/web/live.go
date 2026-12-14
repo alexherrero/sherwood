@@ -30,6 +30,8 @@ var liveResults = map[string]pushResult{
 		Body: "The settings file names paper mode. Set mode: live in the settings file on the NAS and restart first."},
 	"short": {Class: "notice--warning", Title: "Live mode was not confirmed.",
 		Body: "The paper record is shorter than the strategy file's minimum paper period."},
+	"papermoney": {Class: "notice--warning", Title: "Live mode was not confirmed.",
+		Body: "The account's cash was deposited for paper trading. Import your real holdings and cash from the broker on the NAS first."},
 }
 
 // liveView is the live-mode gate as Settings and Today show it.
@@ -39,10 +41,10 @@ type liveView struct {
 	// On is true when the live adapter was built at start-up: real orders
 	// are sent.
 	On bool
-	// Restart is true when all three hold now but sherwood started before
+	// Restart is true when all four hold now but sherwood started before
 	// they did, so a restart turns live trading on.
 	Restart bool
-	// Reasons say which of the three do not hold.
+	// Reasons say which of the four do not hold.
 	Reasons []string
 	// Confirmed is when live mode was confirmed, or "".
 	Confirmed string
@@ -51,8 +53,11 @@ type liveView struct {
 	PaperWeeks int
 	MinWeeks   int
 	PaperMet   bool
+	// PaperMoney is true while a paper deposit is newer than every reading
+	// from the broker.
+	PaperMoney bool
 	// CanConfirm is true when the confirmation form is shown: live mode,
-	// not yet confirmed and the paper record long enough.
+	// not yet confirmed, the paper record long enough and no paper money.
 	CanConfirm bool
 }
 
@@ -69,7 +74,8 @@ func (s *Server) loadLive(ctx context.Context, q limits.Querier) (liveView, erro
 		PaperWeeks: g.PaperWeeks,
 		MinWeeks:   g.MinWeeks,
 		PaperMet:   g.PaperMet,
-		CanConfirm: g.Live && !g.Confirmed && g.PaperMet,
+		PaperMoney: g.PaperMoney,
+		CanConfirm: g.Live && !g.Confirmed && g.PaperMet && !g.PaperMoney,
 	}
 	if v.Live && !v.On {
 		v.Restart = g.Open()
@@ -105,6 +111,8 @@ func (s *Server) confirmLive(w http.ResponseWriter, r *http.Request) {
 		backToLive(w, r, "paper")
 	case errors.Is(err, limits.ErrPaperShort):
 		backToLive(w, r, "short")
+	case errors.Is(err, limits.ErrPaperMoney):
+		backToLive(w, r, "papermoney")
 	default:
 		refuse(w, r, "the handler failed", http.StatusInternalServerError,
 			"The confirmation could not be recorded, so nothing changed. Try again.")

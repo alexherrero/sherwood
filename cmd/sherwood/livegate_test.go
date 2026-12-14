@@ -140,7 +140,7 @@ func TestWithoutAllThreeNoLiveAdapterIsBuiltAndNoOrderJobRuns(t *testing.T) {
 			if ran := h.ranAt(t, 9, 46); len(ran) != 0 {
 				t.Errorf("jobs ran: %q, want none", ran)
 			}
-			if !strings.Contains(h.out.String(), "orders are not sent") || !strings.Contains(h.out.String(), "live trading is off until all three hold") {
+			if !strings.Contains(h.out.String(), "orders are not sent") || !strings.Contains(h.out.String(), "live trading is off until all four hold") {
 				t.Errorf("the log does not say why:\n%s", h.out.String())
 			}
 			if h.fake.Count(brokertest.Place)+h.fake.Count(brokertest.Account)+h.fake.Count(brokertest.OpenOrders) != 0 {

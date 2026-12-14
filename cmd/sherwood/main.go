@@ -179,6 +179,8 @@ func run(ctx context.Context, e env) (err error) {
 			return runAssignHolding(ctx, e, e.args[1:])
 		case fundCommand:
 			return runFundBooks(ctx, e, e.args[1:])
+		case paperDepositCommand:
+			return runPaperDeposit(ctx, e, e.args[1:])
 		case retiredRebalanceCommand:
 			return fmt.Errorf("%w: %s is now %s, which moves only the difference between each strategy's capital "+
 				"in the strategy file and the capital it has been given, so gains and losses stay in the book", errBooks,

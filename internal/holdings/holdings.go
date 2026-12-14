@@ -24,8 +24,8 @@ const Limit = config.MaxStrategies * config.MaxHoldings
 // Source says where a snapshot's figures came from.
 type Source string
 
-// The sources a snapshot may have. The SQL CHECK in migration 0003 allows
-// exactly these.
+// The sources a snapshot may have. The SQL CHECKs in migrations 0010 and
+// 0014 allow exactly these.
 const (
 	// SourceImport is the read-only import from the broker.
 	SourceImport Source = "import"
@@ -34,10 +34,14 @@ const (
 	// SourceReconcile is the broker's figures taken as the record after a
 	// reviewed reconciliation difference.
 	SourceReconcile Source = "reconcile"
+	// SourcePaper is cash deposited for paper trading by paper-deposit, with
+	// the holdings carried over unchanged. It is never real money: the
+	// live-mode gate stays shut until a broker import comes after it.
+	SourcePaper Source = "paper"
 )
 
 func (s Source) valid() bool {
-	return s == SourceImport || s == SourceFills || s == SourceReconcile
+	return s == SourceImport || s == SourceFills || s == SourceReconcile || s == SourcePaper
 }
 
 var (

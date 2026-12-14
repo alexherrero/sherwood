@@ -77,8 +77,9 @@ type trading struct {
 // In paper mode the adapter is the paper broker. In live mode it is the live
 // adapter newLive builds, and the 15-minute checks are registered too, but
 // only when the live-mode gate is open (limits.ReadGate): the settings file
-// names live mode, you have confirmed live mode in the app, and the paper
-// record is at least min_paper_weeks long. Until all three hold, it builds no
+// names live mode, you have confirmed live mode in the app, the paper
+// record is at least min_paper_weeks long, and no paper deposit is newer than
+// the newest broker reading. Until all four hold, it builds no
 // adapter, registers no job that reaches the broker, logs why, and returns
 // nothing: no order is sent.
 func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mode config.Mode, strategy *config.Strategy,
@@ -101,7 +102,7 @@ func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mod
 		}
 		if !g.Open() {
 			logger.Warn("orders are not sent", "mode", string(mode),
-				"reason", "live trading is off until all three hold: "+strings.Join(g.Reasons(), " "))
+				"reason", "live trading is off until all four hold: "+strings.Join(g.Reasons(), " "))
 			return tr, nil
 		}
 		if newLive == nil {
