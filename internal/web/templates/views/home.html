@@ -8,7 +8,7 @@
 {{- else if .Gate.Restart -}}
 <p>Live mode is confirmed, but live trading is not on yet: restart sherwood on the NAS to start it. Until then nothing is sent to the broker.</p>
 {{- else -}}
-<p>Live trading is off: nothing is sent to the broker until all three of the live-mode conditions hold.{{range .Gate.Reasons}} {{.}}{{end}} <a href="/settings#live">Open Settings</a></p>
+<p>Live trading is off: nothing is sent to the broker until all four of the live-mode conditions hold.{{range .Gate.Reasons}} {{.}}{{end}} <a href="/settings#live">Open Settings</a></p>
 {{- end}}
 </section>
 {{- end}}

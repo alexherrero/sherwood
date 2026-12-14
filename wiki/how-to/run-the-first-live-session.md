@@ -59,10 +59,12 @@ Do this outside market hours, the evening or weekend before the first live day.
    ```
 
 3. Check the log with `docker logs sherwood`. You should see `sherwood started` with `"mode":"live"`, then a warning, `orders are not sent`, with the reasons. Live trading is still off, so nothing is sent yet.
-4. Open Home. The banner says "Live trading is off" and why. Open Settings and find the **Live mode** card. It lists the three conditions:
+4. Open Home. The banner says "Live trading is off" and why. Open Settings and find the **Live mode** card. It lists the conditions:
    - **The settings file names live mode:** Yes.
    - **Confirmed in the app:** No.
    - **Paper record long enough:** Yes, with the weeks so far.
+
+   If you paper traded with `paper-deposit`, it also says the account's cash was deposited for paper trading. Log in to the broker and import your real holdings and cash first, as in [Log in to the broker on the NAS](log-in-to-the-broker-on-the-nas).
 
 If the paper record isn't long enough yet, the card says so and shows no confirm button. Go back to paper mode and wait; weeks in live mode don't count.
 
@@ -85,7 +87,7 @@ Any other device sees the card but is refused with "Only an approval device can 
 2. The log now says `live trading is on`.
 3. Home's banner says "Live trading: orders you approve are placed with the broker and use real money." The Live mode card on Settings shows **On: real orders**.
 
-Sherwood reads the three conditions only when it starts, which is why the confirmation takes this second restart. From now on, these jobs run on every trading day: the reconciliation at 09:00, the send at 09:35, the two checks every 15 minutes during market hours, and a reconciliation at the end of the after-close run. The [runbook](../operational/runbook#the-live-jobs-and-the-15-minute-checks) describes each one.
+Sherwood reads the conditions only when it starts, which is why the confirmation takes this second restart. From now on, these jobs run on every trading day: the reconciliation at 09:00, the send at 09:35, the two checks every 15 minutes during market hours, and a reconciliation at the end of the after-close run. The [runbook](../operational/runbook#the-live-jobs-and-the-15-minute-checks) describes each one.
 
 ## 5. Watch the first live day
 

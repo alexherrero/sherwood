@@ -147,7 +147,7 @@ The checks below only make sure each field is present. Sherwood checks the keys 
 
 Whether orders go to the paper ledger or to the broker. Sherwood starts in `paper`. There is no default, so you choose the mode on purpose.
 
-`live` alone sends nothing. Orders go to the broker only when sherwood starts with all three of these: `mode: live`, live mode confirmed on Settings from an approval device, and a paper record at least [`min_paper_weeks`](#limits) long. A new strategy file or a change of mode ends the confirmation. [Run the first live session](../how-to/run-the-first-live-session) walks through it, and the [runbook](../operational/runbook#going-back-to-paper-mode) covers going back to paper.
+`live` alone sends nothing. Orders go to the broker only when sherwood starts with all four of these: `mode: live`, live mode confirmed on Settings from an approval device, a paper record at least [`min_paper_weeks`](#limits) long, and no [paper deposit](#strategy-books) newer than the newest import from the broker. A new strategy file or a change of mode ends the confirmation. [Run the first live session](../how-to/run-the-first-live-session) walks through it, and the [runbook](../operational/runbook#going-back-to-paper-mode) covers going back to paper.
 
 - `mode is missing; set it to "paper" or "live"`
 - `mode is "Paper", but it must be "paper" or "live"`
@@ -429,6 +429,21 @@ Type yes to make these moves:
 ```
 
 It refuses when no cash has been recorded and when the books change between the plan and your `yes`. Each move is recorded in Settings' recent changes, as `books.<strategy>.capital`. The old `rebalance-books` command is refused with a message naming `fund-books`.
+
+**Paper cash without a broker.** In paper mode you can deposit cash to trade with instead of importing your real account. `paper-deposit` adds the amount to the account's cash, keeps the holdings and every strategy's book as they are, and puts the new cash in the unassigned book. It prints what it will record and records it only when you type `yes`.
+
+```sh
+docker exec -it sherwood sherwood paper-deposit 10000.00
+```
+
+```text
+Paper deposit of 10000.00. The paper account's cash goes from 0.00 to 10000.00, and its 0 holdings stay as they are.
+The cash lands in the unassigned book; the after-close run or fund-books gives each strategy its capital from it.
+This is paper money. Live mode stays off until you import your real holdings and cash from the broker.
+Type yes to record it:
+```
+
+The reading is recorded with the source `paper`, and Portfolio says the figures were "deposited for paper trading". It refuses, and records nothing, in live mode, after anything has been imported from the broker, and for an amount that is not dollars above zero with at most two decimal places. The paper record's weeks start at the first deposit, as they would at a first import.
 
 ### `rules`
 

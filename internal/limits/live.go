@@ -12,11 +12,14 @@ import (
 )
 
 // The live-mode gate. Sherwood builds the broker adapter and sends real
-// orders only when all three of these hold when it starts:
+// orders only when all four of these hold when it starts:
 //
 //  1. The settings file names live mode.
 //  2. You have confirmed live mode in the app, from an approval device.
 //  3. The paper record is at least the strategy file's min_paper_weeks old.
+//  4. No paper deposit (`sherwood paper-deposit`) is newer than the newest
+//     reading taken from the broker, so the books never trade money that
+//     exists only on paper.
 //
 // Both the mode and the confirmation are rows in settings_changes, so the
 // history says when each changed and from where.
@@ -55,6 +58,9 @@ var (
 	ErrConfirmed = errors.New("limits: live mode is already confirmed")
 	// ErrPaperShort means the paper record is shorter than min_paper_weeks.
 	ErrPaperShort = errors.New("limits: the paper record is shorter than the minimum paper period")
+	// ErrPaperMoney means the account's cash includes a paper deposit that
+	// no broker import has replaced.
+	ErrPaperMoney = errors.New("limits: the account's cash includes paper money")
 )
 
 // week is one week of the paper record.
@@ -83,10 +89,13 @@ type Gate struct {
 	PaperWeeks int
 	MinWeeks   int
 	PaperMet   bool
+	// PaperMoney is true while a paper deposit is newer than every cash
+	// reading taken from the broker (an import or a reconciliation).
+	PaperMoney bool
 }
 
-// Open reports whether all three conditions hold.
-func (g Gate) Open() bool { return g.Live && g.Confirmed && g.PaperMet }
+// Open reports whether all four conditions hold.
+func (g Gate) Open() bool { return g.Live && g.Confirmed && g.PaperMet && !g.PaperMoney }
 
 // Reasons says, one sentence each, which conditions do not hold, or nothing
 // when the gate is open.
@@ -104,7 +113,26 @@ func (g Gate) Reasons() []string {
 	if !g.PaperMet {
 		out = append(out, g.paperReason())
 	}
+	if g.PaperMoney {
+		out = append(out, paperMoneyReason)
+	}
 	return out
+}
+
+// paperMoneyReason says why a paper deposit keeps the gate shut.
+const paperMoneyReason = "The account's cash was deposited for paper trading. Import your real holdings and cash from the broker before going live."
+
+// paperMoney reports whether a paper deposit is newer than every cash
+// reading taken from the broker.
+func paperMoney(ctx context.Context, q Querier) (bool, error) {
+	var paper, broker sql.NullInt64
+	err := q.QueryRowContext(ctx, `SELECT
+		(SELECT max(id) FROM cash_snapshots WHERE source = 'paper'),
+		(SELECT max(id) FROM cash_snapshots WHERE source IN ('import', 'reconcile'))`).Scan(&paper, &broker)
+	if err != nil {
+		return false, fmt.Errorf("limits: reading the paper deposits: %w", err)
+	}
+	return paper.Valid && (!broker.Valid || paper.Int64 > broker.Int64), nil
 }
 
 // paperReason says why the paper record is too short.
@@ -184,6 +212,9 @@ func ReadGate(ctx context.Context, q Querier, s *config.Strategy, mode config.Mo
 	if err != nil {
 		return Gate{}, err
 	}
+	if g.PaperMoney, err = paperMoney(ctx, q); err != nil {
+		return Gate{}, err
+	}
 	if started {
 		end := now
 		if mode == config.ModeLive {
@@ -257,6 +288,8 @@ func ConfirmLive(ctx context.Context, st *store.Store, s *config.Strategy, mode 
 			return ErrConfirmed
 		case !g.PaperMet:
 			return fmt.Errorf("%w: %s", ErrPaperShort, g.paperReason())
+		case g.PaperMoney:
+			return fmt.Errorf("%w: %s", ErrPaperMoney, paperMoneyReason)
 		}
 		id, err := insert(ctx, tx, at, LiveSetting, "", s.Hash, Phone)
 		if err != nil {

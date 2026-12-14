@@ -147,4 +147,13 @@ If you ever make a new key pair, every device has to turn notifications on again
 
 ## What's next
 
-Sherwood is now running in paper mode and you can reach it from your phone. To bring in your current holdings, follow [Log in to the broker on the NAS](log-in-to-the-broker-on-the-nas).
+Sherwood is now running in paper mode and you can reach it from your phone. Paper trading needs money to trade with, and there are two ways to give it some:
+
+- **Start from your real account.** Follow [Log in to the broker on the NAS](log-in-to-the-broker-on-the-nas) to bring in your current holdings and cash. You need this before live mode in any case.
+- **Paper trade without the broker.** Deposit paper cash on the NAS, without logging in:
+
+  ```sh
+  docker exec -it sherwood sherwood paper-deposit 10000.00
+  ```
+
+  It prints what it will record and asks you to type `yes`. The cash lands in the unassigned book, and the next after-close run gives each strategy its `capital` from it (or run `sherwood fund-books`). It works only in paper mode and only while nothing has been imported from the broker. Run it again to add more. Paper money never reaches live trading: live mode stays off until you import your real holdings and cash.

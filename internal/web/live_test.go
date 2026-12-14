@@ -88,7 +88,7 @@ func TestTheConfirmationNeedsTheTokenAndAnApprovalDevice(t *testing.T) {
 	}
 	// The running sherwood built no adapter, so a restart is needed.
 	wantIn(t, f.page("/settings?live=confirmed"), "Live mode is confirmed.", "Restart sherwood on the NAS to start live trading",
-		"All three hold.", "Live mode confirmed", "The mode recorded as live")
+		"All four hold.", "Live mode confirmed", "The mode recorded as live")
 	wantIn(t, f.page("/"), "Live mode is confirmed, but live trading is not on yet")
 	wantNotIn(t, f.page("/settings"), `action="/settings/live"`)
 
