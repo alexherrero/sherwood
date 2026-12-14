@@ -110,14 +110,14 @@ func (s *Server) feedIn(ctx context.Context, tx *sql.Tx, r *http.Request) (feedD
 	if err != nil {
 		return feedData{}, err
 	}
-	lim, err := limits.Effective(ctx, tx, s.strategy)
+	needs, err := limits.WatchNeedsSector(ctx, tx, s.strategy)
 	if err != nil {
 		return feedData{}, err
 	}
 	for _, c := range candidates {
 		v := itemView(c)
 		v.Watched = slices.Contains(watched, c.Symbol)
-		v.NeedsSector = !v.Watched && lim.MaxSectorShare != nil && s.strategy.Sectors[c.Symbol] == ""
+		v.NeedsSector = !v.Watched && needs && s.strategy.Sectors[c.Symbol] == ""
 		d.Candidates = append(d.Candidates, v)
 	}
 	return d, nil

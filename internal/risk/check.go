@@ -82,10 +82,10 @@ func details(o Order, s Snapshot) []string {
 	case o.Kind == ProtectiveSell && o.Price.IsZero():
 		p = append(p, "The protective sell has no stop price.")
 	}
-	// A protective sell runs no limit check of its own, so a snapshot whose
-	// limits were never loaded is caught here; buys and ordinary sells
-	// refuse on the unset limit itself.
-	if o.Kind == ProtectiveSell && !s.Limits.MaxOrderValue.IsPositive() {
+	// A protective sell runs no limit check of its own, and buys and
+	// ordinary sells check the strategy's own limits, so a snapshot whose
+	// top-level limits were never loaded is caught here.
+	if !s.Limits.MaxOrderValue.IsPositive() {
 		p = append(p, "The limits were not loaded: max_order_value is not set.")
 	}
 	if o.Session.IsZero() {
@@ -133,11 +133,11 @@ func (c checker) close(symbol string) (money.Price, bool) {
 // held returns the shares held of a stock.
 func (c checker) held(symbol string) money.Quantity { return c.s.Held[symbol] }
 
-// heldSymbols lists the stocks held, sorted, so any text built from them is
-// the same on every run.
-func (c checker) heldSymbols() []string {
+// bookSymbols lists the stocks a book holds, sorted, so any text built from
+// them is the same on every run.
+func bookSymbols(b Book) []string {
 	var out []string
-	for sym, q := range c.s.Held {
+	for sym, q := range b.Held {
 		if !q.IsZero() {
 			out = append(out, sym)
 		}
@@ -146,17 +146,19 @@ func (c checker) heldSymbols() []string {
 	return out
 }
 
-// holdingValue values a holding at its last close.
-func (c checker) holdingValue(symbol string) (money.Money, bool) {
-	q := c.held(symbol)
-	if q.IsZero() {
-		return money.Money{}, true
+// bookValue is a book's cash plus its shares at their last closes. It
+// refuses check when a held stock has no last close.
+func (c checker) bookValue(check string, b Book) (money.Money, *Result) {
+	total := b.Cash
+	for _, sym := range bookSymbols(b) {
+		p, ok := c.close(sym)
+		if !ok {
+			r := refuse(check, fmt.Sprintf("There is no last close for %s to value %s's book by.", sym, c.o.Strategy))
+			return money.Money{}, &r
+		}
+		total = total.Add(p.Mul(b.Held[sym]))
 	}
-	p, ok := c.close(symbol)
-	if !ok {
-		return money.Money{}, false
-	}
-	return p.Mul(q), true
+	return total, nil
 }
 
 // openBuys sums the session's open buys that match keep.
@@ -168,15 +170,6 @@ func (c checker) openBuys(keep func(DayOrder) bool) money.Money {
 		}
 	}
 	return sum
-}
-
-// portfolioValue returns the portfolio's value, refusing if it is unknown.
-func (c checker) portfolioValue(check string) (money.Money, *Result) {
-	if !c.s.Value.IsPositive() {
-		r := refuse(check, "The portfolio's value is not known, so its share cannot be measured.")
-		return money.Money{}, &r
-	}
-	return c.s.Value, nil
 }
 
 // book returns the order's strategy's book, or the refusal of check when the
@@ -212,20 +205,14 @@ func (c checker) stockShare() Result {
 	if !ok {
 		return refuse(name, fmt.Sprintf("%s's limit (max_stock_share) is not set.", c.o.Strategy))
 	}
-	total := b.Cash
+	total, r := c.bookValue(name, b)
+	if r != nil {
+		return *r
+	}
 	var held money.Money
-	for sym, q := range b.Held {
-		if q.IsZero() {
-			continue
-		}
-		p, ok := c.close(sym)
-		if !ok {
-			return refuse(name, fmt.Sprintf("There is no last close for %s to value %s's book by.", sym, c.o.Strategy))
-		}
-		total = total.Add(p.Mul(q))
-		if sym == c.o.Symbol {
-			held = p.Mul(q)
-		}
+	if q := b.Held[c.o.Symbol]; !q.IsZero() {
+		p, _ := c.close(c.o.Symbol)
+		held = p.Mul(q)
 	}
 	if !total.IsPositive() {
 		return refuse(name, fmt.Sprintf("%s's book has no value yet, so the stock's share of it cannot be measured.", c.o.Strategy))
@@ -286,27 +273,40 @@ func (c checker) orderCount() Result {
 	return pass(name, fmt.Sprintf("This would be %s's order %d of at most %d today.", c.o.Strategy, n+1, limit))
 }
 
-// dailyLoss: when the portfolio has lost this much since the previous close,
-// all trading stops for the rest of the day. Protective sells are not
+// dailyLoss: when the strategy's shares have lost its limit over the last
+// trading day, valued at the closes of the day before (PriorCloses) and the
+// last closes, its trading stops for the session. Only the strategy's own
+// book counts. Applies to buys and ordinary sells; protective sells are not
 // blocked.
 func (c checker) dailyLoss() Result {
 	const name = CheckDailyLoss
-	limit := c.s.Limits.DailyLossLimit
+	b, r := c.book(name)
+	if r != nil {
+		return *r
+	}
+	limit := b.Limits.DailyLossLimit
 	if !limit.IsPositive() {
-		return refuse(name, "The limit (daily_loss_limit) is not set.")
+		return refuse(name, fmt.Sprintf("%s's limit (daily_loss_limit) is not set.", c.o.Strategy))
 	}
-	if !c.s.PreviousCloseValue.IsPositive() {
-		return refuse(name, "The portfolio's value at the previous close is not known, so the day's loss cannot be measured.")
+	var before, after money.Money
+	for _, sym := range bookSymbols(b) {
+		last, ok := c.close(sym)
+		prior, okPrior := c.s.PriorCloses[sym]
+		if !ok || !okPrior || prior.IsZero() {
+			return refuse(name, fmt.Sprintf("There are not two closes for %s to measure %s's loss over the last trading day by.", sym, c.o.Strategy))
+		}
+		before = before.Add(prior.Mul(b.Held[sym]))
+		after = after.Add(last.Mul(b.Held[sym]))
 	}
-	loss := c.s.PreviousCloseValue.Sub(c.s.Value)
+	loss := before.Sub(after)
 	if loss.Cmp(limit) >= 0 {
-		return refuse(name, fmt.Sprintf("The portfolio has lost %s since the previous close, which reaches the %s daily loss limit, so trading has stopped for the rest of the day.",
-			dollars(loss), dollars(limit)))
+		return refuse(name, fmt.Sprintf("%s's shares lost %s over the last trading day, which reaches its %s daily loss limit, so its trading has stopped for this session.",
+			c.o.Strategy, dollars(loss), dollars(limit)))
 	}
 	if !loss.IsPositive() {
-		return pass(name, fmt.Sprintf("The portfolio has not lost money since the previous close; the limit is %s.", dollars(limit)))
+		return pass(name, fmt.Sprintf("%s's shares did not lose money over the last trading day; its limit is %s.", c.o.Strategy, dollars(limit)))
 	}
-	return pass(name, fmt.Sprintf("The portfolio has lost %s since the previous close, under the %s limit.", dollars(loss), dollars(limit)))
+	return pass(name, fmt.Sprintf("%s's shares lost %s over the last trading day, under its %s limit.", c.o.Strategy, dollars(loss), dollars(limit)))
 }
 
 // holdings: at most the strategy's limit (and never more than
@@ -341,48 +341,52 @@ func (c checker) holdings() Result {
 	return pass(name, fmt.Sprintf("After this buy %s's book would have %d holdings; the limit is %d.", c.o.Strategy, n, limit))
 }
 
-// sectorShare: the largest share of the portfolio in one sector, when the
-// limit is set. Applies to buys.
+// sectorShare: the largest share of the strategy's book in one sector,
+// when the strategy's limit is set. The book's value is its cash and its
+// shares at their last closes; its own open buys count. Applies to buys.
 func (c checker) sectorShare() Result {
 	const name = CheckSectorShare
-	if c.s.Limits.MaxSectorShare == nil {
-		return pass(name, "No sector limit is set.")
+	b, r := c.book(name)
+	if r != nil {
+		return *r
+	}
+	if b.Limits.MaxSectorShare == nil {
+		return pass(name, fmt.Sprintf("%s has no sector limit.", c.o.Strategy))
 	}
 	if c.valueErr != "" {
 		return refuse(name, c.valueErr)
 	}
-	limit, ok := ratio(*c.s.Limits.MaxSectorShare)
+	limit, ok := ratio(*b.Limits.MaxSectorShare)
 	if !ok {
-		return refuse(name, "The limit (max_sector_share) is not a number.")
+		return refuse(name, fmt.Sprintf("%s's limit (max_sector_share) is not a number.", c.o.Strategy))
 	}
 	sector := c.s.Sectors[c.o.Symbol]
 	if sector == "" {
 		return refuse(name, fmt.Sprintf("The strategy file gives no sector for %s.", c.o.Symbol))
 	}
-	total, r := c.portfolioValue(name)
-	if r != nil {
-		return *r
+	total, res := c.bookValue(name, b)
+	if res != nil {
+		return *res
+	}
+	if !total.IsPositive() {
+		return refuse(name, fmt.Sprintf("%s's book has no value yet, so the sector's share of it cannot be measured.", c.o.Strategy))
 	}
 	inSector := func(sym string) bool { return c.s.Sectors[sym] == sector }
 	var after money.Money
-	for _, sym := range c.heldSymbols() {
-		if !inSector(sym) {
-			continue
+	for _, sym := range bookSymbols(b) {
+		if inSector(sym) {
+			p, _ := c.close(sym)
+			after = after.Add(p.Mul(b.Held[sym]))
 		}
-		v, ok := c.holdingValue(sym)
-		if !ok {
-			return refuse(name, fmt.Sprintf("There is no last close for %s to value the %s holdings by.", sym, sector))
-		}
-		after = after.Add(v)
 	}
-	after = after.Add(c.openBuys(func(d DayOrder) bool { return inSector(d.Symbol) })).Add(c.value)
+	after = after.Add(c.ownOpenBuys(inSector)).Add(c.value)
 	share := shareOf(after, total)
 	if after.Cmp(times(total, limit)) > 0 {
-		return refuse(name, fmt.Sprintf("After this buy the %s sector would be %s of the portfolio (%s of %s), over the %s limit.",
-			sector, percent(share), dollars(after), dollars(total), percent(limit)))
+		return refuse(name, fmt.Sprintf("After this buy the %s sector would be %s of %s's book (%s of %s), over the %s limit.",
+			sector, percent(share), c.o.Strategy, dollars(after), dollars(total), percent(limit)))
 	}
-	return pass(name, fmt.Sprintf("After this buy the %s sector would be %s of the portfolio; the limit is %s.",
-		sector, percent(share), percent(limit)))
+	return pass(name, fmt.Sprintf("After this buy the %s sector would be %s of %s's book; the limit is %s.",
+		sector, percent(share), c.o.Strategy, percent(limit)))
 }
 
 // cash: a buy may not cost more than the cash not already promised to the

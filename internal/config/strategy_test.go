@@ -37,7 +37,7 @@ sectors:
   BRK.B: financials
 strategies:
   - name: alpha
-    portfolio_share: 0.60
+    capital: "600.00"
     stocks: [AAPL]
     limits:
       max_holdings: 20
@@ -47,7 +47,7 @@ strategies:
       - type: fixed_stop
         settings: {distance: 0.08}
   - name: beta
-    portfolio_share: 0.40
+    capital: "400.00"
     stocks: [MSFT, BRK.B]
     limits:
       max_holdings: 5
@@ -241,44 +241,32 @@ func TestEveryRegisteredRuleTypeIsAccepted(t *testing.T) {
 	}
 }
 
-func TestOverAllocatedSharesAreRefused(t *testing.T) {
-	tests := []struct {
-		name, alpha, beta, wantSum string
-	}{
-		{"just over", "0.60", "0.41", "1.01"},
-		{"tiny excess", "0.6000", "0.4001", "1.0001"},
-		{"both whole", "1", "1", "2"},
+// TestCapitalReplacesPortfolioShare: each strategy gives its capital in
+// dollars, and a file still giving a portfolio_share is told what replaces
+// it.
+func TestCapitalReplacesPortfolioShare(t *testing.T) {
+	s, err := ParseStrategy([]byte(validStrategy))
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			doc := replaced(t, validStrategy, "portfolio_share: 0.60", "portfolio_share: "+tc.alpha)
-			doc = replaced(t, doc, "portfolio_share: 0.40", "portfolio_share: "+tc.beta)
-			refuse(t, doc, "portfolio_share values add up to "+tc.wantSum, "more than the whole portfolio")
-		})
+	if a, b := s.Strategies[0].Capital, s.Strategies[1].Capital; a.String() != "600.00" || !b.Equal(money.Cents(40000)) {
+		t.Errorf("capital = %s and %s, want 600.00 and 400.00", a, b)
 	}
-}
-
-func TestSharesAddingToExactlyOneAreAccepted(t *testing.T) {
-	// 0.1 + 0.2 is not 0.3 in floating point; the exact sum must be.
-	doc := replaced(t, validStrategy, "portfolio_share: 0.60", "portfolio_share: 0.7")
-	doc = replaced(t, doc, "portfolio_share: 0.40", "portfolio_share: 0.3")
-	if _, err := ParseStrategy([]byte(doc)); err != nil {
-		t.Fatalf("shares adding to exactly 1 refused: %v", err)
+	// Capital is not a share: the strategies' capital may add up to any sum.
+	if _, err := ParseStrategy([]byte(replaced(t, validStrategy, `capital: "600.00"`, `capital: "1000000.00"`))); err != nil {
+		t.Errorf("a large capital was refused: %v", err)
 	}
-	three := validStrategy + `  - name: gamma
-    portfolio_share: 0.1
-    stocks: [KO]
-    limits:
-      max_holdings: 3
-    rules:
-      - type: pullback
-`
-	three = replaced(t, three, "portfolio_share: 0.60", "portfolio_share: 0.2")
-	three = replaced(t, three, "portfolio_share: 0.40", "portfolio_share: 0.7")
-	three = replaced(t, three, "BRK.B: financials", "BRK.B: financials\n  KO: consumer-staples")
-	if _, err := ParseStrategy([]byte(three)); err != nil {
-		t.Fatalf("0.2 + 0.7 + 0.1 refused: %v", err)
+	problems := refuse(t, replaced(t, validStrategy, `capital: "400.00"`, "portfolio_share: 0.40"),
+		`strategy "beta": portfolio_share is no longer used: each strategy is given a dollar amount at the start. `+
+			`Replace portfolio_share with capital, such as capital: "1000.00", the dollars it starts with from the unassigned cash`)
+	if len(problems) != 1 {
+		t.Errorf("problems %q, want only the portfolio_share one", problems)
 	}
+	// Both at once is still refused, naming portfolio_share.
+	refuse(t, replaced(t, validStrategy, `capital: "400.00"`, "capital: \"400.00\"\n    portfolio_share: 0.40"),
+		`strategy "beta": portfolio_share is no longer used`)
+	refuse(t, withoutLine(t, validStrategy, `    capital: "400.00"`),
+		`strategy "beta": capital is missing; give the dollars the strategy starts with, such as capital: "1000.00"`)
 }
 
 func TestBadValuesAreRefusedByName(t *testing.T) {
@@ -308,7 +296,11 @@ func TestBadValuesAreRefusedByName(t *testing.T) {
 		{"margin beyond distance", "buy_limit_margin: 0.01", "buy_limit_margin: 0.06", "limits.buy_limit_margin (0.06) is larger than limits.max_limit_distance (0.05)"},
 		{"tolerance zero", "price_cross_check_tolerance: 0.02", "price_cross_check_tolerance: 0", "limits.price_cross_check_tolerance is 0"},
 		{"paper weeks zero", "min_paper_weeks: 4", "min_paper_weeks: 0", "limits.min_paper_weeks is 0, but it must be at least 1"},
-		{"strategy share zero", "portfolio_share: 0.40", "portfolio_share: 0", `strategy "beta": portfolio_share is 0`},
+		{"capital zero", `capital: "400.00"`, `capital: "0.00"`, `strategy "beta": capital is 0.00, but it must be greater than 0`},
+		{"capital sub-cent", `capital: "400.00"`, `capital: "400.001"`, `strategy "beta": capital is 400.001, but an amount has at most 2 decimal places`},
+		{"capital with dollar sign", `capital: "400.00"`, `capital: "$400"`, "expected a plain decimal number"},
+		{"strategy daily loss zero", `max_loss_from_peak: 0.10`, "max_loss_from_peak: 0.10\n      daily_loss_limit: \"0\"", `strategy "beta": limits.daily_loss_limit is 0, but it must be greater than 0`},
+		{"strategy sector share over 1", `max_loss_from_peak: 0.10`, "max_loss_from_peak: 0.10\n      max_sector_share: 2", `strategy "beta": limits.max_sector_share is 2, but it must be at most 1`},
 		{"exponent", "max_stock_share: 0.10", "max_stock_share: 1e-1", "expected a plain decimal number"},
 		{"infinity", "max_stock_share: 0.10", "max_stock_share: .inf", "expected a plain decimal number"},
 		{"word", "max_stock_share: 0.10", "max_stock_share: ten", "expected a plain decimal number"},
@@ -322,7 +314,7 @@ func TestBadValuesAreRefusedByName(t *testing.T) {
 		{"empty stocks", "stocks: [AAPL]", "stocks: []", `strategy "alpha": stocks is missing or empty`},
 		{"duplicate name", "name: beta", "name: alpha", `strategy name "alpha" is used more than once`},
 		{"reserved name", "name: beta", "name: unassigned", `strategy name "unassigned" is reserved`},
-		{"missing name", "  - name: beta\n    portfolio_share: 0.40", "  - portfolio_share: 0.40", "strategies[1].name is missing"},
+		{"missing name", "  - name: beta\n    capital: \"400.00\"", "  - capital: \"400.00\"", "strategies[1].name is missing"},
 		{"version wrong", "version: 1", "version: 2", "version is 2, but this build reads version 1"},
 		{"unknown limit", "  min_paper_weeks: 4", "  min_paper_weeks: 4\n  max_leverage: 2", "field max_leverage not found"},
 		{"unknown top-level field", "version: 1", "version: 1\naccount: x", "field account not found"},
@@ -486,11 +478,11 @@ func TestSectorsNeededWhenTheSectorLimitIsSet(t *testing.T) {
 		name, old, new, want string
 	}{
 		{"section missing", "sectors:\n  AAPL: technology\n  MSFT: technology\n  BRK.B: financials\n", "",
-			"sectors is missing, but limits.max_sector_share is set"},
-		{"watchlist stock missing", "  AAPL: technology\n", "",
-			"sectors has no sector for AAPL, but limits.max_sector_share is set"},
-		{"strategy stock missing", "  BRK.B: financials\n", "",
-			"sectors has no sector for BRK.B, but limits.max_sector_share is set"},
+			`sectors is missing, but max_sector_share is set for strategy "alpha", so each of its stocks needs a sector`},
+		{"alpha's stock missing", "  AAPL: technology\n", "",
+			`sectors has no sector for AAPL, but max_sector_share is set for strategy "alpha"`},
+		{"beta's stock missing", "  BRK.B: financials\n", "",
+			`sectors has no sector for BRK.B, but max_sector_share is set for strategy "beta"`},
 		{"empty sector", "BRK.B: financials", `BRK.B: ""`, "sectors.BRK.B is empty"},
 		{"spaces round a sector", "BRK.B: financials", `BRK.B: " financials"`, "starts or ends with a space"},
 		{"long sector", "BRK.B: financials", "BRK.B: " + strings.Repeat("x", 41), "sectors.BRK.B is not a sector name"},
@@ -530,6 +522,29 @@ func TestSectorsOptionalWithoutTheSectorLimit(t *testing.T) {
 	if _, err := ParseStrategy([]byte(strings.Replace(doc, "BRK.B: financials", `BRK.B: ""`, 1))); err == nil {
 		t.Error("an empty sector was accepted without the limit")
 	}
+}
+
+// TestSectorsNeededOnlyForStrategiesWithTheLimit: with no top-level sector
+// limit, only the stocks of a strategy that sets its own need a sector, and
+// the watchlist's only when that strategy includes it.
+func TestSectorsNeededOnlyForStrategiesWithTheLimit(t *testing.T) {
+	doc := withoutLine(t, validStrategy, "  max_sector_share:")
+	doc = replaced(t, doc, "      max_loss_from_peak: 0.10\n", "      max_loss_from_peak: 0.10\n      max_sector_share: 0.50\n")
+	doc = replaced(t, doc, "watchlist: [AAPL, MSFT, BRK.B]", "watchlist: [AAPL, MSFT, BRK.B, KO]")
+	// alpha has no sector limit, so AAPL needs none; KO is only on the
+	// watchlist, which beta does not include.
+	noAAPL := replaced(t, doc, "  AAPL: technology\n", "")
+	s, err := ParseStrategy([]byte(noAAPL))
+	if err != nil {
+		t.Fatalf("a stock of a strategy without the limit needed a sector: %v", err)
+	}
+	if s.Strategies[0].Limits.MaxSectorShare != nil || s.Strategies[1].Limits.MaxSectorShare.String() != "0.50" {
+		t.Errorf("sector limits = %v and %v, want none and 0.50", s.Strategies[0].Limits.MaxSectorShare, s.Strategies[1].Limits.MaxSectorShare)
+	}
+	refuse(t, replaced(t, noAAPL, "  - name: beta\n", "  - name: beta\n    include_watchlist: true\n"),
+		`sectors has no sector for KO, but max_sector_share is set for strategy "beta"`)
+	refuse(t, replaced(t, noAAPL, "  BRK.B: financials\n", ""),
+		`sectors has no sector for BRK.B, but max_sector_share is set for strategy "beta"`)
 }
 
 func TestIncludeWatchlistIsOptionalAndOffByDefault(t *testing.T) {
@@ -604,12 +619,15 @@ func TestEachStrategysLimitsFallBackToTheTopLevel(t *testing.T) {
 		{"alpha max_stock_share", alpha.MaxStockShare.String(), "0.10"},
 		{"alpha max_orders_per_day", strconv.Itoa(alpha.MaxOrdersPerDay), "3"},
 		{"alpha max_loss_from_peak", alpha.MaxLossFromPeak.String(), "0.15"},
+		{"alpha daily_loss_limit", alpha.DailyLossLimit.String(), "50.00"},
+		{"alpha max_sector_share", alpha.MaxSectorShare.String(), "0.30"},
 		{"alpha own", strings.Join(alpha.Own, ","), "max_holdings"},
 		{"beta max_holdings", strconv.Itoa(beta.MaxHoldings), "5"},
 		{"beta max_order_value", beta.MaxOrderValue.String(), "40.00"},
 		{"beta max_stock_share", beta.MaxStockShare.String(), "0.10"},
 		{"beta max_orders_per_day", strconv.Itoa(beta.MaxOrdersPerDay), "3"},
 		{"beta max_loss_from_peak", beta.MaxLossFromPeak.String(), "0.10"},
+		{"beta daily_loss_limit", beta.DailyLossLimit.String(), "50.00"},
 		{"beta own", strings.Join(beta.Own, ","), "max_holdings,max_order_value,max_loss_from_peak"},
 	} {
 		if c.got != c.want {
@@ -622,6 +640,29 @@ func TestEachStrategysLimitsFallBackToTheTopLevel(t *testing.T) {
 		`strategy "alpha": limits.max_loss_from_peak is missing; set it in the strategy's limits or in the file's top-level limits`)
 	if len(problems) != 1 {
 		t.Errorf("problems %q, want only alpha's", problems)
+	}
+	// A strategy's own daily loss limit and sector share replace the top
+	// level's, and Under keeps them while giving the others the top level's.
+	own := replaced(t, validStrategy, "      max_loss_from_peak: 0.10\n",
+		"      max_loss_from_peak: 0.10\n      daily_loss_limit: \"20.00\"\n      max_sector_share: 0.25\n")
+	s, err = ParseStrategy([]byte(own))
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta = s.Strategies[1].Limits
+	if beta.DailyLossLimit.String() != "20.00" || beta.MaxSectorShare.String() != "0.25" ||
+		strings.Join(beta.Own, ",") != "max_holdings,max_order_value,daily_loss_limit,max_sector_share,max_loss_from_peak" {
+		t.Errorf("beta's own limits = %s, %s, own %v", beta.DailyLossLimit, beta.MaxSectorShare, beta.Own)
+	}
+	top := s.Limits
+	top.DailyLossLimit = money.Cents(1000)
+	tighter := MustDecimal("0.20")
+	top.MaxSectorShare = &tighter
+	if a := s.Strategies[0].Limits.Under(top); a.DailyLossLimit.String() != "10.00" || a.MaxSectorShare.String() != "0.20" {
+		t.Errorf("alpha under the tightened top level = %s, %s; want 10.00 and 0.20", a.DailyLossLimit, a.MaxSectorShare)
+	}
+	if b := beta.Under(top); b.DailyLossLimit.String() != "20.00" || b.MaxSectorShare.String() != "0.25" {
+		t.Errorf("beta under the top level = %s, %s; want its own 20.00 and 0.25", b.DailyLossLimit, b.MaxSectorShare)
 	}
 	// Every strategy sets its own max_holdings.
 	refuse(t, withoutLine(t, validStrategy, "      max_holdings: 5"),
@@ -644,7 +685,7 @@ func TestAFileHoldsAtMostTenStrategies(t *testing.T) {
 		var b strings.Builder
 		b.WriteString(head + "strategies:\n")
 		for i := range n {
-			fmt.Fprintf(&b, "  - name: s%d\n    portfolio_share: 0.05\n    stocks: [AAPL]\n    limits:\n      max_holdings: 50\n    rules:\n      - type: breakout\n", i)
+			fmt.Fprintf(&b, "  - name: s%d\n    capital: \"100.00\"\n    stocks: [AAPL]\n    limits:\n      max_holdings: 50\n    rules:\n      - type: breakout\n", i)
 		}
 		return b.String()
 	}

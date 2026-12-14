@@ -300,11 +300,10 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 		return err
 	}
 
-	value, valued, err := a.value(ctx, log, day, in)
-	if err != nil {
+	if err := a.value(ctx, log, day, in); err != nil {
 		return err
 	}
-	if err := a.startingCash(ctx, log, in, value, valued); err != nil {
+	if err := a.fundNew(ctx, log, in); err != nil {
 		return err
 	}
 	if err := a.peaks(ctx, log, day, r); err != nil {
@@ -390,18 +389,18 @@ func historyDays(date time.Time, held []holdings.Holding) int {
 	return days
 }
 
-// value logs and returns the portfolio's value at the date's close: each
-// holding at its checked close, plus the cash reading. A holding without an
-// agreed close, or no cash reading, leaves the portfolio unvalued (ok false)
-// rather than valued wrongly.
-func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Day, in *afterCloseInputs) (money.Money, bool, error) {
+// value logs the account's value at the date's close: each holding at its
+// checked close, plus the cash reading. A holding without an agreed close
+// leaves it unvalued rather than valued wrongly. Nothing is measured against
+// this figure: each strategy is measured against its own book.
+func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Day, in *afterCloseInputs) error {
 	if in.SnapshotID == 0 && in.cash == nil {
 		log.Info("portfolio not valued", "reason", "no holdings or cash have been imported yet")
-		return money.Money{}, false, nil
+		return nil
 	}
 	bars, err := prices.UsableBars(ctx, a.store.Reader(), day.Date)
 	if err != nil {
-		return money.Money{}, false, err
+		return err
 	}
 	closes := make(map[string]money.Price, len(bars))
 	for _, b := range bars {
@@ -419,7 +418,7 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 	}
 	if len(unpriced) > 0 {
 		log.Warn("portfolio not valued", "reason", "no agreed close for "+strings.Join(unpriced, ", "))
-		return money.Money{}, false, nil
+		return nil
 	}
 	how := fmt.Sprintf("%d holdings at the %s close", len(in.set.Holdings), day.DateString())
 	if in.cash != nil {
@@ -429,7 +428,7 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 		how += "; no cash reading recorded"
 	}
 	log.Info("portfolio valued", "amount", total, "reason", how)
-	return total, in.cash != nil, nil
+	return nil
 }
 
 // peaks values each book at the date's agreed closes and records it, the
@@ -474,29 +473,29 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 	return nil
 }
 
-// startingCash gives each strategy without a starting cash yet its
-// portfolio_share of the account's value at this close, from the unassigned
-// book's cash (books.StartingCash), and re-reads the books the rules use.
-func (a *afterClose) startingCash(ctx context.Context, log *slog.Logger, in *afterCloseInputs, value money.Money, valued bool) error {
-	if !valued {
-		return nil
-	}
-	funded, err := books.StartingCash(ctx, a.store, a.strategy, value, a.clock.Now())
+// fundNew gives each strategy that has never been given its capital the
+// whole of it from the unassigned book's cash, or nothing when that cash is
+// short, and says so; a short one is tried again at the next run
+// (books.FundNew). Then it re-reads the books the rules use.
+func (a *afterClose) fundNew(ctx context.Context, log *slog.Logger, in *afterCloseInputs) error {
+	funded, err := books.FundNew(ctx, a.store, a.strategy, a.clock.Now())
 	if err != nil {
 		return err
 	}
-	if len(funded) == 0 {
-		return nil
-	}
+	moved := false
 	for _, f := range funded {
-		reason := fmt.Sprintf("portfolio_share of the account's value %s at this close; recorded in the settings history", value)
-		if !f.Amount.Equal(f.Target) {
-			reason = fmt.Sprintf("the unassigned book had only enough cash for %s of the %s target (portfolio_share of %s); run sherwood rebalance-books on the NAS once there is more",
-				f.Amount, f.Target, value)
-			log.Warn("strategy starting cash short", "strategy", f.Strategy, "amount", f.Amount, "reason", reason)
+		if !f.Moved {
+			log.Warn("strategy waiting for its capital", "strategy", f.Strategy, "amount", f.Capital,
+				"reason", fmt.Sprintf("the unassigned book has %s of cash, short of the %s capital, so nothing moved and the strategy makes no buys; tried again at the next run",
+					f.Spare, f.Capital))
 			continue
 		}
-		log.Info("strategy starting cash set", "strategy", f.Strategy, "amount", f.Amount, "reason", reason)
+		moved = true
+		log.Info("strategy given its capital", "strategy", f.Strategy, "amount", f.Capital,
+			"reason", "moved from the unassigned book's cash; recorded in the settings history")
+	}
+	if !moved {
+		return nil
 	}
 	var set *holdings.Set
 	if in.SnapshotID != 0 {

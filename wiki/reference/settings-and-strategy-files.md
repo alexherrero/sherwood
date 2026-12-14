@@ -30,7 +30,7 @@ Sherwood checks both files every time it starts, settings file first, and **refu
 refusing to start: strategy file is invalid: limits.max_order_value is missing; strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk])
 ```
 
-Each problem names its field by its path in the file, such as `limits.max_order_value` or `notifications.web_push.contact`. A problem inside a strategy names the strategy, such as `strategy "example-trend": portfolio_share is missing`, or its position, such as `strategies[1].name is missing`, when it has no name yet.
+Each problem names its field by its path in the file, such as `limits.max_order_value` or `notifications.web_push.contact`. A problem inside a strategy names the strategy, such as `strategy "example-trend": capital is missing; give the dollars the strategy starts with, such as capital: "1000.00"`, or its position, such as `strategies[1].name is missing`, when it has no name yet.
 
 A few rules apply to the whole of both files:
 
@@ -184,7 +184,7 @@ When a backup fails for any reason, your phone gets one "The nightly backup fail
 
 ## Strategy file
 
-The strategy file has five top-level fields. `sectors` is needed only when `limits.max_sector_share` is set:
+The strategy file has five top-level fields. `sectors` is needed only when a strategy has a sector limit, its own or the top level's:
 
 ```yaml
 version: 1
@@ -210,7 +210,7 @@ sectors:
   KO: consumer-staples
 strategies:
   - name: example-trend
-    portfolio_share: 0.40
+    capital: "1000.00"
     stocks: [AAPL, MSFT]
     limits:
       max_holdings: 10
@@ -268,15 +268,15 @@ The risk check's limits. **The code holds no default for any limit.** Every limi
 
 A missing limit gives `limits.<name> is missing`, for example `limits.max_order_value is missing`. A value out of range names the field, its value and the rule, for example `limits.max_stock_share is 10, but it must be at most 1 (it is a share, so 0.10 means 10%)`.
 
-`max_stock_share`, `max_order_value`, `max_orders_per_day` and `max_loss_from_peak` are each strategy's defaults: a strategy that leaves one out of its own [`limits`](#a-strategys-own-limits) uses the value here.
+`max_stock_share`, `max_order_value`, `max_orders_per_day`, `max_loss_from_peak`, `daily_loss_limit` and `max_sector_share` are each strategy's defaults: a strategy that leaves one out of its own [`limits`](#a-strategys-own-limits) uses the value here. Every one of them is measured against that strategy's own book, so stocks and cash no strategy owns, such as stocks you manage by hand, never count toward a limit.
 
 - **`max_stock_share`** is the largest share of a strategy's book one stock may hold after a buy fills: the book's cash plus its shares at their last closes. The risk check applies it to buys.
 - **`max_order_value`** is the largest value of a single order, in dollars. It applies to buys and ordinary sells. Protective sells (stop-loss and trailing-stop sells) skip it, so a holding that has grown past it still keeps a stop for every share.
 - **`max_orders_per_day`** is the most orders one strategy sends in one trading day; other strategies' orders do not count. Protective sells, which cut a loss, do not count against it and are never blocked by it. Error when below 1: `limits.max_orders_per_day is 0, but it must be at least 1`.
 - **`max_loss_from_peak`** is how far a strategy's book may fall below its highest recorded value before the strategy pauses (see [A strategy's own limits](#a-strategys-own-limits)). It may be left out here only when every strategy sets its own: `strategy "example-trend": limits.max_loss_from_peak is missing; set it in the strategy's limits or in the file's top-level limits`.
-- **`daily_loss_limit`** is the loss since the previous close, in dollars, at which all trading stops for the rest of the day. Protective sells still go through.
+- **`daily_loss_limit`** is how much one strategy may lose over one trading day, in dollars, before it stops trading for the next session. After each close the risk check measures the strategy's current shares at the latest closes against the closes of the trading day before. When the loss reaches the limit, that strategy's buys and ordinary sells are refused until a later close shows a smaller loss; its protective sells still go through, and other strategies trade on. A stock without both closes refuses the strategy's orders, because the loss cannot be measured.
 - **`max_holdings`** is no longer a top-level limit: each strategy sets its own. A file that still has it here is refused with a message that names the value to move: `limits.max_holdings is no longer set for the whole portfolio: each strategy sets its own, from 1 to 50. Move it into each strategy as limits: max_holdings: 20, and delete it from the top-level limits`.
-- **`max_sector_share`** is the largest share of the portfolio in one sector, counting what is held, today's buys not yet filled, and the buy being checked. It is the one optional limit; leave the line out to turn the sector check off. When it is set, the [`sectors`](#sectors) map must give every stock on the watchlist and in a strategy a sector.
+- **`max_sector_share`** is the largest share of a strategy's book in one sector, counting the strategy's shares, its buys not yet filled, and the buy being checked. It is optional; leave the line out to turn the sector check off for every strategy that does not set its own. When a strategy has one, the [`sectors`](#sectors) map must give each of its stocks a sector.
 - **`max_limit_distance`** is how far a buy's limit price may sit from the last close, as a share of that close. A buy whose limit price is further away is refused.
 - **`buy_limit_margin`** is how far above the previous close a buy's limit price is set, as a share of that close. It may be 0. It may not be larger than `max_limit_distance`, because then every buy would be refused: `limits.buy_limit_margin (0.06) is larger than limits.max_limit_distance (0.05), so every buy would be refused`.
 - **`fractional_shares`** turns fractional share counts on. When it is `false`, share counts are rounded to whole shares.
@@ -287,7 +287,7 @@ A missing limit gives `limits.<name> is missing`, for example `limits.max_order_
 
 Limits can move in only one direction from the phone, and that is on purpose.
 
-- **Tightening from the phone.** The phone app's Settings screen shows each risk check limit with the strategy file's value and the value in force, and a form to tighten one: `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit`, `max_sector_share` (which may be set from the phone even when the file leaves it out) and `max_limit_distance` (never below `buy_limit_margin`). A tightened `max_stock_share`, `max_order_value` or `max_orders_per_day` caps every strategy above its new value, including one that sets its own. Settings' Strategies card tightens one strategy's limits alone, recorded as `strategies.<name>.<limit>`. Only an approval device can tighten a limit. A tightened limit applies at once, to the proposal, the approval check and the 09:35 send alike, and is recorded in the database with its time, its old and new values, and the source `phone`. A value that is not tighter than the one in force is refused. The strategy file itself is not changed. `buy_limit_margin`, `fractional_shares`, `price_cross_check_tolerance` and `min_paper_weeks` are shown but change only in the file.
+- **Tightening from the phone.** The phone app's Settings screen shows each risk check limit with the strategy file's value and the value in force, and a form to tighten one: `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit`, `max_sector_share` (which may be set from the phone even when the file leaves it out) and `max_limit_distance` (never below `buy_limit_margin`). A tightened `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit` or `max_sector_share` caps every strategy above its new value, including one that sets its own. Settings' Strategies card tightens one strategy's limits alone, `daily_loss_limit` and `max_sector_share` included, recorded as `strategies.<name>.<limit>`. Only an approval device can tighten a limit. A tightened limit applies at once, to the proposal, the approval check and the 09:35 send alike, and is recorded in the database with its time, its old and new values, and the source `phone`. A value that is not tighter than the one in force is refused. The strategy file itself is not changed. `buy_limit_margin`, `fractional_shares`, `price_cross_check_tolerance` and `min_paper_weeks` are shown but change only in the file.
 - **Loosening at the NAS.** To loosen a limit, edit the strategy file on the NAS and restart sherwood. A loosening is therefore always a deliberate act at the NAS, never a tap on the phone. The edit gives the file a new hash, so later signals show the new version. At start-up, sherwood records the new hash and every limit the edit changed, with the source `nas`, and the tightenings made from the phone under the earlier file stop applying: the limits in force are the new file's until you tighten one again.
 
 ### `watchlist`
@@ -305,7 +305,7 @@ Portfolio's AI Ideas segment has an **Add to watchlist** button on each candidat
 - The tap itself makes no order and no signal. From the next evening's run, the stock's prices are fetched, the research export lists it as watched, and the risk check counts it as watched.
 - Only a strategy that sets [`include_watchlist: true`](#strategies) runs its rules over it. Any buy those rules make is proposed, risk-checked and waits for your approval like any other. A strategy without `include_watchlist` never signals on it.
 - Additions last until the strategy file changes, just as a limit's tightening does. When sherwood starts with a new file, the watchlist in force is that file's again. To keep a stock for good, write it into `watchlist` in the file.
-- While a sector limit is in force (`max_sector_share`, from the file or tightened from the phone), a stock the file's `sectors` does not cover cannot be added from the app, because the risk check could not measure a buy of it. The Feed card says so instead of showing the button. To watch it, add it to `watchlist` and give it a line under [`sectors`](#sectors) in the file, then restart. You can also give a sector to a stock you might add later; `sectors` may list stocks that are on no list yet.
+- While a strategy that has `include_watchlist` has a sector limit in force (`max_sector_share`, from the file or tightened from the phone), a stock the file's `sectors` does not cover cannot be added from the app, because the risk check could not measure a buy of it. The Feed card says so instead of showing the button. To watch it, add it to `watchlist` and give it a line under [`sectors`](#sectors) in the file, then restart. You can also give a sector to a stock you might add later; `sectors` may list stocks that are on no list yet.
 
 A stock symbol is written in capital letters and digits, starts with a letter, may have one `.` or `-` followed by a share-class suffix (as in `BRK.B`), and is at most 10 characters long.
 
@@ -318,9 +318,9 @@ A stock symbol is written in capital letters and digits, starts with a letter, m
 |---|---|---|
 | mapping of stock symbol to sector name | only when `limits.max_sector_share` is set | Well-formed symbols; each sector a name of at most 40 characters on one line, with no space at either end |
 
-Each stock's sector, for the sector limit. The risk check adds up what you hold in a buy's sector and refuses the buy if the sector would then be more than `max_sector_share` of the portfolio. Sherwood has no sector feed, so you give the sectors here. Name them however you like, but spell each one the same way every time: `technology` and `Technology` are two different sectors.
+Each stock's sector, for the sector limit. The risk check adds up what the buying strategy holds in the buy's sector and refuses the buy if the sector would then be more than its `max_sector_share` of the strategy's book. Sherwood has no sector feed, so you give the sectors here. Name them however you like, but spell each one the same way every time: `technology` and `Technology` are two different sectors.
 
-When `max_sector_share` is set, every stock on the watchlist and in every strategy's `stocks` needs a sector, and sherwood refuses to start until each has one. A stock you hold that is in neither list needs no sector to start, but the risk check refuses a buy of any stock without one. A stock added from AI Ideas needs a sector here before it can be added while a sector limit is in force. When `max_sector_share` is left out, `sectors` may be left out too; any entries you do write are still checked.
+When a strategy has a `max_sector_share`, its own or the top level's, every stock in its `stocks` needs a sector, and so does every stock on the watchlist when it has `include_watchlist`. Sherwood refuses to start until each has one. The risk check refuses that strategy's buy of any stock without one. A stock added from AI Ideas needs a sector here before it can be added while such a strategy has a sector limit in force. When no strategy has a sector limit, `sectors` may be left out; any entries you do write are still checked.
 
 ```yaml
 sectors:
@@ -329,8 +329,8 @@ sectors:
   KO: consumer-staples
 ```
 
-- `sectors is missing, but limits.max_sector_share is set, so every stock on the watchlist and in a strategy needs a sector`
-- `sectors has no sector for KO, but limits.max_sector_share is set`
+- `sectors is missing, but max_sector_share is set for strategy "example-trend", so each of its stocks needs a sector`
+- `sectors has no sector for KO, but max_sector_share is set for strategy "example-pullback"`
 - `sectors.KO is empty; give the stock's sector, such as technology`
 - `sectors.KO is " consumer-staples", which starts or ends with a space`
 - `sectors.KO is not a sector name (at most 40 characters, on one line)`
@@ -340,27 +340,27 @@ sectors:
 
 | Type | Required | Accepted values |
 |---|---|---|
-| list of strategies | yes | 1 to 10 strategies; shares add up to at most 1 |
+| list of strategies | yes | 1 to 10 strategies |
 
-Each strategy is a named set of rules, the stocks it may trade, and its share of the portfolio. The `portfolio_share` values of all strategies together may not add up to more than the whole portfolio.
+Each strategy is a named set of rules, the stocks it may trade, and the dollars it starts with.
 
 - `strategies is missing or empty`
 - `strategies lists 11 strategies, but a strategy file may hold at most 10`
-- `the strategies' portfolio_share values add up to 1.10, which is more than the whole portfolio (1)`
 
 Each strategy has these fields:
 
 | Field | Type | Required | Accepted values |
 |---|---|---|---|
 | `name` | text | yes | Unique across the file; not `unassigned` |
-| `portfolio_share` | share | yes | Above 0, at most 1 |
+| `capital` | amount | yes | Above 0, at most 2 decimal places |
 | `stocks` | list of stock symbols | yes | At least one well-formed symbol, no repeats |
 | `include_watchlist` | true or false | no | `true` or `false`; left out means `false` |
 | `limits` | the strategy's own limits | yes | `max_holdings` at least; see [A strategy's own limits](#a-strategys-own-limits) |
 | `rules` | list of rules | yes | At least one rule |
 
 - **`name`** identifies the strategy in signals, orders, errors and its book (see [Strategy books](#strategy-books)). `unassigned` is taken by the book of shares and cash no strategy owns. Errors: `strategies[1].name is missing`, `strategy name "example-trend" is used more than once`, `strategy name "unassigned" is reserved for the shares and cash no strategy owns; choose another name`.
-- **`portfolio_share`** is the strategy's share of the portfolio. It sets the strategy's starting cash once, and `sherwood rebalance-books` uses it after that (see [Strategy books](#strategy-books)). Changing it in the file moves no cash by itself. Errors: `strategy "example-trend": portfolio_share is missing`, `strategy "example-trend": portfolio_share is 0, but it must be greater than 0`.
+- **`capital`** is the dollars the strategy starts with, such as `capital: "1000.00"`. It comes from the unassigned book's cash, so the account must hold that much cash that no strategy has been given (see [Strategy books](#strategy-books)). Changing it in the file moves no cash by itself: `sherwood fund-books` on the NAS moves the difference. Errors: `strategy "example-trend": capital is missing; give the dollars the strategy starts with, such as capital: "1000.00"`, `strategy "example-trend": capital is 0, but it must be greater than 0`.
+- **`portfolio_share`** is no longer used. A file that still has it is refused with a message naming `capital`: `strategy "example-trend": portfolio_share is no longer used: each strategy is given a dollar amount at the start. Replace portfolio_share with capital, such as capital: "1000.00", the dollars it starts with from the unassigned cash`.
 - **`stocks`** are the symbols this strategy may trade, written like the watchlist's. Errors: `strategy "example-trend": stocks is missing or empty`, `strategy "example-trend": stocks[0] is "aapl", which is not a stock symbol (…)`, `strategy "example-trend": stocks lists AAPL more than once`.
 - **`include_watchlist`** turns on running this strategy's rules over the watchlist in force as well as its own `stocks`: the file's watchlist plus any stock added from AI Ideas (see [Adding a stock from AI Ideas](#adding-a-stock-from-ai-ideas)). Its own stocks come first and each watched stock is added once. It also widens a `momentum_ranking`, which then ranks the watched stocks alongside the strategy's own. Leave it out, or write `false`, and the strategy looks only at its own `stocks`. `sherwood check-strategy` prints a line for each strategy that sets it. The back-test runs such a strategy over the file's watchlist, since stocks added from the app live only in the database on the NAS.
 - **`rules`** are the rules the strategy runs, described below. Error: `strategy "example-trend": rules is missing or empty`.
@@ -376,6 +376,8 @@ Each strategy's `limits` block holds the limits the risk check applies to it alo
 | `max_stock_share` | share | no | Above 0, at most 1 |
 | `max_orders_per_day` | whole number | no | 1 or more |
 | `max_loss_from_peak` | share | no, if the top level sets it | Above 0, below 1 |
+| `daily_loss_limit` | amount | no | Above 0, at most 2 decimal places |
+| `max_sector_share` | share | no | Above 0, at most 1 |
 
 ```yaml
   - name: example-pullback
@@ -383,11 +385,13 @@ Each strategy's `limits` block holds the limits the risk check applies to it alo
       max_holdings: 5
       max_order_value: "50.00"
       max_loss_from_peak: 0.10
+      daily_loss_limit: "20.00"
 ```
 
 - **`max_holdings`** is the most stocks the strategy's book may hold after a buy fills, counting its open buys. The ceiling is 50 for every strategy, so the account holds at most 500. Errors: `strategy "example-trend": limits.max_holdings is missing; each strategy sets its own, from 1 to 50`, `strategy "example-trend": limits.max_holdings is 51, but it must be from 1 to 50`.
 - **`max_loss_from_peak`** pauses the strategy. After each close sherwood values the strategy's book (its cash plus its shares at that close) and records its highest value. When the book falls this share below that peak, the strategy pauses: its buys are refused with the figures as the reason, its stops and other sells carry on, and you get a "A strategy paused" alert. Settings shows the pause; resume it there on an approval device, with a reason. A resume starts the peak again from the next close.
-- The daily loss limit, the sector limit, the account's cash, the watchlist, the limit price, the same-day rule, the stop switch and the market hours stay portfolio-wide; a strategy cannot set them.
+- **`daily_loss_limit`** and **`max_sector_share`** work as at the top level, measured against this strategy's book alone. A strategy that stops for its daily loss stops alone.
+- The `sectors` map, the watchlist, the limit price, the same-day rule, the stop switch and the market hours stay file-wide; a strategy cannot set them.
 
 ### Strategy books
 
@@ -395,7 +399,7 @@ Each strategy keeps its own book inside the one broker account: its shares of ea
 
 Shares and cash that no strategy owns sit in the `unassigned` book. Everything recorded before books existed starts there, and so does every import from the broker. Unassigned shares get no rule signals, but they keep a protective stop.
 
-**Starting cash.** The first after-close run that can value the account gives each strategy its `portfolio_share` of that value, taken from the unassigned cash. It happens once per strategy; a strategy you add to the file later gets its own at the next run. When the unassigned cash runs short, the strategy gets what is there and the log says how much was missing. The move is recorded in Settings' recent changes.
+**Capital.** The first after-close run with enough unassigned cash gives each new strategy its whole `capital`, taken from the unassigned cash. A strategy you add to the file later gets its own at the next run. When the unassigned cash is short of a strategy's capital, that strategy gets nothing, the log says so, and Settings' Strategies card shows it as waiting for its capital; each after-close run tries again, so depositing cash or selling unassigned stocks is enough. Sherwood still starts. The move is recorded in Settings' recent changes as `books.<strategy>.capital`.
 
 **Assigning imported shares.** Move shares from the unassigned book to a strategy with `assign-holding` on the NAS. The shares keep their average cost. Leave out the share count to move every unassigned share of the stock. It sends no order and calls no broker.
 
@@ -411,20 +415,20 @@ Recorded in the settings history. No order was sent and no broker was called.
 
 It refuses, and records nothing, a strategy that is not in the strategy file and more shares than are unassigned.
 
-**Rebalancing cash.** `rebalance-books` works out, at the latest checked closes, how much cash each strategy's book needs for its value to meet its `portfolio_share`. Books over their share give cash back first, then books under it take from the unassigned cash, in the file's order, as far as it goes. Only cash moves: a book that is over its share in stocks keeps them, and the line says how much is left over. It prints the moves and makes them only when you type `yes`.
+**Changing a strategy's capital.** After you change a `capital` in the file and restart, run `fund-books` on the NAS. It moves only the difference between each strategy's capital in the file and the capital it has been given so far. A raised capital takes the difference from the unassigned cash whole, or nothing when the cash is short. A lowered capital gives the difference back, as far as the book's cash goes; the rest stays in its shares, and the line says how much. Gains and losses stay in the book: a strategy that has grown keeps its gains, and one that has lost is not topped up. Give-backs come first, then takes, in the file's order. It prints the moves and makes them only when you type `yes`.
 
 ```sh
-docker exec -it sherwood sherwood rebalance-books
+docker exec -it sherwood sherwood fund-books
 ```
 
 ```text
-The account is worth 10000.00 at the latest checked closes. The unassigned book has 3000.00 of cash.
-example-trend: worth 3500.00, target 4000.00. Takes 500.00 from the unassigned book (cash 1000.00 to 1500.00).
-example-pullback: worth 3000.00, target 3000.00. No move.
+The unassigned book has 3000.00 of cash.
+example-trend: capital 1500.00, given 1000.00 so far. Takes 500.00 from the unassigned book (cash 1000.00 to 1500.00).
+example-pullback: capital 500.00, given 500.00 so far. No move.
 Type yes to make these moves:
 ```
 
-It refuses when a holding has no checked close or no cash has been recorded, and when the books change between the plan and your `yes`. Each move is recorded in Settings' recent changes, as `books.<strategy>.cash`.
+It refuses when no cash has been recorded and when the books change between the plan and your `yes`. Each move is recorded in Settings' recent changes, as `books.<strategy>.capital`. The old `rebalance-books` command is refused with a message naming `fund-books`.
 
 ### `rules`
 

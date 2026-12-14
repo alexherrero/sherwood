@@ -155,7 +155,7 @@ func TestWithoutAllThreeNoLiveAdapterIsBuiltAndNoOrderJobRuns(t *testing.T) {
 		t.Fatalf("paper mode built the live adapter %d times; trading = %+v", h.built, h.tr)
 	}
 	ran := h.ranAt(t, 9, 46)
-	if slices.Contains(ran, openOrdersCheckJob) || slices.Contains(ran, dailyLossCheckJob) {
+	if slices.Contains(ran, openOrdersCheckJob) {
 		t.Errorf("paper mode ran %q", ran)
 	}
 	if h.fake.Count(brokertest.Account) != 0 {
@@ -182,7 +182,7 @@ func TestWithAllThreeTheLiveAdapterAndItsJobsAreRegistered(t *testing.T) {
 		t.Errorf("the log does not say live trading is on:\n%s", h.out.String())
 	}
 	got := h.ranAt(t, 9, 46)
-	want := []string{dailyLossCheckJob, openOrdersCheckJob, reconcileJob, sendJob}
+	want := []string{openOrdersCheckJob, reconcileJob, sendJob}
 	if !slices.Equal(got, want) {
 		t.Errorf("jobs that ran: %q, want %q", got, want)
 	}

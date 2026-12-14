@@ -23,14 +23,14 @@ func watchStrategy(t *testing.T) *config.Strategy {
 	doc := head + `
 strategies:
   - name: watching
-    portfolio_share: 0.30
+    capital: "300.00"
     stocks: [DDD]
     limits:
       max_holdings: 20
     include_watchlist: true
     rules:
 ` + breakoutRules + `  - name: own-stocks
-    portfolio_share: 0.30
+    capital: "300.00"
     stocks: [DDD]
     limits:
       max_holdings: 20

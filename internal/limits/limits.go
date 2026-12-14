@@ -99,10 +99,10 @@ var specs = []Spec{
 	{Name: OrdersPerDay, Words: "Most orders a strategy sends in one trading day", Kind: Count,
 		get: func(l config.Limits) string { return strconv.Itoa(l.MaxOrdersPerDay) },
 		set: func(l *config.Limits, v string) { l.MaxOrdersPerDay, _ = strconv.Atoi(v) }},
-	{Name: DailyLoss, Words: "Daily loss limit", Kind: Amount,
+	{Name: DailyLoss, Words: "A strategy's loss in one day that stops its trading", Kind: Amount,
 		get: func(l config.Limits) string { return l.DailyLossLimit.String() },
 		set: func(l *config.Limits, v string) { l.DailyLossLimit = money.MustParseMoney(v) }},
-	{Name: SectorShare, Words: "Largest share of the portfolio in one sector", Kind: Share, Optional: true,
+	{Name: SectorShare, Words: "Largest share of a strategy's book in one sector", Kind: Share, Optional: true,
 		get: func(l config.Limits) string {
 			if l.MaxSectorShare == nil {
 				return ""

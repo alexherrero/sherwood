@@ -4,12 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/alexherrero/sherwood/internal/books"
+	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
+	"github.com/alexherrero/sherwood/internal/money"
 )
 
 // Settings lists each strategy in the strategy file with its own limits in
@@ -47,6 +50,10 @@ var strategyResults = map[string]pushResult{
 // strategyView is one strategy's limits and pause.
 type strategyView struct {
 	Name string
+	// Capital is the strategy's capital in the strategy file; Given is the
+	// capital it has been given, when that differs. Waiting says why a
+	// strategy never given its capital is still waiting, or is "".
+	Capital, Given, Waiting string
 	// Limits are the strategy's limits in force.
 	Limits []strategyLimitView
 	// Paused is the pause's reason, or "" when the strategy is not paused;
@@ -81,10 +88,29 @@ func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx) ([]strategyView
 	if err != nil {
 		return nil, err
 	}
+	given, err := books.ReadGiven(ctx, tx, s.strategy)
+	if err != nil {
+		return nil, err
+	}
+	var spare money.Money
+	switch b, err := holdings.CurrentBooks(ctx, tx); {
+	case errors.Is(err, holdings.ErrNone):
+	case err != nil:
+		return nil, err
+	default:
+		spare = b.CashOf(holdings.Unassigned)
+	}
 	out := make([]strategyView, 0, len(s.strategy.Strategies))
 	for _, def := range s.strategy.Strategies {
 		a := applied[def.Name]
-		v := strategyView{Name: def.Name}
+		v := strategyView{Name: def.Name, Capital: cents(def.Capital)}
+		switch g := given[def.Name]; {
+		case !g.Funded:
+			v.Waiting = fmt.Sprintf("The unassigned book has %s of cash, short of it, so the strategy makes no buys. "+
+				"The next after-close run moves it once the cash is there, or run sherwood fund-books on the NAS", cents(spare))
+		case !g.Amount.Equal(def.Capital):
+			v.Given = cents(g.Amount)
+		}
 		for _, spec := range limits.StrategySpecs() {
 			cur := spec.Value(a.Limits)
 			lv := strategyLimitView{Key: spec.Key, Words: spec.Words, Value: limitWords(spec.Kind, cur), Current: cur,

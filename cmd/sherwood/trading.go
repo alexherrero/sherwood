@@ -31,11 +31,12 @@ const (
 	reconcileJob = "reconcile"
 )
 
-// The 15-minute checks, interval jobs inside market hours, and the alert
-// group they share. Never rename them once they have run.
+// The 15-minute check, an interval job inside market hours, and its alert
+// group. Never rename them once they have run. The daily-loss-check job,
+// retired when each strategy's daily loss moved to its own book, keeps its
+// old runs in job_runs; never reuse its name.
 const (
 	openOrdersCheckJob = "open-orders-check"
-	dailyLossCheckJob  = "daily-loss-check"
 	checksAlertGroup   = "intraday-checks"
 	checkEvery         = 15 * time.Minute
 )
@@ -157,36 +158,24 @@ func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mod
 	return tr, nil
 }
 
-// registerChecks registers the 15-minute checks through ex: the broker's open
-// orders against sherwood's, and the day's loss from the broker's account
-// value against the daily loss limit in force. Both run every 15 minutes
-// inside market hours on trading days, never make up a missed slot, and share
-// one failure alert a date. Each halts trading itself on what it finds; a run
-// fails when a broker call failed (which halted trading too) or the loss
-// could not be measured.
+// registerChecks registers the 15-minute check through ex: the broker's
+// open orders against sherwood's. It runs every 15 minutes inside market
+// hours on trading days, never makes up a missed slot, and has one failure
+// alert a date. It halts trading itself on a difference; a run fails when a
+// broker call failed (which halted trading too). There is no account-wide
+// daily loss check: each strategy's daily loss is measured against its own
+// book by the risk check.
 //
-// Live mode registers them once its adapter is built, behind the live-mode
-// gate; paper mode does not, because the paper broker's open orders and value are
+// Live mode registers it once its adapter is built, behind the live-mode
+// gate; paper mode does not, because the paper broker's open orders are
 // sherwood's own records.
 func registerChecks(sched *scheduler.Scheduler, ex *execution.Executor) error {
-	err := sched.Register(scheduler.Job{
+	return sched.Register(scheduler.Job{
 		Name:       openOrdersCheckJob,
 		Every:      checkEvery,
 		AlertGroup: checksAlertGroup,
 		Run: func(ctx context.Context, _ scheduler.Run) error {
 			_, err := ex.CheckOpenOrders(ctx)
-			return err
-		},
-	})
-	if err != nil {
-		return err
-	}
-	return sched.Register(scheduler.Job{
-		Name:       dailyLossCheckJob,
-		Every:      checkEvery,
-		AlertGroup: checksAlertGroup,
-		Run: func(ctx context.Context, r scheduler.Run) error {
-			_, err := ex.CheckDailyLoss(ctx, r.TradingDate)
 			return err
 		},
 	})

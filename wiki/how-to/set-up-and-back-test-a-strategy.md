@@ -30,9 +30,9 @@ The skill builds sherwood into the work folder and runs `sherwood rules` to read
 The skill asks one topic at a time:
 
 - **Goals:** growth over years, a steadier ride, or a mix, and how often you are happy to approve buys on your phone.
-- **Amount:** how much sherwood will manage, in dollars with cents, such as `10000.00`. This becomes the back-test's starting capital.
+- **Amount:** how much sherwood will manage, in dollars with cents, such as `10000.00`. The skill splits it between the strategies as each one's `capital`, so it must be cash in the account that no strategy has been given yet. Stocks you manage by hand stay outside every strategy.
 - **Loss tolerance**, as three questions:
-  - the loss in one day that should stop trading for the rest of that day, which becomes `daily_loss_limit`;
+  - the loss in one day that should stop a strategy for the next session, which becomes `daily_loss_limit`;
   - the share of the money you would accept losing on one trade that goes wrong, which sets `risk_per_trade` and how far the stops sit;
   - how far the whole portfolio could fall over a bad stretch before you would want out, which you will compare with the back-test's maximum drawdown.
 - **Sectors:** which to cover, which to leave out, any stocks you have in mind, and whether to cap any one sector.
@@ -77,10 +77,10 @@ If you would rather not use Tiingo, put your own split-adjusted files in the `ba
 ## 6. Run the back-test and read it
 
 ```sh
-~/sherwood-setup/sherwood backtest -strategy ~/sherwood-setup/strategy.yaml -bars ~/sherwood-setup/bars -capital 10000.00 -from 2023-01-03 -trades > ~/sherwood-setup/backtest.txt
+~/sherwood-setup/sherwood backtest -strategy ~/sherwood-setup/strategy.yaml -bars ~/sherwood-setup/bars -from 2023-01-03 -trades > ~/sherwood-setup/backtest.txt
 ```
 
-Use your own amount and the first date you chose. The report gives each strategy's return, maximum drawdown, win rate and turnover, and with `-trades` every filled order with the rule that made it. Compare the maximum drawdown with your answer about a bad stretch of months.
+Use the first date you chose. Each strategy starts with its own `capital`; add `-capital 10000.00` to start every strategy with the same amount instead. The report gives each strategy's return, maximum drawdown, win rate and turnover, and with `-trades` every filled order with the rule that made it. Compare the maximum drawdown with your answer about a bad stretch of months.
 
 Read the results knowing what a back-test leaves out:
 

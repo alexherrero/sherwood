@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -86,7 +88,7 @@ func TestOneStrategysLimitIsTightenedFromSettings(t *testing.T) {
 	wantIn(t, f.page("/settings?strategy=looser"), "editing the strategy&#39;s limits in the strategy file on the NAS")
 	wantResult(f.tightenStrategy("example-pullback", "max_order_value", "50.00", phoneAddr), "same")
 	wantResult(f.tightenStrategy("example-pullback", "max_order_value", "lots", phoneAddr), "invalid")
-	wantResult(f.tightenStrategy("example-pullback", "max_sector_share", "0.10", phoneAddr), "unknown")
+	wantResult(f.tightenStrategy("example-pullback", "max_order_book", "0.10", phoneAddr), "unknown")
 	wantResult(f.tightenStrategy("no-such-strategy", "max_order_value", "10.00", phoneAddr), "unknown")
 	if w := f.tightenStrategy("example-pullback", "max_order_value", "40.00", laptopAddr); w.Code != http.StatusForbidden {
 		t.Errorf("from another device = %d, want 403", w.Code)
@@ -123,4 +125,43 @@ func TestOneStrategysLimitIsTightenedFromSettings(t *testing.T) {
 	if got := snap.Books["example-trend"].Limits.MaxOrderValue.String(); got != "100.00" {
 		t.Errorf("the approval checked example-trend against %s, want 100.00", got)
 	}
+
+	// Task 013: a strategy's daily loss limit and sector share are tightened
+	// alone too, and reach the re-check.
+	wantResult(f.tightenStrategy("example-trend", "daily_loss_limit", "30.00", phoneAddr), "tightened")
+	wantResult(f.tightenStrategy("example-trend", "max_sector_share", "0.20", phoneAddr), "tightened")
+	wantResult(f.tightenStrategy("example-trend", "max_sector_share", "0.25", phoneAddr), "looser")
+	wantIn(t, f.page("/settings?strategy=tightened"), "example-trend: stops for a day after losing: $50.00 to $30.00",
+		"example-trend: largest share of its book in one sector: 30% (0.30) to 20% (0.20)")
+	o = f.propose(signals.KindBuy, "BBB", "1", "12.00")
+	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "approved")
+	_, snap = f.checker.last(t)
+	if l := snap.Books["example-trend"].Limits; l.DailyLossLimit.String() != "30.00" || l.MaxSectorShare.String() != "0.20" {
+		t.Errorf("the approval checked example-trend against %s and %v, want 30.00 and 0.20", l.DailyLossLimit, l.MaxSectorShare)
+	}
+	if l := snap.Books["example-pullback"].Limits; l.DailyLossLimit.String() != "20.00" || l.MaxSectorShare.String() != "0.30" {
+		t.Errorf("the approval checked example-pullback against %s and %v, want its own 20.00 and the top level's 0.30", l.DailyLossLimit, l.MaxSectorShare)
+	}
+}
+
+// TestSettingsShowsEachStrategysCapital is task 013's Settings check: each
+// strategy's capital, a strategy still waiting for it with the unassigned
+// cash, and one given less than its capital now.
+func TestSettingsShowsEachStrategysCapital(t *testing.T) {
+	f, _ := newTradingFixture(t)
+	f.recordHoldings("2026-11-16T14:00:00Z", "700.00")
+	tx, err := f.store.Writer().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := limits.RecordChange(context.Background(), tx, f.clock.Now(), "books.example-trend.capital", "", "900.00", limits.NAS); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	body := f.page("/settings")
+	wantIn(t, body, "Capital $1,000.00; given $900.00 so far, and sherwood fund-books on the NAS moves the difference.",
+		"Capital $500.00. The unassigned book has $700.00 of cash, short of it",
+		`<span class="badge badge--blocked">Waiting for its capital</span>`)
 }

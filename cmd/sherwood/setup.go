@@ -63,6 +63,11 @@ func runRules(e env, args []string) error {
 	fmt.Fprintln(w, "Every setting is required. Within one strategy: at most one sizing rule (a strategy with none never buys),")
 	fmt.Fprintln(w, "size_by_risk needs a fixed_stop or trailing_stop beside it, slow_days must exceed fast_days,")
 	fmt.Fprintln(w, "exit_rank must be at least top, and momentum_ranking's top must be below the number of stocks.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Each strategy also sets capital, the dollars it starts with from the account's unassigned cash, such as")
+	fmt.Fprintln(w, "capital: \"1000.00\", and its own limits, measured against its own book only: max_holdings (required),")
+	fmt.Fprintln(w, "and any of "+strings.Join(strategyLimitKeys, ", ")+",")
+	fmt.Fprintln(w, "each taken from the file's top-level limits when the strategy leaves it out.")
 	return nil
 }
 
@@ -99,8 +104,9 @@ func runCheckStrategy(e env, args []string) error {
 				kinds[d.Kind] = true
 			}
 		}
-		fmt.Fprintf(w, "- %s: portfolio_share %s, stocks %s, rules %s\n",
-			def.Name, def.PortfolioShare, strings.Join(def.Stocks, ", "), strings.Join(types, ", "))
+		fmt.Fprintf(w, "- %s: capital %s, stocks %s, rules %s\n",
+			def.Name, def.Capital, strings.Join(def.Stocks, ", "), strings.Join(types, ", "))
+		fmt.Fprintf(w, "  limits, against %s's book: %s\n", def.Name, describeLimits(def.Limits))
 		if def.IncludeWatchlist {
 			fmt.Fprintf(w, "  include_watchlist: %s also runs its rules over the watchlist (%s) and any stock added to it from the app.\n",
 				def.Name, strings.Join(strategy.Watchlist, ", "))
@@ -116,6 +122,34 @@ func runCheckStrategy(e env, args []string) error {
 		}
 	}
 	return nil
+}
+
+// strategyLimitKeys are the limits a strategy may set for itself besides
+// max_holdings, which it must.
+var strategyLimitKeys = []string{"max_order_value", "max_stock_share", "max_orders_per_day", "max_loss_from_peak",
+	"daily_loss_limit", "max_sector_share"}
+
+// describeLimits lists a strategy's limits in force, marking those taken
+// from the top level.
+func describeLimits(l config.StrategyLimits) string {
+	sector := "none"
+	if l.MaxSectorShare != nil {
+		sector = l.MaxSectorShare.String()
+	}
+	values := map[string]string{
+		"max_order_value": l.MaxOrderValue.String(), "max_stock_share": l.MaxStockShare.String(),
+		"max_orders_per_day": fmt.Sprint(l.MaxOrdersPerDay), "max_loss_from_peak": l.MaxLossFromPeak.String(),
+		"daily_loss_limit": l.DailyLossLimit.String(), "max_sector_share": sector,
+	}
+	parts := []string{fmt.Sprintf("max_holdings %d", l.MaxHoldings)}
+	for _, k := range strategyLimitKeys {
+		p := k + " " + values[k]
+		if !slices.Contains(l.Own, k) {
+			p += " (top level)"
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, ", ")
 }
 
 // runFetchBars writes one <SYMBOL>.csv per stock in the strategy file into a

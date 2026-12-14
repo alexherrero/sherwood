@@ -66,7 +66,7 @@ strategies:
 
 func breakoutStrategy(stocks, extra string) string {
 	return `  - name: test-breakout
-    portfolio_share: 0.50
+    capital: "500.00"
     stocks: [` + stocks + `]
     rules:
       - type: breakout
@@ -121,7 +121,6 @@ func TestSignalsFillOnTheNextDay(t *testing.T) {
 	r := run(t, Config{
 		Strategy: strategyFile(t, 20, breakoutStrategy("AAA", fixedAmount)),
 		Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", path...)},
-		Capital:  money.MustParseMoney("1000.00"),
 	})
 	wantTrades(t, r,
 		"2025-03-08 buy AAA 9 at 10.40",
@@ -175,7 +174,6 @@ func TestRestingStop(t *testing.T) {
 			r := run(t, Config{
 				Strategy: strategyFile(t, 20, breakoutStrategy("AAA", stop)),
 				Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", p...)},
-				Capital:  money.MustParseMoney("1000.00"),
 			})
 			wantTrades(t, r, "2025-03-08 buy AAA 9 at 10.40", tc.trade)
 			if r.StopSells != 1 {
@@ -191,7 +189,6 @@ func TestBuyNotReachedExpires(t *testing.T) {
 	r := run(t, Config{
 		Strategy: strategyFile(t, 20, breakoutStrategy("AAA", fixedAmount)),
 		Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", p...)},
-		Capital:  money.MustParseMoney("1000.00"),
 	})
 	wantTrades(t, r)
 	if r.Unfilled != 1 {
@@ -204,7 +201,6 @@ func TestCashOnly(t *testing.T) {
 	r := run(t, Config{
 		Strategy: strategyFile(t, 20, breakoutStrategy("AAA", big)),
 		Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", path...)},
-		Capital:  money.MustParseMoney("1000.00"),
 	})
 	wantTrades(t, r)
 	if r.BlockedCash != 1 {
@@ -216,7 +212,6 @@ func TestMaxHoldings(t *testing.T) {
 	r := run(t, Config{
 		Strategy: strategyFile(t, 1, breakoutStrategy("BBB, AAA", fixedAmount)),
 		Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", path...), "BBB": bars(t, "BBB", path...)},
-		Capital:  money.MustParseMoney("1000.00"),
 	})
 	// Buys are taken in symbol order, so AAA is bought and BBB blocked.
 	wantTrades(t, r, "2025-03-08 buy AAA 9 at 10.40", "2025-03-11 sell AAA 9 at 9.95")
@@ -229,7 +224,6 @@ func TestNoSizingRuleMakesNoBuys(t *testing.T) {
 	r := run(t, Config{
 		Strategy: strategyFile(t, 20, breakoutStrategy("AAA", "")),
 		Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", path...)},
-		Capital:  money.MustParseMoney("1000.00"),
 	})
 	wantTrades(t, r)
 	if r.NoSizing != 1 {
@@ -241,11 +235,11 @@ func TestRefuses(t *testing.T) {
 	s := strategyFile(t, 20, breakoutStrategy("AAA", fixedAmount))
 	good := map[string][]prices.Bar{"AAA": bars(t, "AAA", path...)}
 	for name, cfg := range map[string]Config{
-		"no capital":   {Strategy: s, Bars: good},
-		"no strategy":  {Bars: good, Capital: money.MustParseMoney("1.00")},
-		"no bars":      {Strategy: s, Bars: map[string][]prices.Bar{}, Capital: money.MustParseMoney("1.00")},
-		"empty range":  {Strategy: s, Bars: good, Capital: money.MustParseMoney("1.00"), From: dateN(100)},
-		"out of order": {Strategy: s, Bars: map[string][]prices.Bar{"AAA": {good["AAA"][1], good["AAA"][0]}}, Capital: money.MustParseMoney("1.00")},
+		"negative capital": {Strategy: s, Bars: good, Capital: money.MustParseMoney("-1.00")},
+		"no strategy":      {Bars: good, Capital: money.MustParseMoney("1.00")},
+		"no bars":          {Strategy: s, Bars: map[string][]prices.Bar{}, Capital: money.MustParseMoney("1.00")},
+		"empty range":      {Strategy: s, Bars: good, Capital: money.MustParseMoney("1.00"), From: dateN(100)},
+		"out of order":     {Strategy: s, Bars: map[string][]prices.Bar{"AAA": {good["AAA"][1], good["AAA"][0]}}, Capital: money.MustParseMoney("1.00")},
 	} {
 		if _, err := Run(cfg); !errors.Is(err, ErrConfig) {
 			t.Errorf("%s: err = %v, want ErrConfig", name, err)
@@ -281,7 +275,7 @@ func synthetic(sym string, seed, n int) []prices.Bar {
 }
 
 const mixed = `  - name: test-trend
-    portfolio_share: 0.40
+    capital: "4000.00"
     stocks: [AAA, BBB]
     rules:
       - type: moving_average_cross
@@ -295,7 +289,7 @@ const mixed = `  - name: test-trend
         settings:
           risk_per_trade: 0.02
   - name: test-momentum
-    portfolio_share: 0.30
+    capital: "3000.00"
     stocks: [AAA, BBB, CCC]
     rules:
       - type: momentum_ranking
@@ -314,7 +308,7 @@ const mixed = `  - name: test-trend
         settings:
           amount: "250.00"
   - name: test-pullback
-    portfolio_share: 0.30
+    capital: "3000.00"
     stocks: [CCC]
     rules:
       - type: pullback
@@ -346,9 +340,9 @@ func report(t *testing.T, cfg Config) string {
 
 func TestSameInputsGiveTheSameReport(t *testing.T) {
 	s := strategyFile(t, 20, mixed)
-	first := report(t, Config{Strategy: s, Bars: mixedBars(250), Capital: money.MustParseMoney("10000.00")})
+	first := report(t, Config{Strategy: s, Bars: mixedBars(250)})
 	for range 3 {
-		if again := report(t, Config{Strategy: s, Bars: mixedBars(250), Capital: money.MustParseMoney("10000.00")}); again != first {
+		if again := report(t, Config{Strategy: s, Bars: mixedBars(250)}); again != first {
 			t.Fatalf("a second run differs:\n%s\nfirst:\n%s", again, first)
 		}
 	}
@@ -370,8 +364,8 @@ func TestNoLookAhead(t *testing.T) {
 	s := strategyFile(t, 20, mixed)
 	cut := mixedBars(120)
 	later := mixedBars(250)
-	a := report(t, Config{Strategy: s, Bars: cut, Capital: money.MustParseMoney("10000.00")})
-	b := report(t, Config{Strategy: s, Bars: later, Capital: money.MustParseMoney("10000.00"), To: dateN(119)})
+	a := report(t, Config{Strategy: s, Bars: cut})
+	b := report(t, Config{Strategy: s, Bars: later, To: dateN(119)})
 	if a != b {
 		t.Fatalf("later bars changed earlier days:\n%s\nwith later bars:\n%s", a, b)
 	}
@@ -379,7 +373,7 @@ func TestNoLookAhead(t *testing.T) {
 
 func TestFromKeepsEarlierBarsAsHistory(t *testing.T) {
 	s := strategyFile(t, 20, mixed)
-	r, err := Run(Config{Strategy: s, Bars: mixedBars(250), Capital: money.MustParseMoney("10000.00"), From: dateN(100)})
+	r, err := Run(Config{Strategy: s, Bars: mixedBars(250), From: dateN(100)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +385,40 @@ func TestFromKeepsEarlierBarsAsHistory(t *testing.T) {
 			if tr.Date.Before(dateN(101)) {
 				t.Errorf("%s: a trade on %s, before the first possible fill", res.Name, date(tr.Date))
 			}
+		}
+	}
+}
+
+// TestEachStrategyStartsWithItsOwnCapital: with no Config.Capital each
+// strategy starts with its capital in the file; a Config.Capital gives every
+// strategy that amount instead.
+func TestEachStrategyStartsWithItsOwnCapital(t *testing.T) {
+	s := strategyFile(t, 20, mixed)
+	rep, err := Run(Config{Strategy: s, Bars: mixedBars(60)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, r := range rep.Results {
+		got = append(got, r.Name+" "+r.Capital.String())
+	}
+	if want := "test-trend 4000.00, test-momentum 3000.00, test-pullback 3000.00"; strings.Join(got, ", ") != want {
+		t.Errorf("capital %s, want %s", strings.Join(got, ", "), want)
+	}
+	var b strings.Builder
+	if err := rep.Write(&b, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.String(), "Starting capital: each strategy's own capital in the strategy file") {
+		t.Errorf("report does not say each strategy starts with its own capital:\n%s", b.String())
+	}
+	rep, err = Run(Config{Strategy: s, Bars: mixedBars(60), Capital: money.MustParseMoney("2500.00")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range rep.Results {
+		if r.Capital.String() != "2500.00" {
+			t.Errorf("%s capital %s with -capital 2500.00", r.Name, r.Capital)
 		}
 	}
 }

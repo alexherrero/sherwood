@@ -30,7 +30,9 @@ func TestOneStrategysLimitIsTightenedAlone(t *testing.T) {
 		{"example-pullback", "max_order_value", "0", ErrInvalid},
 		{"example-pullback", "max_holdings", "6", ErrLooser},
 		{"example-pullback", "max_loss_from_peak", "1", ErrInvalid},
-		{"example-pullback", "max_sector_share", "0.10", ErrUnknown},
+		{"example-pullback", "max_sector_share", "0.40", ErrLooser},
+		{"example-pullback", "daily_loss_limit", "20", ErrSame},
+		{"example-pullback", "max_order_book", "0.10", ErrUnknown},
 		{"nobody", "max_order_value", "10.00", ErrUnknown},
 	} {
 		if _, err := TightenStrategy(ctx, st, s, t0, c.strategy, c.key, c.value); !errors.Is(err, c.want) {
@@ -78,6 +80,28 @@ func TestOneStrategysLimitIsTightenedAlone(t *testing.T) {
 		t.Errorf("example-pullback's orders a day is %d, want 1", got)
 	}
 
+	// A strategy's daily loss limit and sector share are tightened alone
+	// too; the sector limit can be tightened from the top level's.
+	if _, err := TightenStrategy(ctx, st, s, t0, "example-pullback", "daily_loss_limit", "15.00"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := TightenStrategy(ctx, st, s, t0, "example-trend", "max_sector_share", "0.20"); err != nil {
+		t.Fatal(err)
+	}
+	a = read()
+	if got := a["example-pullback"].Limits.DailyLossLimit.String(); got != "15.00" {
+		t.Errorf("example-pullback's daily loss limit is %s, want 15.00", got)
+	}
+	if got := a["example-trend"].Limits.DailyLossLimit.String(); got != "50.00" {
+		t.Errorf("example-trend's daily loss limit is %s, want the top level's 50.00", got)
+	}
+	if got := a["example-trend"].Limits.MaxSectorShare; got == nil || got.String() != "0.20" {
+		t.Errorf("example-trend's sector share is %v, want 0.20", got)
+	}
+	if got := a["example-pullback"].Limits.MaxSectorShare; got == nil || got.String() != "0.30" {
+		t.Errorf("example-pullback's sector share is %v, want the top level's 0.30", got)
+	}
+
 	// A top-level tightening caps a strategy that sets its own value above
 	// it.
 	if _, err := Tighten(ctx, st, s, t0, OrderValue, "30"); err != nil {
@@ -103,12 +127,13 @@ func TestOneStrategysLimitIsTightenedAlone(t *testing.T) {
 }
 
 func TestStrategySettingNamesRoundTrip(t *testing.T) {
-	for _, c := range []struct{ strategy, key string }{{"swing", "max_order_value"}, {"a.b", "max_loss_from_peak"}} {
+	for _, c := range []struct{ strategy, key string }{{"swing", "max_order_value"}, {"a.b", "max_loss_from_peak"},
+		{"swing", "daily_loss_limit"}, {"swing", "max_sector_share"}} {
 		if s, k, ok := ParseStrategySetting(StrategySetting(c.strategy, c.key)); !ok || s != c.strategy || k != c.key {
 			t.Errorf("%s/%s round-trips to %q %q %v", c.strategy, c.key, s, k, ok)
 		}
 	}
-	for _, bad := range []string{"limits.max_order_value", "strategies.swing", "strategies.swing.max_sector_share", "strategies..max_holdings"} {
+	for _, bad := range []string{"limits.max_order_value", "strategies.swing", "strategies.swing.max_order_book", "strategies..max_holdings"} {
 		if _, _, ok := ParseStrategySetting(bad); ok {
 			t.Errorf("%q parsed as a strategy setting", bad)
 		}

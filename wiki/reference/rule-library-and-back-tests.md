@@ -11,7 +11,7 @@ Each entry under a strategy's `rules` is one rule type and its settings:
 ```yaml
 strategies:
   - name: example-trend
-    portfolio_share: 0.40
+    capital: "4000.00"
     stocks: [TECH1, TECH2, HLTH1]
     rules:
       - type: moving_average_cross
@@ -32,7 +32,7 @@ strategies:
 refusing to start: strategy file is invalid: strategy "example-trend": rules[0] (moving_average_cross): slow_days is missing; it must be a whole number from 3 to 300
 ```
 
-The [settings and strategy file reference](settings-and-strategy-files#rules) covers the rest of a strategy: its name, its share of the portfolio and its stocks.
+The [settings and strategy file reference](settings-and-strategy-files#rules) covers the rest of a strategy: its name, its capital and its stocks.
 
 ### Kinds of setting value
 
@@ -188,7 +188,7 @@ Sizes each buy so that a fall from its price to its stop loses at most a share o
 |---|---|---|
 | `risk_per_trade` | a fraction above 0 and below 1, such as 0.05 for 5% | the share of the strategy's capital a buy may lose if it falls to its stop |
 
-The strategy's capital is the portfolio's value times its `portfolio_share`. The share count is that capital times `risk_per_trade`, divided by the gap between the buy's limit price and the stop its stop rules would give it, rounded down. For example, with a strategy capital of 4,000.00, a `risk_per_trade` of `0.01`, a limit of 50.00 and a stop of 45.00, the buy risks 40.00 and is for 8 shares. A stop at or above the price gives no shares.
+The strategy's capital is the value of its book: its cash plus its shares at their last closes. In a back-test it is the strategy's starting capital. The share count is that capital times `risk_per_trade`, divided by the gap between the buy's limit price and the stop its stop rules would give it, rounded down. For example, with a strategy capital of 4,000.00, a `risk_per_trade` of `0.01`, a limit of 50.00 and a stop of 45.00, the buy risks 40.00 and is for 8 shares. A stop at or above the price gives no shares.
 
 ## Commands that check and test a strategy
 
@@ -223,7 +223,7 @@ Writes one bars file for every stock in every strategy, from Tiingo, with the sa
 | Flag | Meaning |
 |---|---|
 | `-bars DIR` | The folder of bars files. Required. |
-| `-capital AMOUNT` | The starting capital in dollars, above zero with at most two places, such as `10000.00`. Required. |
+| `-capital AMOUNT` | Optional. Starts every strategy with this many dollars, above zero with at most two places, such as `10000.00`, in place of its own `capital`. Left out, each strategy starts with its own `capital` from the file. |
 | `-strategy FILE` | The strategy file to test. Defaults as for `check-strategy`. |
 | `-from DATE` | The first trading date to replay. Defaults to the first bar. Bars before it are used only as history. |
 | `-to DATE` | The last trading date to replay. Defaults to the last bar. |
@@ -267,9 +267,9 @@ Fills are all or nothing.
 
 ### Limits a back-test applies, and those it does not
 
-Each strategy trades only its own capital, the starting capital times its `portfolio_share`, with no margin. That capital does not grow with profits during the run. A buy that would cost more than the cash not yet promised to earlier buys is blocked, and so is a buy of a new stock that would take the strategy past its own `max_holdings`.
+Each strategy trades only its own capital, its `capital` from the file or the `-capital` amount, with no margin. That capital does not grow with profits during the run. A buy that would cost more than the cash not yet promised to earlier buys is blocked, and so is a buy of a new stock that would take the strategy past its own `max_holdings`.
 
-**The back-test does not apply** `max_order_value`, `max_stock_share`, `max_sector_share`, `max_orders_per_day` or `daily_loss_limit`. On the NAS the risk check applies every one of them, so it may refuse orders the back-test filled. In particular, check that every `size_fixed_amount` amount is within `max_order_value` yourself, because the back-test will not warn you.
+**The back-test does not apply** `max_order_value`, `max_stock_share`, `max_sector_share`, `max_orders_per_day` or `daily_loss_limit`, whether set at the top level or by a strategy. On the NAS the risk check applies every one of them, against each strategy's own book, so it may refuse orders the back-test filled. In particular, check that every `size_fixed_amount` amount is within `max_order_value` yourself, because the back-test will not warn you.
 
 ### The report
 

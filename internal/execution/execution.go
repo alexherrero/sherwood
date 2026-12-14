@@ -257,9 +257,16 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	if r.closes, err = prices.LatestCloses(ctx, q, prev); err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
-	// Without every close the previous value is unknown; zero makes the
-	// daily loss check refuse, which fails closed.
-	previous, _ := previousValue(set, cash, r.closes)
+	// Each strategy's daily loss is measured from the closes of the trading
+	// day before prev to prev's.
+	before, err := e.calendar.PreviousTradingDay(prev)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
+	prior, err := prices.LatestCloses(ctx, q, before)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
 
 	day, err := orders.ForDate(ctx, q, session)
 	if err != nil {
@@ -324,8 +331,9 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 		}
 	}
 
-	acct, err := call(ctx, e.timeout, e.adapter.Account)
-	if err != nil {
+	// The account is read so a broker that is not answering halts trading
+	// before anything is sent; its value is not measured against.
+	if _, err := call(ctx, e.timeout, e.adapter.Account); err != nil {
 		return nil, e.brokerFailed(ctx, "Reading the account before the 09:35 send failed: "+err.Error(), err)
 	}
 	healthy := true
@@ -347,17 +355,16 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	}
 	r.strategy = e.strategy.WithWatchlist(watched)
 	r.snap = risk.Snapshot{
-		Calendar:           e.calendar,
-		Limits:             lim,
-		Sectors:            e.strategy.Sectors,
-		Watchlist:          watched,
-		Cash:               cash,
-		Books:              risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
-		Value:              acct.Value,
-		PreviousCloseValue: previous,
-		LastCloses:         r.closes,
-		DayOrders:          dayOrders,
-		BrokerHealthy:      healthy,
+		Calendar:      e.calendar,
+		Limits:        lim,
+		Sectors:       e.strategy.Sectors,
+		Watchlist:     watched,
+		Cash:          cash,
+		Books:         risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
+		LastCloses:    r.closes,
+		PriorCloses:   prior,
+		DayOrders:     dayOrders,
+		BrokerHealthy: healthy,
 	}
 	return r, nil
 }
@@ -863,21 +870,6 @@ func (e *Executor) brokerFailed(ctx context.Context, evidence string, cause erro
 	}
 	_, _, err := e.sw.ThrowOnce(ctx, halt.BrokerError, evidence)
 	return errors.Join(fmt.Errorf("%w: %s", ErrHalted, evidence), cause, err)
-}
-
-// previousValue is the portfolio's value at the previous close: the cash
-// plus each holding at its latest close in closes. ok is false, and the value
-// zero, when a holding has no close, so the value is not known.
-func previousValue(set holdings.Set, cash money.Money, closes map[string]money.Price) (v money.Money, ok bool) {
-	v = cash
-	for _, h := range set.Holdings {
-		c, ok := closes[h.Symbol]
-		if !ok {
-			return money.Money{}, false
-		}
-		v = v.Add(h.Value(c))
-	}
-	return v, true
 }
 
 // unknown moves a sent order whose outcome is not known to unknown, in its

@@ -10,11 +10,9 @@ import (
 	"strings"
 
 	"github.com/alexherrero/sherwood/internal/books"
-	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
-	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
@@ -22,10 +20,15 @@ import (
 // strategy's book, with their cost. It calls no broker and sends no order.
 const assignCommand = "assign-holding"
 
-// rebalanceCommand moves cash between the unassigned book and each
-// strategy's book, so each book's value meets its portfolio_share of the
-// account. It prints the moves and asks before making them.
-const rebalanceCommand = "rebalance-books"
+// fundCommand moves cash between the unassigned book and each strategy's
+// book, so each strategy has been given its capital in the strategy file.
+// It prints the moves and asks before making them.
+const fundCommand = "fund-books"
+
+// retiredRebalanceCommand is fund-books's old name, which topped each book
+// up to a share of the account. It is refused with a message naming
+// fund-books.
+const retiredRebalanceCommand = "rebalance-books"
 
 // errBooks wraps every refusal of the two book commands.
 var errBooks = errors.New("books")
@@ -34,10 +37,11 @@ const assignUsage = "Usage: sherwood " + assignCommand + " SYMBOL STRATEGY [SHAR
 	"Moves SHARES of SYMBOL (every unassigned share when left out) from the unassigned book to STRATEGY's book,\n" +
 	"at their average cost. STRATEGY must be in the strategy file. It sends no order and calls no broker.\n"
 
-const rebalanceUsage = "Usage: sherwood " + rebalanceCommand + " [-settings FILE] [-strategy FILE]\n\n" +
-	"Works out the cash each strategy's book needs for its value to meet its portfolio_share of the account,\n" +
-	"at the latest checked closes, prints the moves and asks you to type yes before making them.\n" +
-	"Only cash moves: a book over its share in stocks keeps them. It sends no order and calls no broker.\n"
+const fundUsage = "Usage: sherwood " + fundCommand + " [-settings FILE] [-strategy FILE]\n\n" +
+	"Compares each strategy's capital in the strategy file with the capital it has been given so far,\n" +
+	"prints the cash each book takes from or gives back to the unassigned book, and asks you to type yes\n" +
+	"before moving it. A new or raised capital is taken whole or not at all; a lowered one gives back cash,\n" +
+	"as far as the book has. Gains and losses stay in the book. It sends no order and calls no broker.\n"
 
 // bookFlags parses the two commands' shared flags and the positional
 // arguments, which may come before or after them.
@@ -113,10 +117,10 @@ func runAssignHolding(ctx context.Context, e env, args []string) error {
 	return err
 }
 
-// runRebalanceBooks moves cash between the books once you confirm; see
-// rebalanceCommand.
-func runRebalanceBooks(ctx context.Context, e env, args []string) error {
-	settingsPath, strategyPath, rest, err := bookFlags(e, rebalanceCommand, rebalanceUsage, args)
+// runFundBooks moves capital between the books once you confirm; see
+// fundCommand.
+func runFundBooks(ctx context.Context, e env, args []string) error {
+	settingsPath, strategyPath, rest, err := bookFlags(e, fundCommand, fundUsage, args)
 	if err != nil {
 		return err
 	}
@@ -136,30 +140,31 @@ func runRebalanceBooks(ctx context.Context, e env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w: %w", errBooks, err)
 	}
-	closes, err := prices.LatestCloses(ctx, q, clock.DateOf(e.clock.Now().In(clock.Eastern)))
+	given, err := books.ReadGiven(ctx, q, file)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errBooks, err)
 	}
-	moves, total, err := books.Plan(b, file, closes)
+	moves, err := books.Plan(b, file, given)
 	if err != nil {
 		return fmt.Errorf("%w: %w", errBooks, err)
 	}
 	var out strings.Builder
-	fmt.Fprintf(&out, "The account is worth %s at the latest checked closes. The unassigned book has %s of cash.\n",
-		total, b.CashOf(holdings.Unassigned))
+	fmt.Fprintf(&out, "The unassigned book has %s of cash.\n", b.CashOf(holdings.Unassigned))
 	moving := false
 	for _, m := range moves {
-		fmt.Fprintf(&out, "%s: worth %s, target %s. ", m.Strategy, m.Value, m.Target)
+		fmt.Fprintf(&out, "%s: capital %s, given %s so far. ", m.Strategy, m.Capital, m.Given)
 		switch {
 		case m.After.Cmp(m.Before) > 0:
 			fmt.Fprintf(&out, "Takes %s from the unassigned book (cash %s to %s).", m.After.Sub(m.Before), m.Before, m.After)
 		case m.After.Cmp(m.Before) < 0:
 			fmt.Fprintf(&out, "Gives %s back to the unassigned book (cash %s to %s).", m.Before.Sub(m.After), m.Before, m.After)
+		case m.Capital.Cmp(m.Given) > 0:
+			fmt.Fprintf(&out, "Needs %s more, but the unassigned cash is short, so nothing moves.", m.Short)
 		default:
 			out.WriteString("No move.")
 		}
-		if m.Short.IsPositive() {
-			fmt.Fprintf(&out, " %s short.", m.Short)
+		if m.Short.IsPositive() && m.Capital.Cmp(m.Given) < 0 {
+			fmt.Fprintf(&out, " %s stays in the book, which holds it in shares.", m.Short)
 		}
 		out.WriteString("\n")
 		moving = moving || m.Moved()
@@ -178,7 +183,7 @@ func runRebalanceBooks(ctx context.Context, e env, args []string) error {
 		_, err := io.WriteString(e.stdout, "\nNothing was moved.\n")
 		return err
 	}
-	if err := books.Rebalance(ctx, db, file, closes, moves, e.clock.Now()); err != nil {
+	if err := books.Fund(ctx, db, file, moves, e.clock.Now()); err != nil {
 		return fmt.Errorf("%w: %w", errBooks, err)
 	}
 	if err := db.Close(); err != nil {

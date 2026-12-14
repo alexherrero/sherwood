@@ -25,12 +25,12 @@ func runBacktest(e env, args []string) error {
 	strategyPath := fs.String("strategy", orDefault(e.getenv(envStrategy), defaultStrategy),
 		"path to the strategy file (env "+envStrategy+")")
 	barsDir := fs.String("bars", "", "folder of bars files, one <SYMBOL>.csv per stock with the header Date,Open,High,Low,Close (required)")
-	capitalText := fs.String("capital", "", "starting capital in dollars, such as 10000.00 (required)")
+	capitalText := fs.String("capital", "", "starting capital in dollars for every strategy, such as 10000.00 (default: each strategy's own capital)")
 	fromText := fs.String("from", "", "first trading date to replay, YYYY-MM-DD (default: the first bar)")
 	toText := fs.String("to", "", "last trading date to replay, YYYY-MM-DD (default: the last bar)")
 	trades := fs.Bool("trades", false, "list every filled order under each strategy")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: sherwood backtest -bars DIR -capital AMOUNT [-strategy FILE] [-from DATE] [-to DATE] [-trades]")
+		fmt.Fprintln(fs.Output(), "Usage: sherwood backtest -bars DIR [-capital AMOUNT] [-strategy FILE] [-from DATE] [-to DATE] [-trades]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -42,9 +42,13 @@ func runBacktest(e env, args []string) error {
 	if *barsDir == "" {
 		return errors.New("backtest: -bars is required")
 	}
-	capital, err := money.ParseMoney(*capitalText)
-	if err != nil || !capital.IsPositive() || !capital.IsCents() {
-		return fmt.Errorf("backtest: -capital must be a dollar amount above zero with at most two places, such as 10000.00")
+	var capital money.Money
+	if *capitalText != "" {
+		c, err := money.ParseMoney(*capitalText)
+		if err != nil || !c.IsPositive() || !c.IsCents() {
+			return fmt.Errorf("backtest: -capital must be a dollar amount above zero with at most two places, such as 10000.00")
+		}
+		capital = c
 	}
 	from, err := parseDate(backtestCommand, "from", *fromText)
 	if err != nil {

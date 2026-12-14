@@ -10,16 +10,15 @@ import (
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/broker/brokertest"
 	"github.com/alexherrero/sherwood/internal/halt"
-	"github.com/alexherrero/sherwood/internal/limits"
-	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
-// Every symbol, price, amount and limit here is made up. The example file's
-// daily loss limit is 50.00; the harness holds 10 AAA at a 10.00 close and
-// 10000.00 cash, so the previous close's value is 10100.00.
+// Every symbol, price and amount here is made up. The account-wide daily
+// loss check is retired (task 013): each strategy's daily loss is measured
+// against its own book by the risk check, so the 15-minute check here is the
+// open-order one.
 
 // checkTime is mid-morning of the session, inside market hours.
 var checkTime = sendTime.Add(70 * time.Minute) // 10:45
@@ -27,13 +26,6 @@ var checkTime = sendTime.Add(70 * time.Minute) // 10:45
 // sessionExpired is the helper's answer when the broker session needs a new
 // login.
 var sessionExpired = &broker.HelperError{Op: "account", Code: broker.CodeLoginNeeded, Message: "made-up: no usable session"}
-
-func (h *harness) lossCheck(t *testing.T, value string) (Loss, error) {
-	t.Helper()
-	h.clock.Set(checkTime)
-	h.fake.Acct.Value = money.MustParseMoney(value)
-	return h.ex.CheckDailyLoss(context.Background(), session)
-}
 
 // pushes counts the trading-halted pushes sent.
 func (h *harness) pushes() int {
@@ -46,105 +38,19 @@ func (h *harness) pushes() int {
 	return n
 }
 
-func TestALossUnderTheLimitDoesNotHalt(t *testing.T) {
-	for _, value := range []string{"10100.00", "10200.00", "10050.01"} {
-		h := newHarness(t, passAll{})
-		h.hold(t, map[string]string{"AAA": "10"})
-		l, err := h.lossCheck(t, value)
-		if err != nil {
-			t.Fatalf("%s: %v", value, err)
-		}
-		if l.Reached || h.halted(t).On() {
-			t.Errorf("%s: reached %v, halts %+v; want no halt", value, l.Reached, h.halted(t).Active)
-		}
-		if !l.Previous.Equal(money.MustParseMoney("10100.00")) || !l.Limit.Equal(money.MustParseMoney("50.00")) {
-			t.Errorf("%s: measured %+v", value, l)
-		}
-		if h.fake.Count(brokertest.Account) != 1 || len(h.fake.Calls()) != 1 {
-			t.Errorf("%s: calls %+v, want one account read", value, h.fake.Calls())
-		}
-	}
-}
-
-// A loss that reaches the limit halts trading with the figures as evidence,
-// and a loss that grows over later checks keeps the one halt and push.
-func TestALossPastTheLimitHaltsTradingOnce(t *testing.T) {
-	h := newHarness(t, passAll{})
-	h.hold(t, map[string]string{"AAA": "10"})
-	l, err := h.lossCheck(t, "10050.00") // exactly the limit reaches it
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !l.Reached || !l.Loss.Equal(money.MustParseMoney("50.00")) {
-		t.Fatalf("measured %+v, want the limit reached", l)
-	}
-	st := h.halted(t)
-	if len(st.Active) != 1 || st.Active[0].Cause != halt.DailyLoss {
-		t.Fatalf("halts %+v, want one daily_loss halt", st.Active)
-	}
-	want := "The account is worth $10050.00 at the broker, down $50.00 from $10100.00 at the close of 2026-03-02, which reaches the $50.00 daily loss limit."
-	if st.Active[0].Evidence != want {
-		t.Errorf("evidence:\n got %q\nwant %q", st.Active[0].Evidence, want)
-	}
-	for _, value := range []string{"10000.00", "9900.00"} {
-		h.clock.Advance(15 * time.Minute)
-		if l, err := h.lossCheck(t, value); err != nil || !l.Reached {
-			t.Fatalf("%s: %+v, %v", value, l, err)
-		}
-	}
-	if n := len(h.halted(t).Active); n != 1 || h.pushes() != 1 {
-		t.Errorf("%d halts and %d pushes, want one each", n, h.pushes())
-	}
-	if h.fake.Count(brokertest.Place) != 0 || h.fake.Count(brokertest.Cancel) != 0 {
-		t.Errorf("the check placed or cancelled: %+v", h.fake.Calls())
-	}
-}
-
-// The limit is the one in force: a limit tightened from the phone app is
-// the one the check compares against.
-func TestTheLossCheckUsesTheTightenedLimit(t *testing.T) {
-	h := newHarness(t, passAll{})
-	h.hold(t, map[string]string{"AAA": "10"})
-	if _, err := limits.Tighten(context.Background(), h.store, h.strategy, prevShut, limits.DailyLoss, "20.00"); err != nil {
-		t.Fatal(err)
-	}
-	l, err := h.lossCheck(t, "10075.00")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !l.Reached || !l.Limit.Equal(money.MustParseMoney("20.00")) || !h.halted(t).Has(halt.DailyLoss) {
-		t.Fatalf("measured %+v, halts %+v; want the tightened 20.00 limit reached", l, h.halted(t).Active)
-	}
-}
-
-func TestALossThatCannotBeMeasuredFailsWithoutAHalt(t *testing.T) {
-	h := newHarness(t, passAll{})
-	h.hold(t, map[string]string{"CCC": "10"}) // CCC has no close
-	if _, err := h.lossCheck(t, "1.00"); !errors.Is(err, ErrLossUnknown) {
-		t.Fatalf("err %v, want ErrLossUnknown", err)
-	}
-	if h.halted(t).On() {
-		t.Errorf("halts %+v, want none", h.halted(t).Active)
-	}
-}
-
 // An expired session fails every check until you log in again: it halts
 // trading as a broker error, saying a login is needed, once, with one push,
-// across both checks and many slots.
+// across many slots.
 func TestAnExpiredSessionHaltsOnce(t *testing.T) {
 	h := newHarness(t, passAll{})
 	h.hold(t, map[string]string{"AAA": "10"})
 	for range 3 {
-		h.fake.Fail(brokertest.Account, sessionExpired)
 		h.fake.Fail(brokertest.OpenOrders, sessionExpired)
 	}
 	for i := range 3 {
 		h.clock.Set(checkTime.Add(time.Duration(i) * 15 * time.Minute))
-		if _, err := h.ex.CheckDailyLoss(context.Background(), session); !errors.Is(err, ErrHalted) || !broker.LoginNeeded(err) {
-			t.Fatalf("slot %d: loss check = %v, want ErrHalted wrapping login_needed", i, err)
-		}
-		if _, err := h.ex.CheckOpenOrders(context.Background()); !errors.Is(err, ErrHalted) {
-			t.Fatalf("slot %d: open orders check = %v, want ErrHalted", i, err)
+		if _, err := h.ex.CheckOpenOrders(context.Background()); !errors.Is(err, ErrHalted) || !broker.LoginNeeded(err) {
+			t.Fatalf("slot %d: open orders check = %v, want ErrHalted wrapping login_needed", i, err)
 		}
 	}
 	st := h.halted(t)
@@ -159,27 +65,12 @@ func TestAnExpiredSessionHaltsOnce(t *testing.T) {
 		Device: "100.64.0.10"}); err != nil {
 		t.Fatal(err)
 	}
-	h.fake.Fail(brokertest.Account, sessionExpired)
-	if _, err := h.ex.CheckDailyLoss(context.Background(), session); !errors.Is(err, ErrHalted) {
+	h.fake.Fail(brokertest.OpenOrders, sessionExpired)
+	if _, err := h.ex.CheckOpenOrders(context.Background()); !errors.Is(err, ErrHalted) {
 		t.Fatal(err)
 	}
 	if n := len(h.halted(t).Active); n != 1 || h.pushes() != 2 {
 		t.Errorf("after a reset: %d active halts, %d pushes; want 1 and 2", n, h.pushes())
-	}
-}
-
-// Any other failed call halts as a broker error without the login words.
-func TestAFailedAccountReadHaltsAsABrokerError(t *testing.T) {
-	h := newHarness(t, passAll{})
-	h.hold(t, map[string]string{"AAA": "10"})
-	h.fake.Fail(brokertest.Account, errors.New("made-up time-out"))
-	if _, err := h.lossCheck(t, "10100.00"); !errors.Is(err, ErrHalted) {
-		t.Fatalf("err %v, want ErrHalted", err)
-	}
-	st := h.halted(t)
-	if !st.Has(halt.BrokerError) || strings.Contains(st.Active[0].Evidence, SessionExpired) ||
-		!strings.Contains(st.Active[0].Evidence, "made-up time-out") {
-		t.Errorf("halts %+v", st.Active)
 	}
 }
 

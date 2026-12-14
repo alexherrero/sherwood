@@ -376,10 +376,10 @@ func riskKind(t orders.Type) risk.Kind {
 }
 
 // snapshot is the risk check's preview for o's session, as things stand now:
-// the current holdings and cash, valued at the latest checked closes before
-// the session, and the session's other orders. A holding with no close, or
-// no cash reading, leaves the value at zero, which refuses buys and ordinary
-// sells: it fails closed.
+// the current holdings, cash and books, the latest checked closes before the
+// session and the closes of the trading day before those, and the session's
+// other orders. A book holding a stock with no close refuses buys and
+// ordinary sells: it fails closed.
 func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Snapshot, error) {
 	prev, err := s.calendar.PreviousTradingDay(o.Date)
 	if err != nil {
@@ -397,21 +397,21 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
-	var cash, value money.Money
+	before, err := s.calendar.PreviousTradingDay(prev)
+	if err != nil {
+		return risk.Snapshot{}, fmt.Errorf("web: %w", err)
+	}
+	prior, err := prices.LatestCloses(ctx, tx, before)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
+	var cash money.Money
 	switch c, err := holdings.LatestCash(ctx, tx); {
 	case errors.Is(err, holdings.ErrNone):
 	case err != nil:
 		return risk.Snapshot{}, err
 	default:
-		cash, value = c.Amount, c.Amount
-		for _, h := range set.Holdings {
-			last, ok := closes[h.Symbol]
-			if !ok {
-				value = money.Money{}
-				break
-			}
-			value = value.Add(h.Value(last))
-		}
+		cash = c.Amount
 	}
 	bookHeld, bookCash, err := holdings.CurrentPositions(ctx, tx)
 	if err != nil {
@@ -448,21 +448,20 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		return risk.Snapshot{}, err
 	}
 	return risk.Snapshot{
-		Now:                now,
-		Calendar:           s.calendar,
-		Preview:            true,
-		Limits:             lim,
-		Sectors:            s.strategy.Sectors,
-		Watchlist:          watched,
-		Held:               held,
-		Cash:               cash,
-		Books:              risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
-		Value:              value,
-		PreviousCloseValue: value,
-		LastCloses:         closes,
-		DayOrders:          day,
-		SwitchOff:          !sw.On(),
-		BrokerHealthy:      s.brokerHealthy(ctx),
+		Now:           now,
+		Calendar:      s.calendar,
+		Preview:       true,
+		Limits:        lim,
+		Sectors:       s.strategy.Sectors,
+		Watchlist:     watched,
+		Held:          held,
+		Cash:          cash,
+		Books:         risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
+		LastCloses:    closes,
+		PriorCloses:   prior,
+		DayOrders:     day,
+		SwitchOff:     !sw.On(),
+		BrokerHealthy: s.brokerHealthy(ctx),
 	}, nil
 }
 

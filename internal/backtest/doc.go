@@ -45,8 +45,9 @@
 //
 // A buy or add is a day limit order at the latest close times one plus the
 // strategy file's buy_limit_margin, rounded to the cent. It is sized by the
-// strategy's sizing rule at that limit, with the strategy's capital (the
-// starting capital times its portfolio_share, cut to the cent) as Capital.
+// strategy's sizing rule at that limit, with the strategy's starting capital
+// (its capital in the strategy file, or the -capital given for every
+// strategy) as Capital.
 // The stop passed to the sizing rule is the one the strategy's stop rules give
 // a holding bought at the limit on D. A strategy with no sizing rule makes no
 // buys.
@@ -60,6 +61,9 @@
 // strategy's own max_holdings (at most 50), counting stocks with a sell pending as
 // still held. The other risk-check limits (order value, stock share, sector,
 // order count, daily loss) are not applied in a back-test.
+//
+// A strategy's capital is not taken from any shared pot: each strategy is
+// replayed alone, as if its book held its capital in cash on the first day.
 //
 // # Figures
 //

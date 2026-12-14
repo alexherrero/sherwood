@@ -13,12 +13,12 @@
 version: 1
 
 limits:
-  max_stock_share: 0.10            # placeholder: at most 10% of the portfolio in one stock
+  max_stock_share: 0.10            # placeholder: at most 10% of a strategy's book in one stock
   max_order_value: "100.00"        # placeholder dollar amount
   max_orders_per_day: 3
   max_loss_from_peak: 0.15         # placeholder: a strategy pauses 15% below its book's highest value
-  daily_loss_limit: "50.00"        # placeholder dollar amount
-  max_sector_share: 0.30
+  daily_loss_limit: "50.00"        # placeholder: a strategy's loss in one trading day that stops it for the next session
+  max_sector_share: 0.30           # placeholder: at most 30% of a strategy's book in one sector
   max_limit_distance: 0.05
   buy_limit_margin: 0.01
   fractional_shares: false
@@ -32,10 +32,12 @@ limits:
 watchlist: [TECH1, TECH2, INDU1, HLTH1, STPL1, ENRG1, FINC1, UTIL1, HLTH2]
 
 # Three kinds of trade, spread across sectors, so the whole does not lean on
-# one market direction. The shares add up to 0.80, leaving the rest as cash.
+# one market direction. Each strategy's capital is moved to it from the
+# unassigned cash in the account; whatever no strategy is given stays
+# unassigned, with any stocks you manage by hand.
 strategies:
   - name: example-trend
-    portfolio_share: 0.30
+    capital: "3000.00"             # placeholder: the dollars this strategy starts with
     stocks: [TECH1, TECH2, INDU1]
     limits:
       max_holdings: 3
@@ -52,11 +54,12 @@ strategies:
           risk_per_trade: 0.01
 
   - name: example-pullback
-    portfolio_share: 0.25
+    capital: "2500.00"
     stocks: [HLTH1, STPL1]
     limits:
       max_holdings: 2
       max_order_value: "50.00"     # placeholder: a tighter cap for this strategy alone
+      daily_loss_limit: "25.00"    # placeholder: this strategy stops sooner on a bad day
     # Also run these rules over the watchlist in force, which includes any
     # candidate added from the Feed view. Optional; left out means false.
     include_watchlist: true
@@ -74,7 +77,7 @@ strategies:
           amount: "100.00"
 
   - name: example-momentum
-    portfolio_share: 0.25
+    capital: "2500.00"
     stocks: [ENRG1, FINC1, UTIL1, HLTH2]
     limits:
       max_holdings: 4

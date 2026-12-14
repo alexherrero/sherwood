@@ -38,29 +38,29 @@ These are not negotiable, whatever the operator or any file says.
 Ask one topic at a time, in plain words, and wait for each answer. Use multiple-choice questions where the answer is a choice. If the operator has no view on something, say which starting value you will use and that they can change it. Keep their answers only in `$WORK/answers.md`.
 
 1. **Goals.** What do they want sherwood to do: grow the money over years, hold steadier and lose less in bad markets, or a mix? How long do they expect to leave it running? How often are they happy to approve buys on the phone (every buy waits for their approval)?
-2. **Amount.** How much will sherwood manage, in dollars? This is the back-test's starting capital and the yardstick for every dollar limit. Write it with cents, such as `10000.00`.
+2. **Amount.** How much will sherwood manage, in dollars? Write it with cents, such as `10000.00`. You split it between the strategies as each one's `capital`, so it must be cash in the account that no strategy has been given yet. Stocks they manage by hand stay outside every strategy and never count toward a limit.
 3. **Loss tolerance.** Ask three separate questions:
-   - In one bad day, what loss in dollars should stop trading for the rest of that day? (`daily_loss_limit`)
+   - In one bad day, what loss in dollars on one strategy should stop that strategy for the next session? (`daily_loss_limit`; a strategy may have its own)
    - On a single trade that goes wrong, what share of the money would they accept losing? (`risk_per_trade`, and how far stops sit)
    - Over a bad stretch of months, how far could one strategy fall from its best before they would want it paused? (`max_loss_from_peak`; compare with the back-test's maximum drawdown)
-4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector (`max_sector_share`, optional)?
+4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector of a strategy's money (`max_sector_share`, optional; a strategy may have its own)?
 5. **Practical.** Does their broker account allow fractional shares (`fractional_shares`)? Roughly how many stocks at once feels manageable for each strategy (`max_holdings`, at most 50 per strategy, and at most 10 strategies)? How many weeks of paper trading do they want before live mode can be turned on (`min_paper_weeks`, at least 1; 4 or more is the example's starting point)?
 
 ## Step 3: draft the strategy file
 
 Write `$WORK/strategy.yaml`. Start it with a comment saying it was written by the strategy-setup skill, the date, and that it is not financial advice. Follow the shape of the example file.
 
-**Limits.** Translate the answers directly; every limit except `max_sector_share` is required. The first three and `max_loss_from_peak` are each strategy's own limits, checked against its book; the top-level value applies to every strategy that does not set its own under its `limits:`. Give a speculative strategy tighter limits of its own and let a long-term one use the top level's.
+**Limits.** Translate the answers directly; every limit except `max_sector_share` is required. The first three, `max_loss_from_peak`, `daily_loss_limit` and `max_sector_share` are each strategy's own limits, checked against its book alone; the top-level value applies to every strategy that does not set its own under its `limits:`. Give a speculative strategy tighter limits of its own and let a long-term one use the top level's.
 
 | Limit | From |
 |---|---|
 | `max_stock_share` | How concentrated they are willing to be within one strategy's book. The example uses 0.10. |
-| `max_order_value` | No bigger than amount × `max_stock_share`. It must be at least every `size_fixed_amount` amount, or the risk check will refuse those buys (the back-test does not apply this limit, so it will not warn you). |
+| `max_order_value` | No bigger than a strategy's capital × `max_stock_share`. It must be at least every `size_fixed_amount` amount, or the risk check will refuse those buys (the back-test does not apply this limit, so it will not warn you). |
 | `max_orders_per_day` | How many approvals a day they are happy with. |
-| `daily_loss_limit` | Their one-bad-day answer, in dollars with cents. |
+| `daily_loss_limit` | Their one-bad-day answer, in dollars with cents. It is measured on one strategy's shares from one close to the next, and a strategy that reaches it makes no buys or ordinary sells for the next session; its stops still work. |
 | `max_loss_from_peak` | Their bad-stretch answer as a share, such as 0.15. A strategy whose book falls this far below its highest value pauses until they resume it. |
 | `max_holdings` | Set in each strategy's `limits:`, never at the top level: their answer, at most 50, and at least the stocks that strategy may hold at once. |
-| `max_sector_share` | Their answer, or leave it out to switch the sector limit off. When it is set, add a `sectors:` map giving every stock on the watchlist and in a strategy its sector, or sherwood refuses to start. A stock can then be added from the Feed view only if `sectors` names it, so offer to list sectors for stocks they may want to add later. |
+| `max_sector_share` | Their answer, or leave it out to switch the sector limit off. When it is set, at the top level or for one strategy, add a `sectors:` map giving every stock of each strategy that has it its sector (and the watchlist's, when that strategy has `include_watchlist`), or sherwood refuses to start. A stock can then be added from the Feed view only if `sectors` names it, so offer to list sectors for stocks they may want to add later. |
 | `max_limit_distance`, `buy_limit_margin`, `price_cross_check_tolerance` | Keep the example's 0.05, 0.01 and 0.02 unless they ask otherwise. `buy_limit_margin` must not exceed `max_limit_distance`. |
 | `fractional_shares`, `min_paper_weeks` | Their answers. |
 
@@ -72,8 +72,9 @@ Write `$WORK/strategy.yaml`. Start it with a comment saying it was written by th
 
 For each strategy:
 
-- Give it a short lower-case name, a `portfolio_share`, its `stocks` and its `rules`. Put every stock any strategy lists on the `watchlist` too: the risk check refuses a buy of a stock that is neither watched nor held.
-- Ask whether this strategy should also look at stocks the operator adds from the research feed. If yes, set `include_watchlist: true`: its rules then run over the watchlist in force (the file's watchlist plus anything added with the Feed view's "Add to watchlist" tap) as well as its own `stocks`. Pick a strategy whose rules suit an unfamiliar stock, such as a pullback or trend rule with a stop, and say that an added stock's buys still pass the risk check and wait for approval. A `momentum_ranking` that opts in ranks the watched stocks too. Leave it out for a strategy meant to trade only its own list. All `portfolio_share` values together must be at most 1; leaving some unallocated keeps cash.
+- Give it a short lower-case name, a `capital` in dollars with cents (such as `capital: "1000.00"`), its `stocks` and its `rules`. Put every stock any strategy lists on the `watchlist` too: the risk check refuses a buy of a stock that is neither watched nor held.
+- Ask whether this strategy should also look at stocks the operator adds from the research feed. If yes, set `include_watchlist: true`: its rules then run over the watchlist in force (the file's watchlist plus anything added with the Feed view's "Add to watchlist" tap) as well as its own `stocks`. Pick a strategy whose rules suit an unfamiliar stock, such as a pullback or trend rule with a stop, and say that an added stock's buys still pass the risk check and wait for approval. A `momentum_ranking` that opts in ranks the watched stocks too. Leave it out for a strategy meant to trade only its own list.
+- Keep every `capital` together within the amount from step 2. The first after-close run with that much unassigned cash moves each strategy's capital into its book, whole or not at all; a strategy waits, and Settings says so, until the cash is there. After you change a capital later, `sherwood fund-books` on the NAS moves the difference.
 - Use well-known, heavily traded stocks in the operator's chosen sectors, or the ones they named. Say that picking today's well-known names makes any back-test look better than it would have been in real time.
 - Give it exactly one sizing rule. A strategy with none never buys. `size_by_risk` sizes from their per-trade loss answer and needs a stop rule in the same strategy; `size_fixed_amount` spends a fixed dollar amount per buy.
 - Give it at least one stop rule, with the distance set from their loss answers.
@@ -116,10 +117,10 @@ If the operator would rather not use Tiingo, they can supply their own split-adj
 
 ## Step 6: back-test
 
-Run, with the operator's amount and the first date you chose:
+Run, with the first date you chose. Each strategy starts with its own `capital`; add `-capital AMOUNT` only to start every strategy with the same amount instead:
 
 ```bash
-"$WORK/sherwood" backtest -strategy "$WORK/strategy.yaml" -bars "$WORK/bars" -capital AMOUNT -from YYYY-MM-DD -trades > "$WORK/backtest.txt"
+"$WORK/sherwood" backtest -strategy "$WORK/strategy.yaml" -bars "$WORK/bars" -from YYYY-MM-DD -trades > "$WORK/backtest.txt"
 ```
 
 Show the report's per-strategy return, maximum drawdown, win rate and turnover, and compare the drawdown with their "bad stretch of months" answer. Then say what the back-test leaves out:

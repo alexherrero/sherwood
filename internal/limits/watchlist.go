@@ -107,11 +107,11 @@ func Watch(ctx context.Context, st *store.Store, s *config.Strategy, at time.Tim
 		if slices.Contains(watched, sym) {
 			return fmt.Errorf("%w: %s", ErrWatched, sym)
 		}
-		eff, err := Effective(ctx, tx, s)
+		needs, err := WatchNeedsSector(ctx, tx, s)
 		if err != nil {
 			return err
 		}
-		if eff.MaxSectorShare != nil && s.Sectors[sym] == "" {
+		if needs && s.Sectors[sym] == "" {
 			return fmt.Errorf("%w: %s", ErrNoSector, sym)
 		}
 		id, err := insert(ctx, tx, at, WatchSetting, "", sym, Phone)

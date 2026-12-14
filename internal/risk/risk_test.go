@@ -1,6 +1,7 @@
 package risk
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,13 +35,14 @@ func ptr(d config.Decimal) *config.Decimal { return &d }
 // snapshot is a portfolio worth $1000.00 with $500.00 cash, 2 AAA (tech, at
 // $20.00) and 3 BBB (energy, at $50.00), on the trading day at 10:00 ET with
 // nothing else sent today. The strategy "test" owns every share, and its book
-// is worth $1000.00 too: $810.00 of its cash and the shares.
+// is worth $1000.00 too: $810.00 of its cash and the shares. The closes of the
+// day before were the same, so no strategy lost money over the last day.
 func snapshot() Snapshot {
 	held := map[string]money.Quantity{"AAA": q("2"), "BBB": q("3")}
 	return Snapshot{
 		Books: map[string]Book{"test": {Held: held, Cash: m("810.00"), Limits: config.StrategyLimits{
 			MaxHoldings: 5, MaxOrderValue: m("100.00"), MaxStockShare: dec("0.10"), MaxOrdersPerDay: 3,
-			MaxLossFromPeak: dec("0.20")}}},
+			MaxLossFromPeak: dec("0.20"), DailyLossLimit: m("50.00"), MaxSectorShare: ptr(dec("0.30"))}}},
 		Now:      at(tradingDay, 10, 0),
 		Calendar: clock.NYSE(),
 		Limits: config.Limits{
@@ -52,15 +54,14 @@ func snapshot() Snapshot {
 			MaxLimitDistance: dec("0.05"),
 			BuyLimitMargin:   dec("0.01"),
 		},
-		Sectors:            map[string]string{"AAA": "tech", "BBB": "energy", "CCC": "tech", "DDD": "health"},
-		Watchlist:          []string{"CCC", "DDD"},
-		Held:               held,
-		Cash:               m("500.00"),
-		Value:              m("1000.00"),
-		PreviousCloseValue: m("1000.00"),
-		LastCloses:         map[string]money.Price{"AAA": p("20.00"), "BBB": p("50.00"), "CCC": p("10.00"), "DDD": p("30.00")},
-		SwitchOff:          true,
-		BrokerHealthy:      true,
+		Sectors:       map[string]string{"AAA": "tech", "BBB": "energy", "CCC": "tech", "DDD": "health"},
+		Watchlist:     []string{"CCC", "DDD"},
+		Held:          held,
+		Cash:          m("500.00"),
+		LastCloses:    map[string]money.Price{"AAA": p("20.00"), "BBB": p("50.00"), "CCC": p("10.00"), "DDD": p("30.00")},
+		PriorCloses:   map[string]money.Price{"AAA": p("20.00"), "BBB": p("50.00"), "CCC": p("10.00"), "DDD": p("30.00")},
+		SwitchOff:     true,
+		BrokerHealthy: true,
 	}
 }
 
@@ -191,14 +192,36 @@ func TestEachLimit(t *testing.T) {
 		}, CheckOrderCount, true, "order 1 of at most 3"},
 
 		// Daily loss limit.
-		{"loss under the limit", buy, func(_ *Order, s *Snapshot) { s.Value = m("960.00") },
-			CheckDailyLoss, true, "lost $40.00 since the previous close, under the $50.00 limit"},
-		{"loss reaching the limit", buy, func(_ *Order, s *Snapshot) { s.Value = m("950.00") },
-			CheckDailyLoss, false, "lost $50.00 since the previous close, which reaches the $50.00 daily loss limit"},
-		{"a gain", sell, func(_ *Order, s *Snapshot) { s.Value = m("1020.00") },
-			CheckDailyLoss, true, "has not lost money"},
-		{"no previous close value", sell, func(_ *Order, s *Snapshot) { s.PreviousCloseValue = m("0") },
-			CheckDailyLoss, false, "value at the previous close is not known"},
+		// Task 013: each strategy's loss over the last trading day, on its own
+		// shares only.
+		{"loss under the limit", buy, func(_ *Order, s *Snapshot) { s.PriorCloses["AAA"] = p("40.00") },
+			CheckDailyLoss, true, "test's shares lost $40.00 over the last trading day, under its $50.00 limit"},
+		{"loss reaching the limit", buy, func(_ *Order, s *Snapshot) { s.PriorCloses["AAA"] = p("45.00") },
+			CheckDailyLoss, false, "test's shares lost $50.00 over the last trading day, which reaches its $50.00 daily loss limit, so its trading has stopped for this session"},
+		{"a gain", sell, func(_ *Order, s *Snapshot) { s.PriorCloses["AAA"] = p("10.00") },
+			CheckDailyLoss, true, "did not lose money over the last trading day"},
+		{"no close the day before", sell, func(_ *Order, s *Snapshot) { delete(s.PriorCloses, "BBB") },
+			CheckDailyLoss, false, "There are not two closes for BBB to measure test's loss"},
+		{"the strategy's own limit", buy, func(_ *Order, s *Snapshot) {
+			s.PriorCloses["AAA"] = p("25.00")
+			limitsOf(s, func(l *config.StrategyLimits) { l.DailyLossLimit = m("10.00") })
+		}, CheckDailyLoss, false, "test's shares lost $10.00 over the last trading day, which reaches its $10.00 daily loss limit"},
+		{"one strategy stopped while another trades", buy, func(o *Order, s *Snapshot) {
+			s.PriorCloses["AAA"] = p("26.00")
+			s.Books["other"] = Book{Held: map[string]money.Quantity{"AAA": q("10")}, Cash: m("500.00"),
+				Limits: config.StrategyLimits{MaxHoldings: 5, MaxOrderValue: m("100.00"), MaxStockShare: dec("1"), MaxOrdersPerDay: 3,
+					DailyLossLimit: m("50.00")}}
+			o.Strategy = "other"
+		}, CheckDailyLoss, false, "other's shares lost $60.00 over the last trading day, which reaches its $50.00 daily loss limit"},
+		{"the other strategy's loss leaves this one trading", buy, func(_ *Order, s *Snapshot) {
+			s.PriorCloses["AAA"] = p("26.00")
+			s.Books["other"] = Book{Held: map[string]money.Quantity{"AAA": q("10")}, Limits: config.StrategyLimits{DailyLossLimit: m("50.00")}}
+		}, CheckDailyLoss, true, "test's shares lost $12.00 over the last trading day, under its $50.00 limit"},
+		{"shares no strategy owns do not count", buy, func(_ *Order, s *Snapshot) {
+			s.Held = maps.Clone(s.Held) // the account's shares only, not test's book
+			s.Held["EEE"] = q("100")
+			s.LastCloses["EEE"], s.PriorCloses["EEE"] = p("10.00"), p("90.00")
+		}, CheckDailyLoss, true, "test's shares did not lose money"},
 
 		// Number of holdings.
 		{"holdings at the limit", buy, func(_ *Order, s *Snapshot) { limitsOf(s, func(l *config.StrategyLimits) { l.MaxHoldings = 3 }) },
@@ -231,20 +254,32 @@ func TestEachLimit(t *testing.T) {
 			limitsOf(s, func(l *config.StrategyLimits) { l.MaxHoldings = 3 })
 		}, CheckHoldings, true, "test's book would have 3 holdings; the limit is 3"},
 
-		// One sector's share of the portfolio.
-		{"sector under the limit", buy, nil, CheckSectorShare, true, "the tech sector would be 9.1% of the portfolio; the limit is 30%"},
-		{"sector over the limit", buy, func(_ *Order, s *Snapshot) { s.Limits.MaxSectorShare = ptr(dec("0.08")) },
-			CheckSectorShare, false, "the tech sector would be 9.1% of the portfolio ($90.50 of $1000.00), over the 8% limit"},
-		{"sector counts today's open buys", buy, func(_ *Order, s *Snapshot) {
-			s.Limits.MaxSectorShare = ptr(dec("0.10"))
-			s.DayOrders = []DayOrder{{Symbol: "AAA", Kind: Buy, Value: m("20.00"), Open: true}}
+		// One sector's share of the strategy's book (task 013).
+		{"sector under the limit", buy, nil, CheckSectorShare, true, "the tech sector would be 9.1% of test's book; the limit is 30%"},
+		{"sector over the limit", buy, func(_ *Order, s *Snapshot) {
+			limitsOf(s, func(l *config.StrategyLimits) { l.MaxSectorShare = ptr(dec("0.08")) })
+		}, CheckSectorShare, false, "the tech sector would be 9.1% of test's book ($90.50 of $1000.00), over the 8% limit"},
+		{"sector counts the strategy's open buys", buy, func(_ *Order, s *Snapshot) {
+			limitsOf(s, func(l *config.StrategyLimits) { l.MaxSectorShare = ptr(dec("0.10")) })
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "AAA", Kind: Buy, Value: m("20.00"), Open: true}}
 		}, CheckSectorShare, false, "over the 10% limit"},
+		{"another strategy's open buys and shares do not count", buy, func(_ *Order, s *Snapshot) {
+			limitsOf(s, func(l *config.StrategyLimits) { l.MaxSectorShare = ptr(dec("0.10")) })
+			s.DayOrders = []DayOrder{{Strategy: "other", Symbol: "AAA", Kind: Buy, Value: m("200.00"), Open: true}}
+			s.Books["other"] = Book{Held: map[string]money.Quantity{"AAA": q("40")}}
+			s.Held = maps.Clone(s.Held)
+			s.Held["AAA"] = q("42")
+		}, CheckSectorShare, true, "the tech sector would be 9.1% of test's book; the limit is 10%"},
+		{"a small book reaches its sector limit sooner", buy, func(o *Order, s *Snapshot) {
+			s.Books["small"] = Book{Cash: m("100.00"), Limits: config.StrategyLimits{MaxSectorShare: ptr(dec("0.30"))}}
+			o.Strategy = "small"
+		}, CheckSectorShare, false, "the tech sector would be 50.5% of small's book ($50.50 of $100.00), over the 30% limit"},
 		{"stock with no sector", buy, func(_ *Order, s *Snapshot) { delete(s.Sectors, "CCC") },
 			CheckSectorShare, false, "gives no sector for CCC"},
 		{"no sector limit", buy, func(_ *Order, s *Snapshot) {
-			s.Limits.MaxSectorShare = nil
+			limitsOf(s, func(l *config.StrategyLimits) { l.MaxSectorShare = nil })
 			s.Sectors = nil
-		}, CheckSectorShare, true, "No sector limit is set"},
+		}, CheckSectorShare, true, "test has no sector limit"},
 
 		// Cash only.
 		{"cash covers the buy exactly", buy, func(_ *Order, s *Snapshot) { s.Cash = m("50.50") },
@@ -404,7 +439,7 @@ func TestEachLimit(t *testing.T) {
 // of shares held still passes.
 func TestProtectiveSellsGoThroughOnABadDay(t *testing.T) {
 	s := snapshot()
-	s.Value = m("900.00")
+	s.PriorCloses["AAA"] = p("100.00")
 	s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "DDD", Kind: Buy}, {Strategy: "test", Symbol: "EEE", Kind: Sell}, {Strategy: "test", Symbol: "FFF", Kind: Buy}}
 	s.SwitchOff = false
 	s.BrokerHealthy = false
@@ -428,7 +463,7 @@ func TestProtectiveSellsGoThroughOnABadDay(t *testing.T) {
 	// Each blocker on its own, too.
 	blockers := map[string]func(*Snapshot){
 		"order value": func(s *Snapshot) { limitsOf(s, func(l *config.StrategyLimits) { l.MaxOrderValue = m("1.00") }) },
-		"loss limit":  func(s *Snapshot) { s.Value = m("900.00") },
+		"loss limit":  func(s *Snapshot) { s.PriorCloses["AAA"] = p("100.00") },
 		"order count": func(s *Snapshot) {
 			s.DayOrders = []DayOrder{{Strategy: "test"}, {Strategy: "test"}, {Strategy: "test"}}
 		},
