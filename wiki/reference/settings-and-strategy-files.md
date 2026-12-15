@@ -149,6 +149,8 @@ Whether orders go to the paper ledger or to the broker. Sherwood starts in `pape
 
 `live` alone sends nothing. Orders go to the broker only when sherwood starts with all four of these: `mode: live`, live mode confirmed on Settings from an approval device, a paper record at least [`min_paper_weeks`](#limits) long, and no [paper deposit](#strategy-books) newer than the newest import from the broker. A new strategy file or a change of mode ends the confirmation. [Run the first live session](../how-to/run-the-first-live-session) walks through it, and the [runbook](../operational/runbook#going-back-to-paper-mode) covers going back to paper.
 
+A strategy with [`paper_only: true`](#crypto-in-a-strategy) stays on paper in live mode: its orders go to the paper ledger beside the live strategies' real ones, and never reach the broker. A strategy holding crypto must set it before sherwood starts in live mode.
+
 - `mode is missing; set it to "paper" or "live"`
 - `mode is "Paper", but it must be "paper" or "live"`
 
@@ -372,11 +374,13 @@ Each strategy has these fields:
 |---|---|---|---|
 | `name` | text | yes | Unique across the file; not `unassigned` |
 | `capital` | amount | yes | Above 0, at most 2 decimal places |
-| `stocks` | list of stock symbols | yes | At least one well-formed symbol, no repeats |
+| `stocks` | list of stock symbols | yes | At least one well-formed symbol, no repeats; a coin is written `CRYPTO:<COIN>` (see [Crypto in a strategy](#crypto-in-a-strategy)) |
 | `include_watchlist` | true or false | no | `true` or `false`; left out means `false` |
 | `limits` | the strategy's own limits | yes | `max_holdings` at least; see [A strategy's own limits](#a-strategys-own-limits) |
 | `runs` | list of times of day | no | 1 to 6 times written `HH:MM`, US Eastern, no repeats, none from 20:00 to 20:59; see [A strategy's own run times](#a-strategys-own-run-times) |
-| `days` | text | no | `trading_days` (the default); needs `runs` |
+| `days` | text | no | `trading_days` (the default) or `every_day` for a strategy holding only coins; needs `runs` |
+| `paper_only` | true or false | no | `true` keeps the strategy on paper in live mode; left out means `false` |
+| `crypto_fees` | text | no | `exchange_standard` (the default), `exchange_reduced` or `market_maker` |
 | `rules` | list of rules | yes | At least one rule |
 
 - **`name`** identifies the strategy in signals, orders, errors and its book (see [Strategy books](#strategy-books)). `unassigned` is taken by the book of shares and cash no strategy owns. Errors: `strategies[1].name is missing`, `strategy name "example-trend" is used more than once`, `strategy name "unassigned" is reserved for the shares and cash no strategy owns; choose another name`.
@@ -425,7 +429,7 @@ A strategy without `runs` is evaluated by the after-close job, and its orders go
 ```
 
 - **`runs`** lists one to six times of day, `HH:MM` in US Eastern time. At each, sherwood asks both price sources for a current price of every stock the strategy holds or watches, sends the orders approved since its last run, runs its rules with the checked price as the latest point, and proposes orders that go out at its next run. Outside the regular session (09:30 to 16:00) an order goes as an extended-hours limit order. A time from 21:00 on is in the overnight session and belongs to the next trading day, so `21:30` runs on Sunday evening for Monday, and not on Friday evening. The market pauses every day from 20:00 to 21:00, so a time then is refused. On a half day the market closes at 17:00, and a run from then until 21:00 is skipped. Twelve Data's free plan gives prices in the regular session only, so a run outside it finds the cross-check's price stale and makes no signals.
-- **`days`** says which days the runs are held on. `trading_days`, the default, is the exchange's trading days. `every_day` is for a market open every day; the stock market is not, so it is refused.
+- **`days`** says which days the runs are held on. `trading_days`, the default, is the exchange's trading days. `every_day` is every calendar day, weekends and holidays included, for a strategy that holds only coins; a strategy holding any stock is refused it.
 
 The errors:
 
@@ -437,6 +441,61 @@ The errors:
 - `strategy "example-evening": days is "weekdays"; give trading_days or every_day`
 - `strategy "example-evening": days is "trading_days", but the strategy sets no runs; days says which days its runs are held on`
 - `strategy "example-evening": days is every_day, but the stocks market is closed on weekends and exchange holidays; use trading_days`
+
+### Crypto in a strategy
+
+A strategy can hold coins beside stocks, ETFs and bond ETFs, or coins alone. Write a coin in `stocks` as `CRYPTO:` and its code. Prices are in US dollars, and the class is always crypto, so a coin needs no `asset_classes` or `sectors` entry: every coin counts under the `crypto` sector.
+
+```yaml
+  - name: example-overnight
+    capital: "1000.00"
+    stocks: [CRYPTO:BTC]
+    runs: ["09:20", "09:25", "09:30", "15:50", "15:55", "16:00"]
+    days: trading_days
+    paper_only: true
+    crypto_fees: exchange_standard
+    limits:
+      max_holdings: 1
+    rules:
+      - type: overnight_hold
+        settings: {buy_at: "15:50", sell_at: "09:20"}
+      - type: size_fixed_amount
+        settings: {amount: "500.00"}
+```
+
+| Coin | Symbol | Quantity increment | Price increment |
+|---|---|---|---|
+| Bitcoin | `CRYPTO:BTC` | 0.00000001 | $0.01 |
+| Ether | `CRYPTO:ETH` | 0.000001 | $0.01 |
+
+- **The allowed coins** are the ones both free price sources price around the clock. Any other coin is refused at start.
+- **`runs` is required.** A coin is priced and traded only at a strategy's own runs, never by the after-close job. A strategy holding only coins may set `days: every_day` to run on weekends and holidays too.
+- **Quantities are fractional**, rounded down to the coin's quantity increment; limit prices round to its price increment.
+- **No resting stop.** The broker holds no stop order for a coin. At each run, the strategy's stop rules are checked against the run's checked price; a coin below its stop gets a protective limit sell that goes out at that same run, with no approval, and fills at the next run.
+- **Daily closes** are the UTC calendar day. The crypto-close job at 20:15 ET every day fetches the day that has just closed from both sources, cross-checks it, and stores it; a held coin whose sources disagree halts trading, as a stock's does.
+- **`paper_only: true`** keeps the strategy on the paper broker even in live mode. Its orders, cancels and look-ups go to the paper ledger, and reconciliation leaves its paper fills out when it compares with the broker. Sherwood refuses to start in live mode when a strategy holds a coin without it: `live mode: strategy "example-overnight" holds crypto, so it must set paper_only: true; crypto is traded on paper only`.
+- **`crypto_fees`** says how the paper broker and the back-test charge a coin's fills, from the broker's crypto fee schedule. `exchange_standard`, the default, is exchange routing at the standard rate, which is what an API order pays. `exchange_reduced` is the reduced rate of a resting limit order. `market_maker` is the app's routing, a spread of about 0.95% a side. Exchange routing is tiered by the strategy's own trading in the 30 days before the fill:
+
+| 30-day volume | Standard | Reduced |
+|---|---|---|
+| $0 to $10K | 0.95% | 0.50% |
+| $10K to $50K | 0.75% | 0.35% |
+| $50K to $250K | 0.25% | 0.125% |
+| $250K to $500K | 0.15% | 0.075% |
+| $500K to $1M | 0.125% | 0.06% |
+| $1M to $5M | 0.10% | 0.04% |
+| $5M to $10M | 0.04% | 0.02% |
+| $10M to $25M | 0.03% | 0.01% |
+| $25M and up | 0.03% | 0.00% |
+
+The errors:
+
+- `strategy "example-overnight": stocks[0] is CRYPTO:DOGE, which is not on sherwood's allowed coin list (CRYPTO:BTC, CRYPTO:ETH)`
+- `strategy "example-overnight": it holds CRYPTO:BTC, so it must set runs: crypto is priced and traded only at a strategy's own runs, such as runs: ["09:25", "15:55"]`
+- `strategy "example-overnight": crypto_fees is "cheap"; give exchange_standard, exchange_reduced, market_maker`
+- `watchlist[0] is CRYPTO:BTC, a coin; the watchlist holds stocks only, so list a coin in a strategy's stocks`
+- `asset_classes has CRYPTO:BTC, a coin; a CRYPTO: symbol is always crypto, so leave it out`
+- `sectors has CRYPTO:BTC, a coin; every coin counts under the crypto sector, so leave it out`
 
 ### Strategy books
 

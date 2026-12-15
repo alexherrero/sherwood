@@ -201,7 +201,7 @@ Holds a stock or coin between two of its strategy's runs: buys at the buy_at run
 | `buy_at` | a time of day written HH:MM in US Eastern time, such as "15:55" | the run, US Eastern, at which a stock not held is bought, such as "15:55" near the US close |
 | `sell_at` | a time of day written HH:MM in US Eastern time, such as "15:55" | the run, US Eastern, at which a holding is sold, such as "09:25" before the next US open |
 
-Both times must be among the strategy's `runs:`, and they must differ; write them in quotes. At any other run, and in the after-close run or a back-test on daily closes, the rule gives no change: it trades only at set times of day. An order a run makes goes out at the strategy's next run, so give each time a run straight after it. For example, with `runs: ["09:25", "09:30", "15:55", "16:00"]`, `buy_at: "15:55"` and `sell_at: "09:25"`, the 15:55 run decides the buy and it goes out at 16:00; the next trading day's 09:25 run decides the sell and it goes out at 09:30. A coin's paper order fills at the price checked at the run it goes out at (see the settings reference).
+Both times must be among the strategy's `runs:`, and they must differ; write them in quotes. At any other run, and in the after-close run or a back-test on daily closes, the rule gives no change: it trades only at set times of day. An order a run makes goes out at the strategy's next run, and on paper it fills against the price checked at the run after that. So give each time two runs straight after it. For example, with `runs: ["09:20", "09:25", "09:30", "15:50", "15:55", "16:00"]`, `buy_at: "15:50"` and `sell_at: "09:20"`, the 15:50 run decides the buy, it goes out at 15:55 and fills at the 16:00 price; the next day's 09:20 run decides the sell, it goes out at 09:25 and fills at the 09:30 price. A back-test on intraday bars replays exactly this (see [Intraday back-tests](#intraday-back-tests)).
 
 ## Commands that check and test a strategy
 
@@ -228,8 +228,10 @@ Checks the file exactly as sherwood does when it starts: the file's shape, the l
 | `-to DATE` | The last date to fetch. Defaults to the last trading date whose session has closed. |
 | `-strategy FILE` | The strategy file whose stocks to fetch. Defaults as for `check-strategy`. |
 | `-token-file FILE` | A file holding your Tiingo token. Defaults to the `SHERWOOD_TIINGO_TOKEN` environment variable. |
+| `-crypto-interval FREQ` | Optional. Fetches each coin's intraday bars at this Tiingo frequency, such as `30min` or `1hour`, from Tiingo's crypto endpoint, for an [intraday back-test](#intraday-back-tests). Left out, a coin gets daily bars like a stock. |
+| `-chunk-days N` | With `-crypto-interval`, the days of bars asked for in one request, 1 to 366. Defaults to 90. |
 
-Writes one bars file for every stock in every strategy, from Tiingo, with the same split adjustment sherwood uses on the NAS. Prices are adjusted for splits but not for dividends. The token is never taken as a flag value, and a token file that anyone but you can read is refused. Each stock costs one Tiingo request; the free plan allows 50 an hour and 1,000 a day. The first error stops the run and leaves no half-written file.
+Writes one bars file for every stock and coin in every strategy, from Tiingo, with the same split adjustment sherwood uses on the NAS. Prices are adjusted for splits but not for dividends. A coin's daily bar is its UTC calendar day, every day of the week. The token is never taken as a flag value, and a token file that anyone but you can read is refused. Each stock costs one Tiingo request, and a coin's intraday bars one request per `-chunk-days` days; the free plan allows 50 an hour and 1,000 a day, so five years of 30-minute bars for one coin at the default 90 days is 21 requests. Lower `-chunk-days` if Tiingo returns fewer bars than the range asked for. The first error stops the run and leaves no half-written file.
 
 ### `sherwood backtest`
 
@@ -242,11 +244,11 @@ Writes one bars file for every stock in every strategy, from Tiingo, with the sa
 | `-to DATE` | The last trading date to replay. Defaults to the last bar. |
 | `-trades` | Also lists every filled order under its strategy, with the rule's reason and the fill's reason. |
 
-Replays the bars through the strategy's rules and the paper fill model, one strategy at a time, and prints a report. The same inputs always print the same report, byte for byte.
+Replays the bars through the strategy's rules and the paper fill model, one strategy at a time, and prints a report. A strategy whose coins have intraday bars in the folder is replayed at its run times instead of on daily closes. The same inputs always print the same report, byte for byte.
 
 ## Bars files
 
-The back-tester reads one file per stock, named `<SYMBOL>.csv`, such as `TECH1.csv`, from the bars folder. `fetch-bars` writes them, or you can write your own.
+The back-tester reads one file per stock or coin, named `<SYMBOL>.csv`, such as `TECH1.csv` or `CRYPTO:BTC.csv`, from the bars folder. `fetch-bars` writes them, or you can write your own.
 
 ```text
 Date,Open,High,Low,Close,Volume
@@ -259,6 +261,19 @@ Date,Open,High,Low,Close,Volume
 - Prices are plain decimals. More than two decimal places are rounded to the cent, halves away from zero.
 - Each row must make sense on its own: the high is the highest price of the day and the low the lowest.
 - The prices must already be adjusted for splits, or a split looks like a crash.
+- A coin's dates are UTC calendar days, every day of the week, and its prices keep every decimal place.
+
+A coin's file may instead hold intraday bars, headed `Time`:
+
+```text
+Time,Open,High,Low,Close
+2024-01-02T14:30:00Z,45012.5,45120,44980.25,45100.75
+2024-01-02T15:00:00Z,45100.75,45210,45050,45190.5
+```
+
+- The header is exactly `Time,Open,High,Low,Close`, with an optional `,Volume` at the end.
+- Each time is when the bar starts, written in RFC 3339 (`2024-01-02T14:30:00Z`), oldest first.
+- Prices are exact decimals, kept to every place given.
 
 ## How a back-test works
 
@@ -270,6 +285,27 @@ The back-test steps through every date on which any of a strategy's stocks has a
 
 A signal from one day's close can fill on the next trading day at the earliest, so the back-test never sees a price before it would have happened.
 
+A coin's dates are every calendar day, as its daily bars are. It has no resting stop: its stop rules are checked at each close, and a stop's sell goes at the next open.
+
+### Intraday back-tests
+
+A strategy whose coins all have intraday bars is replayed at its `runs:` times, on every day with `days: every_day` or on trading days otherwise. At each run, in this order:
+
+1. The run's price for a coin is the close of the latest bar that started before the run, within the 24 hours before it.
+2. The orders sent at the previous run are worked against that price by the paper broker's run rules: a limit buy fills at the run price if it is at or below the limit, a limit sell if it is at or above. What does not fill expires.
+3. The orders made at the previous run are sent. A buy counts as approved.
+4. The rules run on the daily bars before the run's date, built from the intraday bars by UTC day, with the run's price as the latest point and the run's time, which `overnight_hold` reads. A buy becomes a limit buy `buy_limit_margin` above the run price, and a rule's sell a limit sell the same margin below it; both go out at the next run. A stop's sell goes out at this run.
+
+Each day's value is taken at its last run. The report adds a `Runs:` line, and with `-trades` each fill shows its time of day.
+
+To back-test five years of a coin at its runs, fetch 30-minute bars and replay them. The token comes from a file only you can read:
+
+```sh
+sherwood fetch-bars -strategy <strategy-file> -out <bars-dir> -from 2021-12-01 -to 2026-12-01 \
+  -token-file <token-file> -crypto-interval 30min
+sherwood backtest -strategy <strategy-file> -bars <bars-dir> -trades
+```
+
 ### Orders and fills
 
 - **A buy** is a day limit order at the last close times one plus the strategy file's `buy_limit_margin`, rounded to the cent, sized by the strategy's sizing rule at that price. It fills at the open if the open is at or below the limit. Otherwise it fills at the limit only if the day's low went **below** the limit. A low that only touches the limit is not a fill, because a touch does not prove a seller met the order. A buy that does not fill expires.
@@ -277,6 +313,8 @@ A signal from one day's close can fill on the next trading day at the earliest, 
 - **A rule's sell or trim** fills at the next open. A trim sells half the holding, rounded down; a one-share holding under whole shares cannot be trimmed.
 
 Fills are all or nothing.
+
+**A coin's fill pays a fee** from the fee table in the code, by the strategy's `crypto_fees` (see the [settings reference](settings-and-strategy-files#crypto-in-a-strategy)). Its exchange tier is worked out from the strategy's own fills in the 30 days before. A buy's fee is part of its cost, and a sale's comes out of its proceeds; a buy is sized so its cost and fee fit the cash. Stocks pay no fee.
 
 ### Limits a back-test applies, and those it does not
 
@@ -293,6 +331,7 @@ For each strategy the report gives:
 - **Win rate:** the share of sells, trims and stops included, that sold above the average cost of the shares sold. Holdings still open at the end are not counted.
 - **Turnover:** the value bought plus the value sold, halved, over the average daily value. 1.00 means the strategy traded its whole value once.
 - The orders filled and unfilled, the buys blocked for cash, for `max_holdings` or for want of a sizing rule, and the stocks held at the end.
+- **Crypto fees:** the fees the coin fills paid, when there were any.
 
 Every figure is worked out in exact decimals and rounded to two places in the report. The report itself says it is a replay of past prices, not a forecast and not financial advice.
 
