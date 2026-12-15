@@ -11,6 +11,7 @@ import (
 	"strings"
 	"unicode"
 
+	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
@@ -145,7 +146,39 @@ type StrategyDef struct {
 	// Limits are the strategy's own limits, checked against its book: those
 	// it sets, and the file's top-level ones for the rest.
 	Limits StrategyLimits
+	// Runs are the strategy's run times, US Eastern, in the file's order:
+	// at each it checks a current price, sends the orders approved since
+	// its last run and runs its rules. Empty means the default schedule:
+	// the after-close run, with orders sent at 09:35 ET.
+	Runs []clock.TimeOfDay
+	// Days is the days the runs are held on: DaysTradingDays (the default)
+	// or DaysEveryDay. It is empty when Runs is.
+	Days Days
 }
+
+// Days says which days a strategy's runs are held on.
+type Days string
+
+// The days a strategy file may name.
+const (
+	// DaysTradingDays holds the runs on the exchange's trading days. A run
+	// in the night session (21:00 ET or later) is held the evening before
+	// its trading day.
+	DaysTradingDays Days = "trading_days"
+	// DaysEveryDay holds the runs on every calendar day, for a market open
+	// every day.
+	DaysEveryDay Days = "every_day"
+)
+
+// MaxRuns is the most run times one strategy may set.
+const MaxRuns = 6
+
+// Scheduled reports whether the strategy sets its own runs.
+func (d StrategyDef) Scheduled() bool { return len(d.Runs) > 0 }
+
+// Market is the market the strategy trades: every class a strategy file
+// may hold today trades in the US stock session.
+func (d StrategyDef) Market() clock.Market { return clock.Stocks }
 
 // StrategyLimits are one strategy's limits, as in force for it.
 type StrategyLimits struct {
@@ -251,6 +284,8 @@ type strategyDefFile struct {
 	IncludeWatchlist bool                `yaml:"include_watchlist"`
 	Rules            []ruleFile          `yaml:"rules"`
 	Limits           *strategyLimitsFile `yaml:"limits"`
+	Runs             []string            `yaml:"runs"`
+	Days             string              `yaml:"days"`
 }
 
 // strategyLimitsFile is a strategy's own limits: the ones a strategy may set
@@ -530,9 +565,62 @@ func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []Strategy
 			def.Rules = append(def.Rules, Rule(r))
 		}
 		def.Limits = checkStrategyLimits(p, where, f.Limits, top)
+		def.Runs, def.Days = checkRuns(p, where, f, def.Market())
 		out = append(out, def)
 	}
 	return out
+}
+
+// checkRuns checks a strategy's runs and days: one to MaxRuns times of day
+// written HH:MM, none twice, each one when the strategy's market can be open
+// on the days it names. days needs runs, and defaults to trading days.
+func checkRuns(p *problems, where string, f strategyDefFile, market clock.Market) ([]clock.TimeOfDay, Days) {
+	if f.Runs == nil {
+		if f.Days != "" {
+			p.add("%s: days is %q, but the strategy sets no runs; days says which days its runs are held on", where, f.Days)
+		}
+		return nil, ""
+	}
+	hours := clock.MustHours(market)
+	days := Days(f.Days)
+	switch days {
+	case "":
+		days = DaysTradingDays
+	case DaysTradingDays:
+	case DaysEveryDay:
+		if !hours.OpenEveryDay() {
+			p.add("%s: days is every_day, but the %s market is closed on weekends and exchange holidays; use trading_days",
+				where, market)
+		}
+	default:
+		p.add("%s: days is %q; give trading_days or every_day", where, f.Days)
+	}
+	switch n := len(f.Runs); {
+	case n == 0:
+		p.add("%s: runs is empty; give one to %d times of day, such as runs: [\"09:30\", \"16:00\"], or leave runs out for the after-close run", where, MaxRuns)
+	case n > MaxRuns:
+		p.add("%s: runs lists %d times, but a strategy runs at most %d times a day", where, n, MaxRuns)
+	}
+	out := make([]clock.TimeOfDay, 0, len(f.Runs))
+	seen := map[clock.TimeOfDay]bool{}
+	for i, text := range f.Runs {
+		t, err := clock.ParseTimeOfDay(text)
+		if err != nil {
+			p.add("%s: runs[%d] is %q, which is not a time of day written HH:MM in US Eastern time, such as \"09:30\"", where, i, text)
+			continue
+		}
+		if seen[t] {
+			p.add("%s: runs lists %s more than once", where, t)
+			continue
+		}
+		seen[t] = true
+		if why := hours.NeverOpenAt(t); why != "" {
+			p.add("%s: runs has %s ET, when the market is closed: %s; choose a time the market is open", where, t, why)
+			continue
+		}
+		out = append(out, t)
+	}
+	return out, days
 }
 
 // checkStrategyLimits resolves one strategy's limits: its own where it sets

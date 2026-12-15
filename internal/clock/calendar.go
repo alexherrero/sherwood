@@ -6,13 +6,6 @@ import (
 	"time"
 )
 
-// Session hours in Eastern time. A half day closes early at 1:00 p.m.
-const (
-	openHour, openMinute = 9, 30
-	regularCloseHour     = 16
-	halfDayCloseHour     = 13
-)
-
 // DateLayout is how a trading date is written in the holiday table and in
 // error messages.
 const DateLayout = "2006-01-02"
@@ -150,8 +143,9 @@ func (c *Calendar) IsHalfDay(t time.Time) (bool, error) {
 	return listed && e.HalfDay, nil
 }
 
-// Session returns the session on t's Eastern date: open at 9:30 a.m. and
-// close at 4:00 p.m., or 1:00 p.m. on a half day. It returns an error wrapping
+// Session returns the regular session on t's Eastern date, from the hours
+// table: open at 9:30 a.m. and close at 4:00 p.m., or 1:00 p.m. on a half
+// day. It returns an error wrapping
 // ErrClosed on a weekend or holiday, naming which.
 func (c *Calendar) Session(t time.Time) (Session, error) {
 	k := civilOf(t)
@@ -162,9 +156,10 @@ func (c *Calendar) Session(t time.Time) (Session, error) {
 	if reason != "" {
 		return Session{}, fmt.Errorf("%w on %s: %s", ErrClosed, k, reason)
 	}
-	s := Session{Date: k.at(0, 0), Open: k.at(openHour, openMinute), Close: k.at(regularCloseHour, 0)}
+	h := MustHours(Stocks)
+	s := Session{Date: k.at(0, 0), Open: h.RegularOpen.On(k.at(0, 0)), Close: h.RegularClose.On(k.at(0, 0))}
 	if listed && e.HalfDay {
-		s.Close = k.at(halfDayCloseHour, 0)
+		s.Close = h.HalfDayRegularClose.On(k.at(0, 0))
 		s.HalfDay = true
 		s.Name = e.Name
 	}
