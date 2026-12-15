@@ -121,6 +121,7 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 	if err := pd.summarize(ctx, tx, b.Holdings(name), nil); err != nil {
 		return nil, err
 	}
+	s.tagClasses(pd.Holdings)
 	if err := sparklines(ctx, tx, pd.Holdings); err != nil {
 		return nil, err
 	}

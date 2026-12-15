@@ -51,7 +51,7 @@
 <ul class="stock-rows">
 {{- range .Holdings}}
 <li><a class="stock-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Tag}} <span class="tag tag--{{.Tag}}">{{.Tag}}</span>{{end}}</span><span class="row-meta">{{.Quantity}} sh · {{.AverageCost}}</span></span>
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}{{if .Tag}} <span class="tag tag--{{.Tag}}">{{.Tag}}</span>{{end}}</span><span class="row-meta">{{.Quantity}} sh · {{.AverageCost}}</span></span>
 {{if .Priced -}}
 {{with .Spark}}<svg class="spark {{.Trend}}" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false"><path class="spark-line" d="{{.Line}}"/></svg>{{else}}<span class="spark"></span>{{end}}
 <span class="stock-row-value">{{.Value}}<span class="stock-row-pct {{.PctClass}}">{{.GainPct}}</span></span>

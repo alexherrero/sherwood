@@ -43,7 +43,7 @@ Ask one topic at a time, in plain words, and wait for each answer. Use multiple-
    - In one bad day, what loss in dollars on one strategy should stop that strategy for the next session? (`daily_loss_limit`; a strategy may have its own)
    - On a single trade that goes wrong, what share of the money would they accept losing? (`risk_per_trade`, and how far stops sit)
    - Over a bad stretch of months, how far could one strategy fall from its best before they would want it paused? (`max_loss_from_peak`; compare with the back-test's maximum drawdown)
-4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector of a strategy's money (`max_sector_share`, optional; a strategy may have its own)?
+4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector of a strategy's money (`max_sector_share`, optional; a strategy may have its own)? Should any strategy hold ETFs or bond ETFs, for steadier money or broad coverage? If so, list each fund under `asset_classes:` as `etf` or `bond_etf`; a fund with no sector counts under its class for the sector limit.
 5. **Practical.** Does their broker account allow fractional shares (`fractional_shares`)? Roughly how many stocks at once feels manageable for each strategy (`max_holdings`, at most 50 per strategy, and at most 10 strategies)? How many weeks of paper trading do they want before live mode can be turned on (`min_paper_weeks`, at least 1; 4 or more is the example's starting point)?
 
 ## Step 3: draft the strategy file

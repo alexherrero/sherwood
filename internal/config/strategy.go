@@ -79,6 +79,11 @@ type Strategy struct {
 	// watchlist, when that strategy includes it); otherwise it may be empty.
 	// Sector names are compared exactly as written.
 	Sectors map[string]string
+	// AssetClasses gives the class of each symbol the file names under
+	// asset_classes; a symbol it leaves out is a stock (see ClassOf). An ETF
+	// or bond ETF with no entry in sectors counts under its class name for
+	// the sector limit, and Sectors carries that entry.
+	AssetClasses map[string]AssetClass
 }
 
 // Limits are the file's top-level limits. Every field except MaxSectorShare
@@ -219,6 +224,8 @@ type strategyFile struct {
 	Watchlist  []string          `yaml:"watchlist"`
 	Strategies []strategyDefFile `yaml:"strategies"`
 	Sectors    map[string]string `yaml:"sectors"`
+	// AssetClasses maps a symbol to stock, etf or bond_etf.
+	AssetClasses map[string]string `yaml:"asset_classes"`
 }
 
 type limitsFile struct {
@@ -296,6 +303,7 @@ func ParseStrategy(data []byte) (*Strategy, error) {
 	s.Limits = checkLimits(p, f.Limits)
 	s.Watchlist = checkSymbols(p, "watchlist", f.Watchlist)
 	s.Strategies = checkStrategies(p, f.Strategies, s.Limits)
+	s.AssetClasses = checkAssetClasses(p, f.AssetClasses)
 	s.Sectors = checkSectors(p, f.Sectors, s)
 
 	if err := p.err(); err != nil {
@@ -586,7 +594,8 @@ func checkStrategyLimits(p *problems, where string, f *strategyLimitsFile, top L
 const maxSectorLen = 40
 
 // checkSectors checks the sectors map: each key a stock symbol, each sector a
-// short name. Every stock of a strategy whose sector limit is set must have
+// short name. An ETF or bond ETF with no sector gets its class name as its
+// sector. Every stock of a strategy whose sector limit is set must have
 // a sector, and the watchlist's too when that strategy includes it, because
 // the risk check could not measure a buy of a stock with none.
 func checkSectors(p *problems, sectors map[string]string, s *Strategy) map[string]string {
@@ -612,16 +621,17 @@ func checkSectors(p *problems, sectors map[string]string, s *Strategy) map[strin
 		}
 		out[sym] = name
 	}
+	out = classSectors(out, s.AssetClasses)
 	need, why := s.SectorsNeeded()
 	if len(need) == 0 {
 		return out
 	}
-	if len(sectors) == 0 {
+	if len(out) == 0 {
 		p.add("sectors is missing, but max_sector_share is set for %s, so each of its stocks needs a sector", why[need[0]])
 		return out
 	}
 	for _, sym := range need {
-		if _, ok := sectors[sym]; !ok {
+		if _, ok := out[sym]; !ok {
 			p.add("sectors has no sector for %s, but max_sector_share is set for %s", sym, why[sym])
 		}
 	}

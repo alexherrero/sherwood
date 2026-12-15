@@ -336,6 +336,25 @@ sectors:
 - `sectors.KO is not a sector name (at most 40 characters, on one line)`
 - `sectors has "ko", which is not a stock symbol (capital letters, digits, and one . or - for a share class)`
 
+### `asset_classes`
+
+| Type | Required | Accepted values |
+|---|---|---|
+| mapping of symbol to class | no | Well-formed symbols; each class `stock`, `etf` or `bond_etf` |
+
+What kind of security each symbol is. A symbol you leave out is a stock. Sherwood trades every class the same way: the same prices, sessions, orders, rules and risk check. The class shows as a tag in Portfolio, Stock Detail and the strategy page, and as `class` in the research export. "Bonds" here means bond ETFs, which trade like stocks; individual bonds aren't supported.
+
+An ETF or bond ETF with no entry under `sectors` counts under its class name (`etf` or `bond_etf`) for the sector limit, so you don't have to give a fund a sector. Give it one when you want it counted with a sector you already use.
+
+```yaml
+asset_classes:
+  VTI: etf
+  BND: bond_etf
+```
+
+- `asset_classes.BND is "bond"; give stock, etf or bond_etf`
+- `asset_classes has "bnd", which is not a symbol (capital letters, digits, and one . or - for a share class)`
+
 ### `strategies`
 
 | Type | Required | Accepted values |

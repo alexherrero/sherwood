@@ -23,9 +23,15 @@ const ExportCloses = 30
 // The signals are those of the latest trading date with any rules output (a
 // signal or a holding suggestion), in the order they were made.
 //
+// classOf gives each symbol's asset class; a nil classOf calls every symbol
+// a stock.
+//
 // It reads only symbols from the holdings, never their share counts or
 // costs, and never reads cash, orders or account details.
-func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []string) (Export, error) {
+func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []string, classOf func(string) string) (Export, error) {
+	if classOf == nil {
+		classOf = func(string) string { return "stock" }
+	}
 	e := Export{
 		Version:     ExportVersion,
 		GeneratedAt: at.UTC(),
@@ -56,7 +62,7 @@ func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []strin
 		if err != nil {
 			return Export{}, err
 		}
-		e.Symbols = append(e.Symbols, ExportSymbol{Symbol: s, Held: held[s], Watched: watched[s], Closes: closes})
+		e.Symbols = append(e.Symbols, ExportSymbol{Symbol: s, Held: held[s], Watched: watched[s], Class: classOf(s), Closes: closes})
 	}
 
 	if e.SignalDate, err = latestRulesDate(ctx, q); err != nil {

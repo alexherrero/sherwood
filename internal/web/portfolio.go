@@ -88,7 +88,9 @@ const showIdeas = "ideas"
 // watchView is one row of the watchlist.
 type watchView struct {
 	Symbol string
-	Href   string
+	// Class is the symbol's asset-class tag, such as ETF, or "" for a stock.
+	Class string
+	Href  string
 	// Waiting is true when an order for the stock awaits approval.
 	Waiting bool
 	// HasPrice is false until a close is stored for the stock.
@@ -105,7 +107,9 @@ type watchView struct {
 
 // holdingView is one row of the holdings list.
 type holdingView struct {
-	Symbol      string
+	Symbol string
+	// Class is the symbol's asset-class tag, such as ETF, or "" for a stock.
+	Class       string
 	Quantity    string
 	AverageCost string
 	Invested    string
@@ -292,6 +296,7 @@ func (s *Server) narrow(ctx context.Context, tx *sql.Tx, d portfolioData, name s
 	if err := nd.summarize(ctx, tx, b.Holdings(name), cash); err != nil {
 		return portfolioData{}, err
 	}
+	s.tagClasses(nd.Holdings)
 	return nd, nil
 }
 
@@ -323,7 +328,7 @@ func (s *Server) watchRows(ctx context.Context, tx *sql.Tx) ([]watchView, error)
 		if held[sym] {
 			continue
 		}
-		v := watchView{Symbol: sym, Href: stockHref(sym, "")}
+		v := watchView{Symbol: sym, Class: s.strategy.ClassOf(sym).Label(), Href: stockHref(sym, "")}
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM orders WHERE symbol = ? AND state = ?`,
 			sym, string(orders.AwaitingApproval)).Scan(&n); err != nil {
@@ -389,7 +394,15 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 	if err := d.summarize(ctx, tx, set.Holdings, amount); err != nil {
 		return portfolioData{}, err
 	}
+	s.tagClasses(d.Holdings)
 	return d, nil
+}
+
+// tagClasses sets each row's asset-class tag from the strategy file.
+func (s *Server) tagClasses(hs []holdingView) {
+	for i := range hs {
+		hs[i].Class = s.strategy.ClassOf(hs[i].Symbol).Label()
+	}
 }
 
 // summarize fills d's holding rows and totals from hs at their latest

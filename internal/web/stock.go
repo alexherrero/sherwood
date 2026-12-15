@@ -67,6 +67,8 @@ func rangeOf(r *http.Request) stockRange {
 // stockData is what the Stock Detail view shows.
 type stockData struct {
 	Symbol string
+	// Class is the symbol's asset-class tag, such as ETF, or "" for a stock.
+	Class string
 
 	// HasPrice is false when no close is stored for the stock at all.
 	HasPrice  bool
@@ -163,7 +165,7 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 		return nil, errNotFound
 	}
 
-	d := stockData{Symbol: sym, Held: held != nil}
+	d := stockData{Symbol: sym, Class: s.strategy.ClassOf(sym).Label(), Held: held != nil}
 	rg := rangeOf(r)
 	for _, sr := range stockRanges {
 		d.Ranges = append(d.Ranges, activityFilter{Name: sr.name, Href: stockHref(sym, sr.key), Current: sr.key == rg.key})

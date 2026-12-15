@@ -44,7 +44,7 @@ Read `export.json`. Its shape:
   "generated_at": "2026-11-13T22:00:00Z",
   "signal_date": "2026-11-13",
   "symbols": [
-    {"symbol": "HELD1", "held": true, "watched": false,
+    {"symbol": "HELD1", "held": true, "watched": false, "class": "stock",
      "closes": [{"date": "2026-11-13", "close": "98.25"}]}
   ],
   "signals": [
@@ -54,7 +54,7 @@ Read `export.json`. Its shape:
 }
 ```
 
-- `symbols` lists each stock held or watched, once. `held` and `watched` say which. `closes` are recent daily closing prices, oldest first, as exact decimal text.
+- `symbols` lists each stock held or watched, once. `held` and `watched` say which. `class` is `stock`, `etf` or `bond_etf`. `closes` are recent daily closing prices, oldest first, as exact decimal text.
 - `signals` are what the rules suggested on `signal_date`, each with the rule's own reason. `signal_date` is empty when the rules have not run yet; then there are no signals.
 - The export holds no balances, share counts or account details, and you must not guess at any.
 

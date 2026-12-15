@@ -217,3 +217,20 @@ func TestStockDetailShowsEachBooksPart(t *testing.T) {
 		t.Error("the unassigned book is not listed last")
 	}
 }
+
+// A fund carries its asset-class tag on Stock Detail, My Stocks and the
+// watchlist; a stock carries none.
+func TestFundsAreTaggedByAssetClass(t *testing.T) {
+	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, cfg *Config) {
+		cfg.Strategy = &config.Strategy{Watchlist: []string{"BBBB"},
+			AssetClasses: map[string]config.AssetClass{"AAAA": config.ClassBondETF, "BBBB": config.ClassETF}}
+	})
+	f.recordHoldings("2026-11-16T14:00:00Z", "90.00", holding(t, "AAAA", "10", "15.00"), holding(t, "CCCC", "1", "5.00"))
+	tag := func(c string) string { return `<span class="tag tag--class">` + c + `</span>` }
+	wantIn(t, f.page("/stock/AAAA"), "<h1>AAAA "+tag("Bond ETF")+"</h1>")
+	wantIn(t, f.page("/stock/BBBB"), "<h1>BBBB "+tag("ETF")+"</h1>")
+	wantIn(t, f.page("/stock/CCCC"), "<h1>CCCC</h1>")
+	body := f.page("/portfolio")
+	wantIn(t, body, "AAAA "+tag("Bond ETF"), "BBBB "+tag("ETF"))
+	wantNotIn(t, body, "CCCC <span class=\"tag tag--class\">")
+}

@@ -1506,6 +1506,14 @@ textarea {
   font-weight: 700;
 }
 
+.tag--class {
+  padding: 0.125rem 0.5rem;
+  font-size: 0.8125rem;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--muted);
+}
+
 .tag--paused {
   border-color: var(--badge);
   color: var(--warn);
