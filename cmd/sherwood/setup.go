@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/rules"
@@ -166,8 +167,10 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 	fromText := fs.String("from", "", "first date to fetch, YYYY-MM-DD (required)")
 	toText := fs.String("to", "", "last date to fetch, YYYY-MM-DD (default: the last trading date that has closed)")
 	tokenFile := fs.String("token-file", "", "file holding the Tiingo token, readable only by you (default: env "+envTiingoToken+")")
+	interval := fs.String("crypto-interval", "", "fetch each coin's intraday bars at this Tiingo frequency, such as 30min or 1hour, for a back-test at run times (default: daily bars)")
+	chunkDays := fs.Int("chunk-days", defaultChunkDays, "days of a coin's intraday bars asked for in one request, with -crypto-interval")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: sherwood fetch-bars -out DIR -from DATE [-to DATE] [-strategy FILE] [-token-file FILE]")
+		fmt.Fprintln(fs.Output(), "Usage: sherwood fetch-bars -out DIR -from DATE [-to DATE] [-strategy FILE] [-token-file FILE] [-crypto-interval FREQ [-chunk-days N]]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -198,6 +201,9 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 	if from.After(to) {
 		return fmt.Errorf("fetch-bars: -from %s is after -to %s", from.Format(clock.DateLayout), to.Format(clock.DateLayout))
 	}
+	if *chunkDays < 1 || *chunkDays > 366 {
+		return errors.New("fetch-bars: -chunk-days must be from 1 to 366")
+	}
 
 	token, err := readTiingoToken(e, *tokenFile)
 	if err != nil {
@@ -225,6 +231,14 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 		return fmt.Errorf("fetch-bars: %w", err)
 	}
 	for _, sym := range symbols {
+		if *interval != "" && coins.IsSymbol(sym) {
+			n, err := fetchIntraday(ctx, source, sym, *interval, from, to, *chunkDays, *outDir)
+			if err != nil {
+				return fmt.Errorf("fetch-bars: %s: %w", sym, err)
+			}
+			fmt.Fprintf(e.stdout, "%s: %d %s bars from %s to %s\n", sym, n, *interval, from.Format(clock.DateLayout), to.Format(clock.DateLayout))
+			continue
+		}
 		bars, err := source.DailyBars(ctx, sym, from, to)
 		if err != nil {
 			return fmt.Errorf("fetch-bars: %s: %w", sym, err)
@@ -240,6 +254,58 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 	}
 	fmt.Fprintf(e.stdout, "wrote %d bars files to %s (split-adjusted, not dividend-adjusted)\n", len(symbols), *outDir)
 	return nil
+}
+
+// defaultChunkDays is how many days of a coin's intraday bars fetch-bars asks
+// for in one request: five years at 30 minutes is 21 requests, inside the
+// free plan's 50 an hour.
+const defaultChunkDays = 90
+
+// intradaySource gives a coin's intraday bars (prices.Tiingo does).
+type intradaySource interface {
+	IntradayBars(ctx context.Context, symbol, freq string, from, to time.Time) ([]prices.IntradayBar, error)
+}
+
+// fetchIntraday writes sym's intraday bars at freq from from to to into
+// dir/<sym>.csv, asking chunk days at a time, and returns how many bars it
+// wrote. A bar repeated at a chunk's edge is written once.
+func fetchIntraday(ctx context.Context, source prices.Source, sym, freq string, from, to time.Time, chunk int,
+	dir string) (int, error) {
+	src, ok := source.(intradaySource)
+	if !ok {
+		return 0, errors.New("the price source gives no intraday bars")
+	}
+	var bars []prices.IntradayBar
+	for start := from; !start.After(to); start = start.AddDate(0, 0, chunk) {
+		end := start.AddDate(0, 0, chunk-1)
+		if end.After(to) {
+			end = to
+		}
+		got, err := src.IntradayBars(ctx, sym, freq, start, end)
+		if err != nil {
+			return 0, err
+		}
+		for _, b := range got {
+			if n := len(bars); n > 0 && !b.At.After(bars[n-1].At) {
+				continue
+			}
+			bars = append(bars, b)
+		}
+	}
+	if len(bars) == 0 {
+		return 0, fmt.Errorf("%w between %s and %s", prices.ErrNoData, from.Format(clock.DateLayout), to.Format(clock.DateLayout))
+	}
+	return len(bars), writeFile(filepath.Join(dir, sym+".csv"), func(w io.Writer) error {
+		if _, err := io.WriteString(w, "Time,Open,High,Low,Close\n"); err != nil {
+			return err
+		}
+		for _, b := range bars {
+			if _, err := fmt.Fprintf(w, "%s,%s,%s,%s,%s\n", b.At.UTC().Format(time.RFC3339), b.Open, b.High, b.Low, b.Close); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // lastClosedDate is the latest trading date whose session had closed by now,
@@ -285,7 +351,13 @@ func readTiingoToken(e env, path string) (secret.Secret, error) {
 
 // writeBarsFile writes bars in the back-tester's format, through a temporary
 // file so a failed run never leaves half a file behind.
-func writeBarsFile(path string, bars []prices.Bar) (err error) {
+func writeBarsFile(path string, bars []prices.Bar) error {
+	return writeFile(path, func(w io.Writer) error { return writeBarsCSV(w, bars) })
+}
+
+// writeFile writes a bars file whole or not at all: through a temporary file
+// renamed into place.
+func writeFile(path string, write func(io.Writer) error) (err error) {
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".bars-*.csv")
 	if err != nil {
 		return err
@@ -296,7 +368,7 @@ func writeBarsFile(path string, bars []prices.Bar) (err error) {
 			_ = os.Remove(tmp.Name())
 		}
 	}()
-	if err := writeBarsCSV(tmp, bars); err != nil {
+	if err := write(tmp); err != nil {
 		return err
 	}
 	if err := tmp.Close(); err != nil {

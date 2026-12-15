@@ -65,6 +65,18 @@
 // A strategy's capital is not taken from any shared pot: each strategy is
 // replayed alone, as if its book held its capital in cash on the first day.
 //
+// # Coins
+//
+// A coin (CRYPTO:BTC) trades every day: its daily bars are by UTC day, so
+// its dates include weekends, and its quantities are fractional to its own
+// increment. It has no resting stop: its stop rules are checked at each
+// close and a stop sell goes at the next open. Each coin fill pays the fee
+// table's rate (package coins) for the strategy's crypto_fees, at the tier
+// of the strategy's own fills over the 30 days before it; a buy's fee is
+// part of its cost and a sale's is taken from its proceeds. A strategy whose
+// coins have intraday bars is replayed at its runs: times instead (see
+// runIntraday).
+//
 // # Figures
 //
 //   - Return is the final value (cash plus holdings at their last close)

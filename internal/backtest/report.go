@@ -60,9 +60,22 @@ func (r *Report) Write(w io.Writer, trades bool) error {
 		p("  Blocked buys:     %d for cash, %d for max_holdings, %d with no sizing rule",
 			res.BlockedCash, res.BlockedHoldings, res.NoSizing)
 		p("  Held at the end:  %s", plural(res.HeldAtEnd, "stock", "stocks"))
+		if res.Runs > 0 {
+			p("  Runs:             %d, at the strategy's run times on intraday bars", res.Runs)
+		}
+		if res.Fees.IsPositive() {
+			p("  Crypto fees:      %s, from the fee table", res.Fees.RoundCents())
+		}
 		if trades {
 			for _, t := range res.Trades {
-				line := fmt.Sprintf("    %s %-4s %-6s %s at %s = %s", date(t.Date), t.Side, t.Symbol, t.Quantity, t.Price, t.Value.RoundCents())
+				when := date(t.Date)
+				if res.Runs > 0 {
+					when = t.Date.In(clock.Eastern).Format("2006-01-02 15:04")
+				}
+				line := fmt.Sprintf("    %s %-4s %-6s %s at %s = %s", when, t.Side, t.Symbol, t.Quantity, t.Price, t.Value.RoundCents())
+				if t.Fee.IsPositive() {
+					line += fmt.Sprintf(", fee %s", t.Fee.RoundCents())
+				}
 				if t.Side == Sold {
 					line += fmt.Sprintf(", profit %s", t.Profit.RoundCents())
 				}
