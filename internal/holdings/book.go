@@ -428,6 +428,11 @@ func (b *Book) Assign(strategy, symbol string, qty money.Quantity) error {
 	return nil
 }
 
+// Charge lowers strategy's cash by a fee, such as a crypto fill's.
+func (b *Book) Charge(strategy string, fee money.Money) {
+	b.cash[strategy] = b.cash[strategy].Sub(fee)
+}
+
 // MoveCash moves amount of cash from one book to another; either may be the
 // unassigned book. A book's cash may go below zero only as far as it already
 // is: it refuses (ErrNotUnassigned) a move its source cannot cover.

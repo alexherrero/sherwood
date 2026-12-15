@@ -44,6 +44,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/fill"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -58,8 +59,16 @@ type Config struct {
 	Store    *store.Store
 	Clock    clock.Clock
 	Calendar *clock.Calendar
-	// Policy is the strategy file's share policy, whole or fractional.
+	// Policy is the strategy file's share policy, whole or fractional. A
+	// coin's quantities keep the coin's own increment.
 	Policy money.QuantityPolicy
+	// CryptoFees names each strategy's crypto fee model (crypto_fees); a
+	// strategy not named is charged coins.DefaultFeeModel.
+	CryptoFees map[string]coins.FeeModel
+	// Only, when set, limits the broker to the strategies it names: in live
+	// mode the paper broker works the paper_only strategies alone, and
+	// leaves every other order to the live broker.
+	Only func(strategy string) bool
 }
 
 // Broker is the paper broker.
@@ -68,6 +77,8 @@ type Broker struct {
 	clock    clock.Clock
 	calendar *clock.Calendar
 	policy   money.QuantityPolicy
+	fees     map[string]coins.FeeModel
+	only     func(string) bool
 }
 
 var _ broker.Adapter = (*Broker)(nil)
@@ -89,7 +100,42 @@ func New(cfg Config) (*Broker, error) {
 	if _, err := cfg.Policy.Places(); err != nil {
 		return nil, fmt.Errorf("paper: %w", err)
 	}
-	return &Broker{store: cfg.Store, clock: cfg.Clock, calendar: cfg.Calendar, policy: cfg.Policy}, nil
+	return &Broker{store: cfg.Store, clock: cfg.Clock, calendar: cfg.Calendar, policy: cfg.Policy,
+		fees: cfg.CryptoFees, only: cfg.Only}, nil
+}
+
+// works reports whether the broker works strategy's orders.
+func (b *Broker) works(strategy string) bool { return b.only == nil || b.only(strategy) }
+
+// policyFor is the quantity policy for sym: its coin's increment, or the
+// strategy file's share policy.
+func (b *Broker) policyFor(sym string) money.QuantityPolicy {
+	if c, ok := coins.Of(sym); ok {
+		return c.Policy()
+	}
+	return b.policy
+}
+
+// PlaceCrypto accepts a well-formed coin order, which then rests in the
+// orders table until the strategy's next run fills it or it expires: a
+// limit buy or limit sell, its quantity to the coin's increment, on any
+// day, since a coin trades every day.
+func (b *Broker) PlaceCrypto(_ context.Context, o broker.Order) (broker.Report, error) {
+	r := broker.Report{Ref: o.Ref, Status: broker.StatusAccepted}
+	if err := o.CheckCrypto(); err != nil {
+		r.Status, r.Detail = broker.StatusRejected, err.Error()
+	}
+	return r, nil
+}
+
+// CancelCrypto calls off an open coin order, as Cancel does.
+func (b *Broker) CancelCrypto(ctx context.Context, ref string) (broker.Report, error) {
+	return b.Cancel(ctx, ref)
+}
+
+// LookupCrypto reports a coin order's status, as Lookup does.
+func (b *Broker) LookupCrypto(ctx context.Context, ref string) (broker.Report, error) {
+	return b.Lookup(ctx, ref)
 }
 
 // Place accepts a well-formed order for a trading date, which then rests in
@@ -106,6 +152,9 @@ func (b *Broker) Place(_ context.Context, o broker.Order) (broker.Report, error)
 // refusal is why the paper broker refuses an order, or "" if it takes it. A
 // refusal is the broker's answer, not a failed call.
 func (b *Broker) refusal(o broker.Order) string {
+	if coins.IsSymbol(o.Symbol) {
+		return "a coin's order goes through PlaceCrypto"
+	}
 	if err := o.Check(); err != nil {
 		return err.Error()
 	}
@@ -341,7 +390,7 @@ func (b *Broker) Settle(ctx context.Context, date time.Time, bars []prices.Bar) 
 		open, err := openOrders(ctx, tx, func(o orders.Order) bool {
 			// A buy or sell sent at a scheduled run fills at the next run
 			// (SettleRun); resting stops are worked here either way.
-			return !o.Scheduled() || o.Type == orders.Stop
+			return (!o.Scheduled() || o.Type == orders.Stop) && b.works(o.Strategy)
 		})
 		if err != nil {
 			return err
@@ -455,13 +504,33 @@ func (b *Broker) apply(ctx context.Context, tx *sql.Tx, o orders.Order, left mon
 	default:
 		fo.Kind = fill.SellAtOpen
 	}
-	f, filled, err := fill.Apply(fo, day, b.policy)
+	f, filled, err := fill.Apply(fo, day, b.policyFor(o.Symbol))
 	if err != nil {
 		return fmt.Errorf("%w: order %d: %w", ErrSettle, o.ID, err)
 	}
 	if !filled {
 		res.Unfilled = append(res.Unfilled, Worked{o, f.Reason})
 		return nil
+	}
+	var fee *money.Money
+	if coins.IsSymbol(o.Symbol) {
+		// A coin's fill is charged the broker's crypto fee, at the tier of
+		// the strategy's own trailing 30-day volume before it.
+		volume, err := orders.CryptoVolume(ctx, tx, o.Strategy, now)
+		if err != nil {
+			return err
+		}
+		model := b.fees[o.Strategy]
+		if model == "" {
+			model = coins.DefaultFeeModel
+		}
+		c, why, err := coins.Fee(model, f.Price.Mul(f.Quantity), volume)
+		if err != nil {
+			return fmt.Errorf("%w: order %d: %w", ErrSettle, o.ID, err)
+		}
+		book.Charge(o.Strategy, c)
+		fee = &c
+		f.Reason += "; " + why
 	}
 	var cost *money.Money
 	if o.Side == signals.SideBuy {
@@ -476,6 +545,7 @@ func (b *Broker) apply(ctx context.Context, tx *sql.Tx, o orders.Order, left mon
 	}
 	after, rec, err := orders.RecordFill(ctx, tx, o.ID, orders.NewFill{
 		Date: date, Quantity: f.Quantity, Price: f.Price, Reason: f.Reason, Actor: orders.Broker, At: now, Cost: cost,
+		Fee: fee,
 	})
 	if err != nil {
 		return err

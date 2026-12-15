@@ -1,13 +1,14 @@
 """The helper's safety promises.
 
 - It offers exactly the operations live trading needs: ``ping``; the reads
-  ``holdings``, ``cash``, ``account``, ``lookup`` and ``open_orders``; and the
-  two calls that change something at the broker, ``place`` and ``cancel``.
-  Nothing else, and nothing that moves money.
+  ``holdings``, ``cash``, ``account``, ``lookup``, ``open_orders`` and
+  ``crypto_lookup``; and the calls that change something at the broker,
+  ``place``, ``cancel``, ``crypto_place`` and ``crypto_cancel``. Nothing
+  else, and nothing that moves money.
 - The wrapper's methods, and the parts of the library it borrows, are pinned.
-- Only the order routes ever receive a POST: the order list (to send an
-  order) and one order's cancel link (to call it off). Nothing sends a
-  DELETE, a PUT or a PATCH.
+- Only the order routes ever receive a POST: the stock and crypto order lists
+  (to send an order) and one order's cancel link on the same host (to call it
+  off). Nothing sends a DELETE, a PUT or a PATCH.
 - The tests never import the real broker library or its HTTP client.
 - No secret reaches stdout, stderr or an error reply.
 
@@ -44,7 +45,19 @@ LIBRARY = PACKAGE / "library.py"
 
 # --- Exactly these operations -------------------------------------------------
 
-OPERATIONS = {"ping", "holdings", "cash", "account", "lookup", "open_orders", "place", "cancel"}
+OPERATIONS = {
+    "ping",
+    "holdings",
+    "cash",
+    "account",
+    "lookup",
+    "open_orders",
+    "place",
+    "cancel",
+    "crypto_place",
+    "crypto_cancel",
+    "crypto_lookup",
+}
 
 # The wrapper's public methods, on the protocol and on the real class alike.
 LIBRARY_METHODS = {
@@ -58,15 +71,22 @@ LIBRARY_METHODS = {
     "order_by_ref",
     "place_order",
     "cancel_order",
+    "crypto_accounts",
+    "currency_pairs",
+    "crypto_order_by_ref",
+    "place_crypto_order",
+    "cancel_crypto_order",
 }
 PRIVATE_METHODS = {"_lib", "_get", "_post", "_pages", "_page_iter"}
 
 # The only methods that send anything that changes something at the broker.
-SENDING_METHODS = {"place_order", "cancel_order"}
+SENDING_METHODS = {"place_order", "cancel_order", "place_crypto_order", "cancel_crypto_order"}
 
 # Every route fragment library.py writes. A new route fails this list.
 ROUTES = {
     "https://api.robinhood.com/",
+    "https://nummus.robinhood.com/",
+    "currency_pairs/",
     "orders/",
     "cancel/",
     "/cancel/",
@@ -103,6 +123,11 @@ def test_the_helper_offers_exactly_these_operations():
         "transfer",
         "options",
         "crypto",
+        "crypto_order",
+        "crypto_cancel_all",
+        "cancel_all_crypto_orders",
+        "order_buy_crypto_by_price",
+        "crypto_market",
     ],
 )
 def test_any_other_op_is_unknown(op):
@@ -189,13 +214,50 @@ def test_only_the_sending_methods_call_post_and_only_with_an_order_route():
     assert isinstance(send.args[1], ast.Name) and send.args[1].id == "ORDERS_URL"
     [stop] = callers["cancel_order"]
     assert isinstance(stop.args[1], ast.Call) and stop.args[1].func.id == "cancel_url"
+    [send] = callers["place_crypto_order"]
+    assert isinstance(send.args[1], ast.Name) and send.args[1].id == "CRYPTO_ORDERS_URL"
+    [stop] = callers["cancel_crypto_order"]
+    assert isinstance(stop.args[1], ast.Call) and stop.args[1].func.id == "crypto_cancel_url"
 
 
-def test_the_post_guard_admits_only_the_order_list_and_cancel_links():
+def test_the_post_guard_admits_only_the_order_lists_and_cancel_links():
     assert library.ORDERS_URL == "https://api.robinhood.com/orders/"
+    assert library.CRYPTO_ORDERS_URL == "https://nummus.robinhood.com/orders/"
     good = library.cancel_url(fakes.order_id(1))
     assert good == f"https://api.robinhood.com/orders/{fakes.order_id(1)}/cancel/"
     assert library._CANCEL_URL.pattern == re.escape(library.ORDERS_URL) + library._ORDER_ID.pattern + "/cancel/"
+    good = library.crypto_cancel_url(fakes.crypto_order_id(1))
+    assert good == f"https://nummus.robinhood.com/orders/{fakes.crypto_order_id(1)}/cancel/"
+    assert library._CRYPTO_CANCEL_URL.pattern == (
+        re.escape(library.CRYPTO_ORDERS_URL) + library._ORDER_ID.pattern + "/cancel/"
+    )
+    # The exact set of addresses _post takes: the two order lists and the two
+    # cancel-link patterns, nothing else.
+    source = inspect.getsource(RobinStocks._post)
+    assert "url in (ORDERS_URL, CRYPTO_ORDERS_URL)" in source
+    assert "_CANCEL_URL.fullmatch(url)" in source and "_CRYPTO_CANCEL_URL.fullmatch(url)" in source
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://api.robinhood.com/orders/",
+        "https://nummus.robinhood.com/orders/",
+        f"https://api.robinhood.com/orders/{fakes.order_id(1)}/cancel/",
+        f"https://nummus.robinhood.com/orders/{fakes.crypto_order_id(1)}/cancel/",
+    ],
+)
+def test_a_post_to_an_order_route_reaches_the_session(url):
+    sent = []
+
+    class Recorder:
+        def post(self, url, **k):
+            sent.append(url)
+            return type("R", (), {"status_code": 200, "json": lambda self: {}})()
+
+    wrapper = RobinStocks(loader=lambda: type("Parts", (), {"session": Recorder()})())
+    wrapper._post(Session("Bearer", fakes.ACCESS_TOKEN), url, None)
+    assert sent == [url]
 
 
 @pytest.mark.parametrize(
@@ -211,8 +273,20 @@ def test_the_post_guard_admits_only_the_order_list_and_cancel_links():
         "https://api.robinhood.com/ach/transfers/",
         "https://api.robinhood.com/ach/relationships/",
         "https://api.robinhood.com/options/orders/",
-        "https://nummus.robinhood.com/orders/",
         "https://api.robinhood.com/orders/?account_numbers=FAKE0001",
+        # The crypto routes the wrapper reads, and the crypto addresses that
+        # are not an order list or a cancel link.
+        library.CRYPTO_ACCOUNTS_URL,
+        library.CURRENCY_PAIRS_URL,
+        "https://nummus.robinhood.com/holdings/",
+        f"https://nummus.robinhood.com/orders/{fakes.crypto_order_id(1)}/",
+        f"https://nummus.robinhood.com/orders/{fakes.crypto_order_id(1)}/cancel/extra",
+        "https://nummus.robinhood.com/orders/?cursor=abc",
+        "https://nummus.robinhood.com/orders",
+        "http://nummus.robinhood.com/orders/",
+        # A cancel link on the other host's order list.
+        f"https://nummus.robinhood.com/orders/{fakes.order_id(1)}/cancel/x",
+        f"https://api.robinhood.com/crypto/orders/{fakes.order_id(1)}/cancel/",
     ],
 )
 def test_a_post_to_any_other_address_is_refused_before_it_is_sent(url):
@@ -281,6 +355,11 @@ BROKER_OP_ARGS = {
     "lookup": {"ref": fakes.KEY_1},
     "cancel": {"ref": fakes.KEY_1},
     "place": {"ref": fakes.KEY_1, "symbol": "ZZA", "side": "buy", "type": "day_limit_buy", "quantity": "1", "price": "1"},
+    "crypto_lookup": {"ref": fakes.KEY_1},
+    "crypto_cancel": {"ref": fakes.KEY_1},
+    "crypto_place": {
+        "ref": fakes.KEY_4, "symbol": "ZZX", "side": "buy", "type": "day_limit_buy", "quantity": "0.001", "price": "100",
+    },
 }
 
 
@@ -403,6 +482,31 @@ class LeakyLibrary(fakes.FakeLibrary):
             self._raise()
         return super().cancel_order(session, order_id)
 
+    def crypto_accounts(self, session):
+        if "crypto_accounts" in self.fail_at:
+            self._raise()
+        return super().crypto_accounts(session)
+
+    def currency_pairs(self, session):
+        if "currency_pairs" in self.fail_at:
+            self._raise()
+        return super().currency_pairs(session)
+
+    def crypto_order_by_ref(self, session, ref):
+        if "crypto_order_by_ref" in self.fail_at:
+            self._raise()
+        return super().crypto_order_by_ref(session, ref)
+
+    def place_crypto_order(self, session, payload):
+        if "place_crypto_order" in self.fail_at:
+            self._raise()
+        return super().place_crypto_order(session, payload)
+
+    def cancel_crypto_order(self, session, order_id):
+        if "cancel_crypto_order" in self.fail_at:
+            self._raise()
+        return super().cancel_crypto_order(session, order_id)
+
 
 FAILURES = [BrokerAuthError, BrokerCallError, RuntimeError, KeyError, ValueError]
 
@@ -455,6 +559,13 @@ def test_a_good_login_prints_no_secret(tmp_path, capfd):
         ("cancel", "cancel_order"),
         ("place", "instruments_for"),
         ("place", "place_order"),
+        ("crypto_place", "crypto_accounts"),
+        ("crypto_place", "currency_pairs"),
+        ("crypto_place", "crypto_order_by_ref"),
+        ("crypto_place", "place_crypto_order"),
+        ("crypto_lookup", "crypto_order_by_ref"),
+        ("crypto_cancel", "crypto_order_by_ref"),
+        ("crypto_cancel", "cancel_crypto_order"),
     ],
 )
 def test_a_failed_broker_op_replies_and_prints_no_secret(tmp_path, capfd, failure, op, step):

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/fill"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -29,7 +30,8 @@ func (b *Broker) SettleRun(ctx context.Context, strategy string, at time.Time, r
 	err := orders.Update(ctx, b.store, func(tx *sql.Tx) error {
 		*res = Settlement{Date: date}
 		open, err := openOrders(ctx, tx, func(o orders.Order) bool {
-			return o.Scheduled() && o.Strategy == strategy && o.Type != orders.Stop && o.SendAt.Before(at)
+			return o.Scheduled() && o.Strategy == strategy && o.Type != orders.Stop && o.SendAt.Before(at) &&
+				b.works(o.Strategy)
 		})
 		if err != nil {
 			return err
@@ -54,7 +56,13 @@ func (b *Broker) SettleRun(ctx context.Context, strategy string, at time.Time, r
 				return fmt.Errorf("%w: order %d is open with nothing left to fill", ErrSettle, o.ID)
 			}
 			n := len(res.Fills)
-			if err := b.apply(ctx, tx, o, left, fill.At(p), date, book, res, now); err != nil {
+			// A coin's fill is dated by the run's own calendar date: a coin
+			// trades every day and has no night session.
+			on := date
+			if coins.IsSymbol(o.Symbol) {
+				on = clock.MustHours(clock.Crypto).TradingDateOf(at)
+			}
+			if err := b.apply(ctx, tx, o, left, fill.At(p), on, book, res, now); err != nil {
 				return err
 			}
 			filled[o.ID] = len(res.Fills) > n

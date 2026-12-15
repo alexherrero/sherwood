@@ -6,6 +6,12 @@ readme = "README.md"
 requires-python = ">=3.12"
 # Runtime dependencies. The broker library is pinned to one exact version,
 # read before it was taken (see README.md); read every upgrade the same way.
+# The crypto calls (crypto_place, crypto_cancel, crypto_lookup) were written
+# from robin-stocks 3.4.0's source (GitHub commit 8cef44a5), and their nummus
+# routes reviewed there: urls.py crypto_account_url, crypto_currency_pairs_url,
+# order_crypto_url, crypto_orders_url and crypto_cancel_url; orders.py
+# order_crypto, cancel_crypto_order, get_crypto_order_info and
+# get_all_crypto_orders; crypto.py and helper.py.
 # tzdata gives the helper the US Eastern time zone even in a slim image that
 # has no system time-zone files. Regenerate both lock files after any change
 # here (see README.md).

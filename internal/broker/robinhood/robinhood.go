@@ -26,6 +26,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/broker"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
@@ -38,6 +39,10 @@ const (
 	opHoldings   = "holdings"
 	opCash       = "cash"
 	opAccount    = "account"
+	// The crypto calls, against the broker's crypto routes.
+	opCryptoPlace  = "crypto_place"
+	opCryptoCancel = "crypto_cancel"
+	opCryptoLookup = "crypto_lookup"
 )
 
 // Each call's time limit. The order calls page through the account's whole
@@ -211,6 +216,51 @@ func (a *Adapter) Place(ctx context.Context, o broker.Order) (broker.Report, err
 		return broker.Report{}, err
 	}
 	return orderReport(opPlace, raw, o.Ref)
+}
+
+// cryptoPlaceArgs is the helper's crypto_place request: the coin's code
+// (BTC, not CRYPTO:BTC), and every amount a decimal string.
+type cryptoPlaceArgs struct {
+	Ref      string `json:"ref"`
+	Symbol   string `json:"symbol"`
+	Side     string `json:"side"`
+	Type     string `json:"type"`
+	Quantity string `json:"quantity"`
+	Price    string `json:"price"`
+}
+
+// PlaceCrypto sends a coin's limit order once. A malformed one is refused
+// here, as the broker would refuse it, without calling the helper; the
+// helper refuses one off the pair's increments before it sends anything.
+func (a *Adapter) PlaceCrypto(ctx context.Context, o broker.Order) (broker.Report, error) {
+	if err := o.CheckCrypto(); err != nil {
+		return broker.Report{Ref: o.Ref, Status: broker.StatusRejected, Detail: err.Error()}, nil //nolint:nilerr // a refusal is an answer
+	}
+	c, _ := coins.Of(o.Symbol)
+	raw, err := a.call(ctx, opCryptoPlace, OrderCallTimeout, cryptoPlaceArgs{Ref: o.Ref, Symbol: c.Code,
+		Side: string(o.Side), Type: string(o.Type), Quantity: o.Quantity.String(), Price: o.Price.String()})
+	if err != nil {
+		return broker.Report{}, err
+	}
+	return orderReport(opCryptoPlace, raw, o.Ref)
+}
+
+// CancelCrypto asks the helper to call a coin's order off.
+func (a *Adapter) CancelCrypto(ctx context.Context, ref string) (broker.Report, error) {
+	raw, err := a.call(ctx, opCryptoCancel, OrderCallTimeout, refArgs{Ref: ref})
+	if err != nil {
+		return broker.Report{}, err
+	}
+	return orderReport(opCryptoCancel, raw, ref)
+}
+
+// LookupCrypto reads one coin order by its key.
+func (a *Adapter) LookupCrypto(ctx context.Context, ref string) (broker.Report, error) {
+	raw, err := a.call(ctx, opCryptoLookup, OrderCallTimeout, refArgs{Ref: ref})
+	if err != nil {
+		return broker.Report{}, err
+	}
+	return orderReport(opCryptoLookup, raw, ref)
 }
 
 // Cancel asks the helper to call the order off; the helper sends nothing for

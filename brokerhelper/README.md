@@ -6,10 +6,11 @@ the only one that reads the broker secrets, so the Go application never holds
 them. The Go application starts the helper, watches it, restarts it if it
 exits, and sends it calls over a Unix socket.
 
-The helper offers eight operations: `ping`; the broker reads `holdings`,
-`cash`, `account`, `lookup` and `open_orders`; and the two calls that change
-something at the broker, `place` and `cancel`. A test holds the list to
-exactly these eight, and nothing here moves money. It also has a one-time
+The helper offers eleven operations: `ping`; the broker reads `holdings`,
+`cash`, `account`, `lookup`, `open_orders` and `crypto_lookup`; and the calls
+that change something at the broker, `place` and `cancel` for stocks and
+`crypto_place` and `crypto_cancel` for coins. A test holds the list to exactly
+these eleven, and nothing here moves money. It also has a one-time
 login command that you run yourself on the NAS (see below).
 
 Every order reaches the helper only after the Go application's risk check has
@@ -60,9 +61,13 @@ readable and writable by its own user only.
 | `cancel` | an order report |
 | `lookup` | an order report |
 | `open_orders` | `{"as_of": "2026-11-17T21:05:00Z", "orders": [<order report>, ...]}` |
+| `crypto_place` | an order report |
+| `crypto_cancel` | an order report |
+| `crypto_lookup` | an order report |
 
-`place` takes `{"ref", "symbol", "side", "type", "quantity", "price"}`;
-`cancel` and `lookup` take `{"ref"}`; the others take no arguments. Every
+`place` and `crypto_place` take `{"ref", "symbol", "side", "type",
+"quantity", "price"}`; `cancel`, `lookup`, `crypto_cancel` and
+`crypto_lookup` take `{"ref"}`; the others take no arguments. Every
 amount and share count is an exact decimal string with no exponent and no
 trailing zeros. Holdings are sorted by symbol; `opened_on` is the date in New
 York that the broker opened the position, and `as_of` is when the helper read
@@ -71,6 +76,9 @@ it. `cash` may be negative. `account`'s `value` is the account's total value
 `holdings` makes one request per page of positions plus one per position whose
 record has no symbol, and `lookup`, `cancel` and `open_orders` read the
 account's order list page by page, so give them a longer deadline than `ping`.
+The three crypto ops read the crypto order list the same way, and
+`crypto_place` reads the crypto account and currency pairs first, so give
+them the same longer deadline.
 
 ### Orders
 
@@ -113,9 +121,53 @@ that has already finished is answered with its status and nothing is sent.
 have a null `ref`: match `client_ref` against the reference of each key you
 hold. Orders placed in the broker's own app appear there too.
 
-Only two addresses ever receive a POST: the order list (to send an order) and
-one order's cancel link (to call it off). The wrapper refuses any other, and
-nothing sends a DELETE, a PUT or a PATCH.
+### Crypto orders
+
+A coin goes through the broker's crypto API at `https://nummus.robinhood.com/`,
+with the routes and payload of the pinned library's `order_crypto()`:
+
+| Route | Used by |
+|---|---|
+| `GET accounts/` | `crypto_place`: the one crypto account's `id`, sent as `account_id` |
+| `GET currency_pairs/` | `crypto_place`: the pair whose `asset_currency.code` is the coin and whose `quote_currency.code` is `USD` |
+| `GET orders/` (every page) | all three: the order whose `ref_id` is the key's client reference |
+| `POST orders/` | `crypto_place`: send the order |
+| `POST orders/<id>/cancel/` | `crypto_cancel`: call it off |
+
+`crypto_place` takes `{"ref": "<key>", "symbol": "BTC", "side": "buy",
+"type": "day_limit_buy", "quantity": "0.0005", "price": "43210.5"}`. `symbol`
+is the coin's code, without sherwood's `CRYPTO:` prefix. Only limit orders
+are taken: `day_limit_buy` with side `buy`, or `limit_sell` with side `sell`,
+both with a `price`. Any other type (`stop`, `sell_at_open`, a market order)
+or an `extended_hours` field is `bad_request`, and nothing is asked of the
+broker. The order goes out as `{"account_id", "currency_pair_id", "price",
+"quantity", "ref_id", "side", "time_in_force": "gtc", "type": "limit"}`, with
+amounts as exact decimal strings and `ref_id` the key's client reference (the
+library sends a random one). The library sends crypto limit orders good until
+cancelled, and so does the helper.
+
+Before sending, `crypto_place` looks for an order with the key's reference.
+If the broker already holds one, nothing is sent and the answer is that
+order's report, so a retried place never sends twice; if that order is for
+another side or coin, the answer is `bad_request`. Otherwise it answers
+`rejected` with a null `broker_id`, sending nothing, when the broker lists no
+USD pair for the coin, the pair isn't `tradable` (or is display-only), the
+quantity isn't a whole multiple of `min_order_quantity_increment`, the price
+isn't a whole multiple of `min_order_price_increment`, or the quantity is
+below `min_order_size` or above `max_order_size`. Each refusal's `detail`
+names which.
+
+`crypto_lookup` answers the order's report; an order the broker doesn't list
+is `order_not_found`. `crypto_cancel` asks the broker once to call off an
+order that is still open and whose record has a `cancel_url`, and answers
+`cancelled` with the amount filled before it; otherwise it answers the
+order's status and sends nothing. Crypto order states map as stock states do,
+plus `canceled` (the crypto API's spelling) as `cancelled`; `filled` is the
+record's `cumulative_quantity` and `fill_price` its `average_price`.
+
+Only four addresses ever receive a POST: the stock and crypto order lists (to
+send an order) and one order's cancel link on each (to call it off). The
+wrapper refuses any other, and nothing sends a DELETE, a PUT or a PATCH.
 
 | Error code | Meaning |
 |---|---|
@@ -171,9 +223,17 @@ pinned to exactly 3.4.0 in `pyproject.toml` and locked with hashes. Only
   saying so, and send prices as floats. Every request has a 10-second timeout,
   anything but HTTP 200 (or 200 and 201 for a POST) is an error (401 and 403
   mean log in again), redirects aren't followed, the session token is sent
-  only to `https://api.robinhood.com/`, and nothing is retried. The order
+  only to `https://api.robinhood.com/` and, for coins,
+  `https://nummus.robinhood.com/`, and nothing is retried. The order
   routes are written out in `library.py`, copied from the library's
   `urls.py`, so the safety test can pin exactly where a POST may go.
+- **The crypto calls** were written from robin-stocks 3.4.0's source (GitHub
+  commit `8cef44a533aa485d30513f62c64f3c684bdccaa0`), and their routes
+  reviewed there: `urls.py` (`crypto_account_url`,
+  `crypto_currency_pairs_url`, `order_crypto_url`, `crypto_orders_url`,
+  `crypto_cancel_url`), `orders.py` (`order_crypto`, `cancel_crypto_order`,
+  `get_crypto_order_info`, `get_all_crypto_orders`), `crypto.py` and
+  `helper.py`.
 
 **Before taking a new version of the library**, read its diff in full,
 especially `robinhood/authentication.py`, `helper.py`, `globals.py` and

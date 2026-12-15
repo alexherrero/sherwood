@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
@@ -150,10 +151,12 @@ func (n New) Key() string {
 }
 
 // Type is how the order is sent: TypeFor its kind, except that a trim or
-// exit sent at a run is a LimitSell.
+// exit sent at a run is a LimitSell, and so is a coin's protective sell: a
+// coin has no resting stop at the broker, so its stop rules are checked at
+// each run and a stop that is hit sells at once with a limit.
 func (n New) Type() Type {
 	t := TypeFor(n.Kind)
-	if t == SellAtOpen && n.SendAt != nil {
+	if (t == SellAtOpen && n.SendAt != nil) || (t == Stop && coins.IsSymbol(n.Symbol)) {
 		return LimitSell
 	}
 	return t
@@ -168,6 +171,17 @@ func (n New) check() error {
 	switch {
 	case n.Strategy == "":
 		return fmt.Errorf("%w: no strategy", ErrInvalid)
+	case coins.IsSymbol(n.Symbol):
+		c, ok := coins.Of(n.Symbol)
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: %s is not on the allowed coin list", ErrInvalid, n.Symbol)
+		case n.SendAt == nil:
+			return fmt.Errorf("%w: a coin's order goes out at one of its strategy's runs", ErrInvalid)
+		}
+		if err := c.Policy().Check(n.Quantity); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
 	case len(n.Symbol) > 10 || !symbolText.MatchString(n.Symbol):
 		return fmt.Errorf("%w: %q is not a stock symbol", ErrInvalid, n.Symbol)
 	case n.Date.IsZero():
@@ -261,6 +275,9 @@ type Fill struct {
 	// the book held them just before; nil for a buy, and for a sell
 	// recorded before costs were (task 009).
 	Cost *money.Money
+	// Fee is what the fill was charged, whole cents: a crypto fill's fee
+	// from the fee table (package coins); nil for a fill with none.
+	Fee *money.Money
 }
 
 // NewFill is what RecordFill needs.
@@ -279,6 +296,8 @@ type NewFill struct {
 	// Cost is a sell's average cost per share (Fill.Cost), from
 	// holdings.Books.SellCost; nil for a buy.
 	Cost *money.Money
+	// Fee is what the fill was charged (Fill.Fee); nil for none.
+	Fee *money.Money
 }
 
 // Querier is what the readers need: a *sql.DB (such as store.Reader()) or a
@@ -480,15 +499,22 @@ func RecordFill(ctx context.Context, tx *sql.Tx, id int64, f NewFill) (Order, Fi
 		Reason:   f.Reason,
 		At:       f.At.UTC(),
 		Cost:     f.Cost,
+		Fee:      f.Fee,
 	}
-	var cost any
+	var cost, fee any
 	if f.Cost != nil {
 		cost = f.Cost.String()
 	}
+	if f.Fee != nil {
+		if !f.Fee.IsCents() || f.Fee.IsNegative() {
+			return Order{}, Fill{}, fmt.Errorf("%w: a fee of %s is not whole cents of zero or more", ErrInvalid, f.Fee)
+		}
+		fee = f.Fee.String()
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO fills
-		(order_id, trading_date, quantity, price, value, reason, filled_at, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		(order_id, trading_date, quantity, price, value, reason, filled_at, cost, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, fill.Date.Format(clock.DateLayout), fill.Quantity, fill.Price, fill.Value, fill.Reason,
-		store.FormatTime(fill.At), cost)
+		store.FormatTime(fill.At), cost, fee)
 	if err != nil {
 		return Order{}, Fill{}, fmt.Errorf("orders: recording a fill of order %d: %w", id, err)
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
@@ -33,6 +34,43 @@ type Adapter interface {
 	Holdings(ctx context.Context) ([]Position, error)
 	// Account reads the cash and the account's value.
 	Account(ctx context.Context) (Account, error)
+
+	// PlaceCrypto sends a coin's order: a limit buy or limit sell of a coin
+	// on the allowed list (CRYPTO:<code>), its quantity to the coin's
+	// increment. A coin has no resting stop at the broker. The answer is
+	// StatusAccepted or StatusRejected, or a fill.
+	PlaceCrypto(ctx context.Context, o Order) (Report, error)
+	// CancelCrypto calls off an open coin order by its reference, as
+	// Cancel does a stock's.
+	CancelCrypto(ctx context.Context, ref string) (Report, error)
+	// LookupCrypto reads one coin order's status by its reference.
+	LookupCrypto(ctx context.Context, ref string) (Report, error)
+}
+
+// PlaceFor sends o through a: PlaceCrypto for a coin, Place for a stock.
+func PlaceFor(ctx context.Context, a Adapter, o Order) (Report, error) {
+	if coins.IsSymbol(o.Symbol) {
+		return a.PlaceCrypto(ctx, o)
+	}
+	return a.Place(ctx, o)
+}
+
+// CancelFor calls off the order ref of symbol through a: CancelCrypto for a
+// coin, Cancel for a stock.
+func CancelFor(ctx context.Context, a Adapter, symbol, ref string) (Report, error) {
+	if coins.IsSymbol(symbol) {
+		return a.CancelCrypto(ctx, ref)
+	}
+	return a.Cancel(ctx, ref)
+}
+
+// LookupFor reads the order ref of symbol through a: LookupCrypto for a
+// coin, Lookup for a stock.
+func LookupFor(ctx context.Context, a Adapter, symbol, ref string) (Report, error) {
+	if coins.IsSymbol(symbol) {
+		return a.LookupCrypto(ctx, ref)
+	}
+	return a.Lookup(ctx, ref)
 }
 
 // Health is what an adapter that can tell whether it is answering offers. An
@@ -134,6 +172,33 @@ func (o Order) Check() error {
 		return fmt.Errorf("%w: a %s takes no price", ErrBadOrder, o.Type)
 	case o.ExtendedHours && o.Type != DayLimitBuy && o.Type != LimitSell:
 		return fmt.Errorf("%w: a %s cannot be sent for extended hours, which take limit orders only", ErrBadOrder, o.Type)
+	}
+	return nil
+}
+
+// CheckCrypto reports whether the order is a well-formed coin order: Check,
+// a coin on the allowed list, a limit buy or limit sell (never a stop or a
+// sell at the open), a price on the coin's increment, a quantity to the
+// coin's increment, and no extended-hours flag, since a coin trades around
+// the clock.
+func (o Order) CheckCrypto() error {
+	c, ok := coins.Of(o.Symbol)
+	switch {
+	case !ok:
+		return fmt.Errorf("%w: %q is not a coin on the allowed list", ErrBadOrder, o.Symbol)
+	case o.Type != DayLimitBuy && o.Type != LimitSell:
+		return fmt.Errorf("%w: a coin's order is a limit buy or limit sell, not a %s", ErrBadOrder, o.Type)
+	case o.ExtendedHours:
+		return fmt.Errorf("%w: a coin's order is never an extended-hours order", ErrBadOrder)
+	}
+	if err := o.Check(); err != nil {
+		return err
+	}
+	if err := c.Policy().Check(o.Quantity); err != nil {
+		return fmt.Errorf("%w: %w", ErrBadOrder, err)
+	}
+	if !o.Price.Decimal().Mod(c.PriceIncrement.Decimal()).IsZero() {
+		return fmt.Errorf("%w: %s is not on %s's price increment of %s", ErrBadOrder, o.Price, c.Code, c.PriceIncrement)
 	}
 	return nil
 }
