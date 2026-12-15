@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -164,6 +165,11 @@ func (s *Server) nextRun(now time.Time) nextView {
 	words, ok := jobWords[name]
 	if !ok {
 		words = name
+	}
+	if rest, ok := strings.CutPrefix(name, "strategy-run:"); ok {
+		// A strategy's own run: "strategy-run:<strategy>@HH:MM".
+		strategy, _, _ := strings.Cut(rest, "@")
+		words = "Run " + strategy + ": check prices, send its orders and run its rules"
 	}
 	return nextView{Known: true, Name: words, At: whenOn(at, clock.DateOf(now))}
 }
