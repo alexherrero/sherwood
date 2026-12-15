@@ -39,7 +39,7 @@ type Quoter interface {
 	Quote(ctx context.Context, symbol string) (Quote, error)
 }
 
-// MaxQuoteAge is how old a quote may be at a run and still count as
+// MaxQuoteAge is how old a quote may be when a run checks it and still count as
 // current. An older one, such as a source's last regular-session price at
 // an overnight run, is stale: the stock gets no signals that run.
 const MaxQuoteAge = 15 * time.Minute
@@ -180,7 +180,7 @@ func (c *RunChecker) CheckRun(ctx context.Context, strategy string, date, at tim
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		run.Checks = append(run.Checks, judge(sym, held[sym], at, p, pErr, q, cErr, tol, pName, cName))
+		run.Checks = append(run.Checks, judge(sym, held[sym], c.Clock.Now(), p, pErr, q, cErr, tol, pName, cName))
 	}
 	if err := c.write(ctx, run); err != nil {
 		return nil, err
@@ -189,8 +189,9 @@ func (c *RunChecker) CheckRun(ctx context.Context, strategy string, date, at tim
 	return run, nil
 }
 
-// judge cross-checks one stock's two quotes at a run.
-func judge(sym string, held bool, at time.Time, p Quote, pErr error, q Quote, cErr error, tol decimal.Decimal, pName, cName string) RunCheck {
+// judge cross-checks one stock's two quotes at a run, checked at now: a
+// run caught up late uses prices current when it runs.
+func judge(sym string, held bool, now time.Time, p Quote, pErr error, q Quote, cErr error, tol decimal.Decimal, pName, cName string) RunCheck {
 	rc := RunCheck{Symbol: sym, Held: held}
 	if pErr == nil {
 		rc.Primary = &p.Price
@@ -213,8 +214,8 @@ func judge(sym string, held bool, at time.Time, p Quote, pErr error, q Quote, cE
 		name string
 		q    Quote
 	}{{pName, p}, {cName, q}} {
-		if age := at.Sub(s.q.At); age > MaxQuoteAge {
-			parts = append(parts, fmt.Sprintf("%s's price %s is from %s ET, %s before the run",
+		if age := now.Sub(s.q.At); age > MaxQuoteAge {
+			parts = append(parts, fmt.Sprintf("%s's price %s is from %s ET, %s before the check",
 				s.name, s.q.Price, s.q.At.In(clock.Eastern).Format("2006-01-02 15:04"), age.Round(time.Minute)))
 		}
 	}

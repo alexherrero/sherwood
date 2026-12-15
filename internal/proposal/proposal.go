@@ -164,7 +164,6 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 
 	now := p.cfg.Clock.Now()
 	opened := !now.Before(session.Open)
-	healthy := p.cfg.BrokerHealthy(ctx)
 	var plans []plan
 	for _, s := range in.signals {
 		pl, why, err := p.plan(ctx, s, in, sessionDate)
@@ -184,12 +183,20 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 		}
 		plans = append(plans, pl)
 	}
+	return p.commit(ctx, log, res, plans, in, sessionDate, now)
+}
+
+// commit creates the planned orders, runs the risk check's preview on each
+// and moves it on, then logs them and says when buys are waiting.
+func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, plans []plan, in *inputs,
+	sessionDate, now time.Time) (Result, error) {
+	healthy := p.cfg.BrokerHealthy(ctx)
 	// Sells go before buys, protective sells first, as the back-tester
 	// works them; otherwise the signals' own order is kept.
 	slices.SortStableFunc(plans, func(a, b plan) int { return cmp.Compare(rank(a.order.Kind), rank(b.order.Kind)) })
 
 	var made []orders.Order
-	err = orders.Update(ctx, p.cfg.Store, func(tx *sql.Tx) error {
+	err := orders.Update(ctx, p.cfg.Store, func(tx *sql.Tx) error {
 		made = made[:0]
 		res.Waiting, res.BuysWaiting, res.Protective, res.Blocked, res.Existing = 0, 0, 0, 0, 0
 		sw, err := halt.Active(ctx, tx)
@@ -304,6 +311,14 @@ type inputs struct {
 	paused  map[string]string         // each paused strategy's reason
 	cash    money.Money
 	date    time.Time
+	// run is set for a scheduled run's proposal: closes are then the run's
+	// checked prices.
+	run *runInfo
+}
+
+// runInfo is the scheduled run a proposal is for.
+type runInfo struct {
+	at, sendAt time.Time
 }
 
 // bookValue is a strategy's capital for sizing: its book's cash plus its
@@ -332,9 +347,15 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 	q := p.cfg.Store.Reader()
 	in := &inputs{date: date, stops: map[string]*money.Price{}, closes: map[string]money.Price{},
 		held: map[string]money.Quantity{}}
-	var err error
-	if in.signals, err = signals.Load(ctx, q, date); err != nil {
+	all, err := signals.Load(ctx, q, date)
+	if err != nil {
 		return nil, err
+	}
+	// A scheduled strategy's signals become orders at its own runs.
+	for _, sig := range all {
+		if !p.scheduled(sig.Strategy) {
+			in.signals = append(in.signals, sig)
+		}
 	}
 	if len(in.signals) == 0 {
 		return in, nil
@@ -364,34 +385,52 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 		}
 	}
 
-	if d.Cash != nil {
-		in.cash = d.Cash.Amount
+	if err := p.readBooks(ctx, in, d.Holdings, d.Cash); err != nil {
+		return nil, err
+	}
+	return in, nil
+}
+
+// readBooks reads the holdings, cash, books, paused strategies and the
+// closes of the trading day before in.date.
+func (p *Proposer) readBooks(ctx context.Context, in *inputs, held holdings.Set, cash *holdings.Cash) error {
+	q := p.cfg.Store.Reader()
+	if cash != nil {
+		in.cash = cash.Amount
 	}
 	var set *holdings.Set
-	if d.Holdings.ID != 0 {
-		set = &d.Holdings
+	if held.ID != 0 {
+		set = &held
 	}
 	paused, err := books.Paused(ctx, q)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	in.paused = books.Reasons(paused)
-	if in.books, err = holdings.BooksOf(ctx, q, set, d.Cash); err != nil {
-		return nil, err
+	if in.books, err = holdings.BooksOf(ctx, q, set, cash); err != nil {
+		return err
 	}
-	for _, h := range d.Holdings.Holdings {
+	for _, h := range held.Holdings {
 		in.held[h.Symbol] = h.Quantity
 	}
 	// Each strategy's daily loss is measured from the closes of the
 	// trading day before the signal's date.
-	before, err := p.cfg.Calendar.PreviousTradingDay(date)
+	before, err := p.cfg.Calendar.PreviousTradingDay(in.date)
 	if err != nil {
-		return nil, fmt.Errorf("proposal: %w", err)
+		return fmt.Errorf("proposal: %w", err)
 	}
-	if in.prior, err = prices.LatestCloses(ctx, q, before); err != nil {
-		return nil, err
+	in.prior, err = prices.LatestCloses(ctx, q, before)
+	return err
+}
+
+// scheduled reports whether the strategy named runs on its own schedule.
+func (p *Proposer) scheduled(name string) bool {
+	for _, def := range p.cfg.Strategy.Strategies {
+		if def.Name == name {
+			return def.Scheduled()
+		}
 	}
-	return in, nil
+	return false
 }
 
 // plan works out one signal's order. A non-empty why says why the signal
@@ -405,6 +444,10 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 		order: orders.New{Strategy: s.Strategy, Symbol: s.Symbol, Date: session, Kind: s.Kind,
 			Reason: s.Reason, StrategyHash: s.StrategyHash},
 		risk: risk.Order{Strategy: s.Strategy, Symbol: s.Symbol, Session: session},
+	}
+	if in.run != nil {
+		run, send := in.run.at, in.run.sendAt
+		pl.order.Run, pl.order.SendAt, pl.risk.SendAt = &run, &send, &send
 	}
 	// A strategy sells only its own shares.
 	own, _ := in.books.Find(s.Strategy, s.Symbol)
@@ -447,6 +490,21 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 		}
 		pl.order.Quantity = q
 		pl.risk.Kind, pl.risk.Quantity = risk.Sell, q
+		if in.run != nil {
+			// Outside the regular session the broker takes limit orders
+			// only, so a sell made at a run is a limit sell, priced below
+			// the run's checked price by the buy limit margin.
+			runPrice, ok := in.closes[s.Symbol]
+			if !ok {
+				return plan{}, "the stock has no checked price at the run", nil
+			}
+			limit, err := money.RoundPrice(runPrice.Decimal().Mul(decimal.NewFromInt(1).Sub(p.margin)))
+			if err != nil {
+				return plan{}, "", err
+			}
+			pl.order.Price, pl.risk.Price = &limit, limit
+			pl.order.Reason += fmt.Sprintf("; limit %s is the run price of %s less %s", limit, runPrice, percent(p.margin))
+		}
 		return pl, "", nil
 	}
 
@@ -456,6 +514,9 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	}
 	closePrice, ok := in.closes[s.Symbol]
 	if !ok {
+		if in.run != nil {
+			return plan{}, "the stock has no checked price at the run", nil
+		}
 		return plan{}, "the stock has no checked close on the signal's date", nil
 	}
 	limit, err := money.RoundPrice(closePrice.Decimal().Mul(decimal.NewFromInt(1).Add(p.margin)))
@@ -463,13 +524,21 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 		return plan{}, "", err
 	}
 	from := in.date.AddDate(0, 0, -signals.DefaultHistoryDays)
-	stored, err := prices.History(ctx, p.cfg.Store.Reader(), in.primary, s.Symbol, from, in.date)
+	through := in.date
+	if in.run != nil {
+		// A run's bars are the days before its date and its own price.
+		through = in.date.AddDate(0, 0, -1)
+	}
+	stored, err := prices.History(ctx, p.cfg.Store.Reader(), in.primary, s.Symbol, from, through)
 	if err != nil {
 		return plan{}, "", err
 	}
-	bars := make([]rules.Bar, 0, len(stored))
+	bars := make([]rules.Bar, 0, len(stored)+1)
 	for _, b := range stored {
 		bars = append(bars, rules.Bar{Date: b.Date, High: b.High, Low: b.Low, Close: b.Close})
+	}
+	if in.run != nil {
+		bars = append(bars, rules.Bar{Date: in.date, High: closePrice, Low: closePrice, Close: closePrice})
 	}
 	stop, err := def.set.InitialStop(rules.Input{Symbol: s.Symbol, Bars: bars}, limit)
 	if err != nil {
@@ -496,7 +565,11 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 		}
 		return plan{}, why, nil
 	}
-	reason := fmt.Sprintf("%s; %s; limit %s is the close of %s plus %s", s.Reason, size.Reason, limit, closePrice,
+	of := "the close"
+	if in.run != nil {
+		of = "the run price"
+	}
+	reason := fmt.Sprintf("%s; %s; limit %s is %s of %s plus %s", s.Reason, size.Reason, limit, of, closePrice,
 		percent(p.margin))
 	if stop != nil {
 		reason += fmt.Sprintf("; initial stop %s", *stop)
