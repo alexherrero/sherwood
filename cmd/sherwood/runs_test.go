@@ -72,9 +72,10 @@ func newRuns(t *testing.T, now time.Time, catchUpDays int) *runsHarness {
 // quote sets both sources' current price of each symbol, a minute before
 // the run at at.
 func (h *runsHarness) quote(at time.Time, pairs ...string) {
-	for i := 0; i < len(pairs); i += 2 {
-		h.pq.Set(pairs[i], pairs[i+1], at.Add(-time.Minute))
-		h.cq.Set(pairs[i], pairs[i+1], at.Add(-time.Minute))
+	for i := 0; i+1 < len(pairs); i += 2 {
+		sym, price := pairs[i], pairs[i+1]
+		h.pq.Set(sym, price, at.Add(-time.Minute))
+		h.cq.Set(sym, price, at.Add(-time.Minute))
 	}
 }
 

@@ -42,7 +42,8 @@ func cryptoServer(t *testing.T, asked *[]string) *httptest.Server {
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write([]byte(strings.ReplaceAll(string(fixture(t, name)), from, to)))
+		_, _ = w.Write([]byte(strings.ReplaceAll(string(fixture(t, name)), from, to))) //nolint:gosec // a test server answering with a fixture
+
 	}))
 }
 

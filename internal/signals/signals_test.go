@@ -558,10 +558,11 @@ func TestEachStrategysRulesSeeOnlyItsOwnBook(t *testing.T) {
 // price both sources agreed on; a symbol with price "" disagreed.
 func runPrices(at time.Time, pairs ...string) *prices.RunPrices {
 	r := &prices.RunPrices{Strategy: "test-breakout", Date: clock.DateOf(at), At: at, PrimarySource: "primary", CheckSource: "cross"}
-	for i := 0; i < len(pairs); i += 2 {
-		c := prices.RunCheck{Symbol: pairs[i], Status: prices.RunDisagreed}
-		if pairs[i+1] != "" {
-			p := money.MustParsePrice(pairs[i+1])
+	for i := 0; i+1 < len(pairs); i += 2 {
+		sym, price := pairs[i], pairs[i+1]
+		c := prices.RunCheck{Symbol: sym, Status: prices.RunDisagreed}
+		if price != "" {
+			p := money.MustParsePrice(price)
 			c.Status, c.Primary, c.Check = prices.RunAgreed, &p, &p
 		}
 		r.Checks = append(r.Checks, c)

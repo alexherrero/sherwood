@@ -24,8 +24,10 @@ func ParseTimeOfDay(s string) (TimeOfDay, error) {
 	return At(t.Hour(), t.Minute()), nil
 }
 
-// Hour and Minute split the time of day.
-func (t TimeOfDay) Hour() int   { return int(t) / 60 }
+// Hour is the time of day's hour, 0 to 23.
+func (t TimeOfDay) Hour() int { return int(t) / 60 }
+
+// Minute is the time of day's minute within its hour, 0 to 59.
 func (t TimeOfDay) Minute() int { return int(t) % 60 }
 
 // String writes the time of day as HH:MM.
