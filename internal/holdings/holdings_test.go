@@ -300,7 +300,7 @@ func TestSchemaRefusesBadRows(t *testing.T) {
 	for name, args := range map[string][]any{
 		"lower-case symbol":    {id, "abc", "1", "1.00", "2026-01-05"},
 		"zero quantity":        {id, "ABC", "0.000", "1.00", "2026-01-05"},
-		"seven places":         {id, "ABC", "0.0000001", "1.00", "2026-01-05"},
+		"nine places":          {id, "ABC", "0.000000001", "1.00", "2026-01-05"},
 		"negative quantity":    {id, "ABC", "-1", "1.00", "2026-01-05"},
 		"exponent":             {id, "ABC", "1e3", "1.00", "2026-01-05"},
 		"negative cost":        {id, "ABC", "1", "-1.00", "2026-01-05"},

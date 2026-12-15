@@ -20,3 +20,14 @@ it was downloaded from a source.
   published a current price (tngoLast null).
 - `twelvedata_quote.json`: Twelve Data's quote answer at a one-minute
   interval, with the latest bar's close and its Unix time.
+- `tiingo_crypto_daily.json`: Tiingo's crypto prices answer at a one-day
+  resample frequency for one coin pair, each bar dated 00:00 UTC.
+- `tiingo_crypto_quote.json`: the same endpoint at one-minute bars, whose
+  latest close is a coin's current price.
+- `twelvedata_crypto_daily.json`: Twelve Data's daily time series for a
+  coin pair asked in UTC, with no volume column.
+- `twelvedata_crypto_quote.json`: Twelve Data's quote answer for a coin
+  pair at a one-minute interval.
+
+The crypto fixtures are written for BTC; the tests serve the same shapes for
+every other coin on the allowed list by swapping the pair's names.

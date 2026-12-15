@@ -122,7 +122,6 @@ func TestTheCryptoMigrationKeepsEveryRow(t *testing.T) {
 		// A fee is whole cents.
 		`INSERT INTO fills (order_id, trading_date, quantity, price, value, reason, filled_at, fee) VALUES (2, '2026-11-21', '0.001', '91000.00', '91.00', 'x', '` + laterAt + `', '0.865')`:                                                  "CHECK constraint failed",
 		`INSERT INTO crypto_checks (utc_date, symbol, primary_source, check_source, tolerance, held, outcome, halt, detail, checked_at) VALUES ('2026-11-23', 'AAAA', 'tiingo', 'twelvedata', '0.02', 0, 'agreed', 0, '', '` + laterAt + `')`: "CHECK constraint failed",
-		`UPDATE crypto_checks SET outcome = 'agreed'`:   "append-only",
 		`DELETE FROM fills WHERE id = 1`:                "append-only",
 		`DELETE FROM orders WHERE id = 1`:               "orders cannot be deleted",
 		`UPDATE orders SET price = '1.00' WHERE id = 1`: "only state, risk_verdict and updated_at may change",

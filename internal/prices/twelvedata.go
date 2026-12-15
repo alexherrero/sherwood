@@ -14,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/secret"
 )
 
@@ -73,6 +74,9 @@ type twelveDataBar struct {
 func (t *TwelveData) DailyBars(ctx context.Context, symbol string, from, to time.Time) ([]Bar, error) {
 	if err := CheckSymbol(symbol); err != nil {
 		return nil, err
+	}
+	if c, ok := coins.Of(symbol); ok {
+		return t.cryptoDaily(ctx, c, from, to)
 	}
 	if t.Key.IsZero() || t.Key.Reveal() == "" {
 		return nil, fmt.Errorf("twelvedata: no API key configured (prices.twelvedata_api_key)")
@@ -219,6 +223,9 @@ func (t *TwelveData) Quote(ctx context.Context, symbol string) (Quote, error) {
 	if err := CheckSymbol(symbol); err != nil {
 		return Quote{}, err
 	}
+	if c, ok := coins.Of(symbol); ok {
+		return t.cryptoQuote(ctx, c)
+	}
 	if t.Key.IsZero() || t.Key.Reveal() == "" {
 		return Quote{}, fmt.Errorf("twelvedata: no API key configured (prices.twelvedata_api_key)")
 	}
@@ -253,6 +260,12 @@ func (t *TwelveData) Quote(ctx context.Context, symbol string) (Quote, error) {
 // close, and its time (last_quote_at, else timestamp, in Unix seconds). An
 // error answer is read as ParseTwelveData reads one.
 func ParseTwelveDataQuote(symbol string, body []byte) (Quote, error) {
+	return parseTwelveDataQuote(symbol, symbol, body)
+}
+
+// parseTwelveDataQuote reads a quote answer for symbol, asked of Twelve
+// Data as asked (a coin's pair, such as BTC/USD).
+func parseTwelveDataQuote(symbol, asked string, body []byte) (Quote, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	var r twelveDataQuote
 	if err := dec.Decode(&r); err != nil {
@@ -273,8 +286,8 @@ func ParseTwelveDataQuote(symbol string, body []byte) (Quote, error) {
 			return Quote{}, fmt.Errorf("%w: twelvedata: error code %d for %s", ErrBadResponse, r.Code, symbol)
 		}
 	}
-	if r.Symbol != symbol {
-		return Quote{}, fmt.Errorf("%w: twelvedata answered about %q, not %s", ErrBadResponse, r.Symbol, symbol)
+	if r.Symbol != asked {
+		return Quote{}, fmt.Errorf("%w: twelvedata answered about %q, not %s", ErrBadResponse, r.Symbol, asked)
 	}
 	d, err := parseNumber("close", r.Close)
 	if err != nil {

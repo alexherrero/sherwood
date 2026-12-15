@@ -13,6 +13,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/secret"
 )
 
@@ -32,6 +33,8 @@ type Tiingo struct {
 	BaseURL string
 	// Client defaults to a client with DefaultTimeout.
 	Client *http.Client
+	// Clock dates a coin's current-price request; nil means clock.Real.
+	Clock clock.Clock
 }
 
 // Name returns "tiingo".
@@ -53,6 +56,9 @@ type tiingoBar struct {
 func (t *Tiingo) DailyBars(ctx context.Context, symbol string, from, to time.Time) ([]Bar, error) {
 	if err := CheckSymbol(symbol); err != nil {
 		return nil, err
+	}
+	if c, ok := coins.Of(symbol); ok {
+		return t.cryptoDaily(ctx, c, from, to)
 	}
 	if t.Token.IsZero() || t.Token.Reveal() == "" {
 		return nil, fmt.Errorf("tiingo: no API token configured (prices.tiingo_token)")
@@ -159,6 +165,9 @@ type tiingoQuote struct {
 func (t *Tiingo) Quote(ctx context.Context, symbol string) (Quote, error) {
 	if err := CheckSymbol(symbol); err != nil {
 		return Quote{}, err
+	}
+	if c, ok := coins.Of(symbol); ok {
+		return t.cryptoQuote(ctx, c)
 	}
 	if t.Token.IsZero() || t.Token.Reveal() == "" {
 		return Quote{}, fmt.Errorf("tiingo: no API token configured (prices.tiingo_token)")

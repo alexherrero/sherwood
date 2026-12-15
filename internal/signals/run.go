@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -162,6 +163,12 @@ func (r *Runner) write(ctx context.Context, res *Result) (err error) {
 		res.NewSignals += n
 	}
 	for _, s := range res.Suggestions {
+		if coins.IsSymbol(s.Symbol) {
+			// A coin's stop is checked at each run and never rests, so its
+			// holding suggestion is not kept (holding_suggestions takes
+			// stocks only).
+			continue
+		}
 		var stop any
 		if s.Stop != nil {
 			stop = *s.Stop

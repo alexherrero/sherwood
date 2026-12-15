@@ -12,6 +12,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -334,6 +335,9 @@ func stockList(s Stocks) (map[string]bool, []string, error) {
 		for _, sym := range list {
 			if err := CheckSymbol(sym); err != nil {
 				return nil, nil, err
+			}
+			if coins.IsSymbol(sym) {
+				return nil, nil, fmt.Errorf("prices: %s is a coin; the after-close check takes stocks only (see FetchCryptoDay)", sym)
 			}
 			if !seen[sym] {
 				seen[sym] = true

@@ -13,7 +13,8 @@
 -- fills gains fee, what a crypto fill was charged under the broker's fee
 -- schedule; NULL for every stock fill.
 --
--- crypto_checks records the daily cross-check of each coin's bar. A coin's
+-- crypto_checks records the daily cross-check of each coin's bar; a check
+-- tried again replaces its row, as a stock day's check does. A coin's
 -- day is the UTC calendar day, every day of the week; its bar is stored in
 -- price_bars with that UTC date as trading_date. price_days and
 -- price_checks stay the stock market's, one row per stock trading date, so
@@ -476,16 +477,6 @@ CREATE TABLE crypto_checks (
     CHECK (halt = (held = 1 AND outcome = 'disagreed')),
     CHECK ((outcome = 'agreed') = (detail = ''))
 ) STRICT;
-
-CREATE TRIGGER crypto_checks_no_update BEFORE UPDATE ON crypto_checks
-BEGIN
-    SELECT RAISE(ABORT, 'crypto_checks is append-only');
-END;
-
-CREATE TRIGGER crypto_checks_no_delete BEFORE DELETE ON crypto_checks
-BEGIN
-    SELECT RAISE(ABORT, 'crypto_checks is append-only');
-END;
 
 -- The views, as they were, with usable_bars taking agreed coin bars too.
 

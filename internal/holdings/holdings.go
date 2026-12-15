@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/store"
@@ -144,7 +145,14 @@ var symbolText = regexp.MustCompile(`^[A-Z][A-Z0-9]*([.-][A-Z0-9]+)?$`)
 
 const maxSymbolLen = 10
 
+// checkSymbol takes a stock symbol or a coin on the allowed list.
 func checkSymbol(s string) error {
+	if coins.IsSymbol(s) {
+		if _, ok := coins.Of(s); !ok {
+			return fmt.Errorf("%w: %s is not on the allowed coin list", ErrInvalid, s)
+		}
+		return nil
+	}
 	if len(s) > maxSymbolLen || !symbolText.MatchString(s) {
 		return fmt.Errorf("%w: %q is not a stock symbol", ErrInvalid, s)
 	}
@@ -174,6 +182,11 @@ func check(hs []Holding) ([]Holding, error) {
 		}
 		if h.Quantity.IsZero() {
 			return nil, fmt.Errorf("%w: %s has no shares", ErrInvalid, h.Symbol)
+		}
+		// A stock is never finer than fractional shares, a coin than its
+		// own increment.
+		if err := coins.Policy(h.Symbol, true).Check(h.Quantity); err != nil {
+			return nil, fmt.Errorf("%w: %s: %w", ErrInvalid, h.Symbol, err)
 		}
 		if h.AverageCost.IsNegative() {
 			return nil, fmt.Errorf("%w: %s has a negative average cost", ErrInvalid, h.Symbol)

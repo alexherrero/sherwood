@@ -1,0 +1,11 @@
+[
+  {
+    "ticker": "btcusd",
+    "baseCurrency": "btc",
+    "quoteCurrency": "usd",
+    "priceData": [
+      {"date": "2031-01-04T20:53:00+00:00", "open": 51200.0, "high": 51210.0, "low": 51190.0, "close": 51205.5, "volume": 1.25, "volumeNotional": 64006.875, "tradesDone": 120},
+      {"date": "2031-01-04T20:54:00+00:00", "open": 51205.5, "high": 51220.0, "low": 51200.0, "close": 51212.345, "volume": 0.75, "volumeNotional": 38409.25, "tradesDone": 80}
+    ]
+  }
+]
