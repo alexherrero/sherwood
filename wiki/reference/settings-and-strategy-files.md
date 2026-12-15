@@ -375,6 +375,8 @@ Each strategy has these fields:
 | `stocks` | list of stock symbols | yes | At least one well-formed symbol, no repeats |
 | `include_watchlist` | true or false | no | `true` or `false`; left out means `false` |
 | `limits` | the strategy's own limits | yes | `max_holdings` at least; see [A strategy's own limits](#a-strategys-own-limits) |
+| `runs` | list of times of day | no | 1 to 6 times written `HH:MM`, US Eastern, no repeats, none from 20:00 to 20:59; see [A strategy's own run times](#a-strategys-own-run-times) |
+| `days` | text | no | `trading_days` (the default); needs `runs` |
 | `rules` | list of rules | yes | At least one rule |
 
 - **`name`** identifies the strategy in signals, orders, errors and its book (see [Strategy books](#strategy-books)). `unassigned` is taken by the book of shares and cash no strategy owns. Errors: `strategies[1].name is missing`, `strategy name "example-trend" is used more than once`, `strategy name "unassigned" is reserved for the shares and cash no strategy owns; choose another name`.
@@ -411,6 +413,30 @@ Each strategy's `limits` block holds the limits the risk check applies to it alo
 - **`max_loss_from_peak`** pauses the strategy. After each close sherwood values the strategy's book (its cash plus its shares at that close) and records its highest value. When the book falls this share below that peak, the strategy pauses: its buys are refused with the figures as the reason, its stops and other sells carry on, and you get a "A strategy paused" alert. Settings shows the pause; resume it there on an approval device, with a reason. A resume starts the peak again from the next close.
 - **`daily_loss_limit`** and **`max_sector_share`** work as at the top level, measured against this strategy's book alone. A strategy that stops for its daily loss stops alone.
 - The `sectors` map, the watchlist, the limit price, the same-day rule, the stop switch and the market hours stay file-wide; a strategy cannot set them.
+
+### A strategy's own run times
+
+A strategy without `runs` is evaluated by the after-close job, and its orders go out at 09:35 ET the next trading day. With `runs` it runs on its own hours instead:
+
+```yaml
+  - name: example-evening
+    runs: ["09:30", "16:00", "21:30"]
+    days: trading_days
+```
+
+- **`runs`** lists one to six times of day, `HH:MM` in US Eastern time. At each, sherwood asks both price sources for a current price of every stock the strategy holds or watches, sends the orders approved since its last run, runs its rules with the checked price as the latest point, and proposes orders that go out at its next run. Outside the regular session (09:30 to 16:00) an order goes as an extended-hours limit order. A time from 21:00 on is in the overnight session and belongs to the next trading day, so `21:30` runs on Sunday evening for Monday, and not on Friday evening. The market pauses every day from 20:00 to 21:00, so a time then is refused. On a half day the market closes at 17:00, and a run from then until 21:00 is skipped. Twelve Data's free plan gives prices in the regular session only, so a run outside it finds the cross-check's price stale and makes no signals.
+- **`days`** says which days the runs are held on. `trading_days`, the default, is the exchange's trading days. `every_day` is for a market open every day; the stock market is not, so it is refused.
+
+The errors:
+
+- `strategy "example-evening": runs is empty; give one to 6 times of day, such as runs: ["09:30", "16:00"], or leave runs out for the after-close run`
+- `strategy "example-evening": runs lists 7 times, but a strategy runs at most 6 times a day`
+- `strategy "example-evening": runs[0] is "9:30", which is not a time of day written HH:MM in US Eastern time, such as "09:30"`
+- `strategy "example-evening": runs lists 16:00 more than once`
+- `strategy "example-evening": runs has 20:30 ET, when the market is closed: the stocks market pauses every day from 20:00 to 21:00 ET; choose a time the market is open`
+- `strategy "example-evening": days is "weekdays"; give trading_days or every_day`
+- `strategy "example-evening": days is "trading_days", but the strategy sets no runs; days says which days its runs are held on`
+- `strategy "example-evening": days is every_day, but the stocks market is closed on weekends and exchange holidays; use trading_days`
 
 ### Strategy books
 
