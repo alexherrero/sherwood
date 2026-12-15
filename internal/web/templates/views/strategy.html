@@ -2,7 +2,7 @@
 {{with .Data -}}
 <header class="page-head stock-head">
 <a class="back-link" href="/strategies"><span aria-hidden="true">‹ </span>Strategies</a>
-<h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
+<h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
 </header>
 {{if .Paused -}}
 <section class="notice notice--warning" aria-label="Paused">

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/feed"
 	"github.com/alexherrero/sherwood/internal/holdings"
@@ -138,7 +139,7 @@ type storedBar struct {
 func loadStock(s *Server, r *http.Request) (any, error) {
 	ctx := r.Context()
 	sym := r.PathValue("symbol")
-	if !config.ValidSymbol(sym) {
+	if !config.ValidAnySymbol(sym) {
 		return nil, errNotFound
 	}
 	tx, err := s.store.Reader().BeginTx(ctx, nil)
@@ -161,7 +162,7 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if held == nil && !slices.Contains(watch, sym) {
+	if held == nil && !slices.Contains(watch, sym) && !s.tradesCoin(sym) {
 		return nil, errNotFound
 	}
 
@@ -281,12 +282,19 @@ func latestBar(ctx context.Context, tx *sql.Tx, sym string) (*storedBar, bool, e
 		query   string
 		checked bool
 	}{
-		{`SELECT u.trading_date, u.close, d.primary_source, d.check_source FROM usable_bars AS u
-		  JOIN price_days AS d ON d.trading_date = u.trading_date
-		  WHERE u.symbol = ? ORDER BY u.trading_date DESC LIMIT 1`, true},
-		{`SELECT b.trading_date, b.close, d.primary_source, d.check_source FROM price_bars AS b
-		  JOIN price_days AS d ON d.trading_date = b.trading_date AND b.source = d.primary_source
-		  WHERE b.symbol = ? ORDER BY b.trading_date DESC LIMIT 1`, false},
+		// A stock's day is checked in price_days, a coin's in crypto_checks.
+		{`SELECT u.trading_date, u.close, coalesce(k.primary_source, d.primary_source), coalesce(k.check_source, d.check_source)
+		  FROM usable_bars AS u
+		  LEFT JOIN price_days AS d ON d.trading_date = u.trading_date AND u.symbol NOT GLOB 'CRYPTO:*'
+		  LEFT JOIN crypto_checks AS k ON k.utc_date = u.trading_date AND k.symbol = u.symbol
+		  WHERE u.symbol = ? AND coalesce(k.primary_source, d.primary_source) IS NOT NULL
+		  ORDER BY u.trading_date DESC LIMIT 1`, true},
+		{`SELECT b.trading_date, b.close, coalesce(k.primary_source, d.primary_source), coalesce(k.check_source, d.check_source)
+		  FROM price_bars AS b
+		  LEFT JOIN price_days AS d ON d.trading_date = b.trading_date AND b.symbol NOT GLOB 'CRYPTO:*'
+		  LEFT JOIN crypto_checks AS k ON k.utc_date = b.trading_date AND k.symbol = b.symbol
+		  WHERE b.symbol = ? AND b.source = coalesce(k.primary_source, d.primary_source)
+		  ORDER BY b.trading_date DESC LIMIT 1`, false},
 	} {
 		var date string
 		var b storedBar
@@ -396,4 +404,19 @@ func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holding
 		p.Share = val.Decimal().Div(total.Decimal()).Mul(hundred).Round(1).StringFixed(1) + "%"
 	}
 	return p, nil
+}
+
+// tradesCoin reports whether sym is a coin one of the strategies trades: a
+// coin has a page while a strategy holds or watches it, as the watchlist
+// takes stocks only.
+func (s *Server) tradesCoin(sym string) bool {
+	if !coins.IsSymbol(sym) {
+		return false
+	}
+	for _, def := range s.strategy.Strategies {
+		if slices.Contains(def.Stocks, sym) {
+			return true
+		}
+	}
+	return false
 }

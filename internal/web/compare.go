@@ -82,6 +82,8 @@ type strategyRow struct {
 	Href string
 	// InFile is false for a book the strategy file no longer names.
 	InFile bool
+	// Crypto is true for a strategy that trades coins.
+	Crypto bool
 	Paused bool
 	// Valued is false when the strategy's newest record is skipped; Why
 	// then says why. Value and the returns are shown only when valued.
@@ -216,8 +218,10 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 	}
 
 	var names []string
+	crypto := map[string]bool{}
 	for _, def := range s.strategy.Strategies {
 		names = append(names, def.Name)
+		crypto[def.Name] = def.HoldsCrypto()
 	}
 	for _, v := range values {
 		if v.Strategy != holdings.Unassigned && !slices.Contains(names, v.Strategy) {
@@ -230,7 +234,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 	rows := make([]strategyRow, len(names))
 	for i, name := range names {
 		row := strategyRow{Name: name, Href: strategiesPath + "/" + name, Holdings: len(held.Holdings(name)),
-			Trades: trades[name]}
+			Trades: trades[name], Crypto: crypto[name]}
 		row.WinRate, row.WinOf = winWords(wins[name], sells[name])
 		if l, ok := lims[name]; ok {
 			row.InFile, row.MaxHoldings = true, l.MaxHoldings

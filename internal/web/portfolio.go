@@ -599,9 +599,11 @@ func latestSuggestions(ctx context.Context, tx *sql.Tx) (map[string][]suggestion
 func latestCloses(ctx context.Context, tx *sql.Tx) (map[string]storedClose, error) {
 	out := make(map[string]storedClose)
 	rows, err := tx.QueryContext(ctx,
-		`SELECT u.symbol, u.trading_date, u.close, d.primary_source FROM usable_bars AS u
-		 JOIN price_days AS d ON d.trading_date = u.trading_date
+		`SELECT u.symbol, u.trading_date, u.close, coalesce(k.primary_source, d.primary_source) FROM usable_bars AS u
+		 LEFT JOIN price_days AS d ON d.trading_date = u.trading_date AND u.symbol NOT GLOB 'CRYPTO:*'
+		 LEFT JOIN crypto_checks AS k ON k.utc_date = u.trading_date AND k.symbol = u.symbol
 		 WHERE u.symbol IN (SELECT symbol FROM current_holdings)
+		   AND coalesce(k.primary_source, d.primary_source) IS NOT NULL
 		   AND u.trading_date = (SELECT max(v.trading_date) FROM usable_bars AS v WHERE v.symbol = u.symbol)`)
 	if err != nil {
 		return nil, fmt.Errorf("web: reading closing prices: %w", err)
