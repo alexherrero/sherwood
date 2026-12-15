@@ -498,6 +498,15 @@ func (s *Strategy) WithWatchlist(watched []string) *Strategy {
 	return &out
 }
 
+// WithoutScheduled returns a copy of s holding only the strategies with no
+// runs of their own: the ones the after-close job evaluates. A scheduled
+// strategy's rules run at its own runs instead.
+func (s *Strategy) WithoutScheduled() *Strategy {
+	out := *s
+	out.Strategies = slices.DeleteFunc(slices.Clone(s.Strategies), func(d StrategyDef) bool { return d.Scheduled() })
+	return &out
+}
+
 // checkSymbols checks a list of stock symbols: well formed and not repeated.
 func checkSymbols(p *problems, field string, symbols []string) []string {
 	seen := make(map[string]bool, len(symbols))

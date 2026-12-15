@@ -107,7 +107,10 @@ func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys
 	}
 	a := &afterClose{store: db, clock: e.clock, calendar: clock.NYSE(), log: logger, strategy: strategy,
 		halts: halts, alerts: alerts, paper: tr.paper, exec: tr.exec, healthy: tr.healthy, primary: primary, check: check}
-	return a.register(sched)
+	if err := a.register(sched); err != nil {
+		return err
+	}
+	return a.registerRuns(sched)
 }
 
 func (a *afterClose) register(sched *scheduler.Scheduler) error {
@@ -310,7 +313,8 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 		return err
 	}
 	runner := &signals.Runner{Store: a.store, Clock: a.clock, Log: log}
-	res, err := runner.RunBooks(ctx, r.TradingDate, in.strategy, in.books)
+	// A strategy with runs of its own is evaluated at its runs, not here.
+	res, err := runner.RunBooks(ctx, r.TradingDate, in.strategy.WithoutScheduled(), in.books)
 	if err != nil {
 		return err
 	}

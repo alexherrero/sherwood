@@ -96,6 +96,20 @@ func (r *Runner) run(ctx context.Context, in Inputs) (*Result, error) {
 	return res, nil
 }
 
+// Record records a scheduled run's plan (EvaluateRun) in one transaction,
+// as Run records a date's: rows already recorded are left as they are.
+func (r *Runner) Record(ctx context.Context, plan *Plan) (*Result, error) {
+	if r.Store == nil || r.Clock == nil || r.Log == nil {
+		return nil, errors.New("signals: the runner needs a store, a clock and a logger")
+	}
+	res := &Result{Plan: plan}
+	if err := r.write(ctx, res); err != nil {
+		return nil, err
+	}
+	r.log(ctx, res)
+	return res, nil
+}
+
 // loadBars reads the primary source's bars for every strategy stock.
 func (r *Runner) loadBars(ctx context.Context, q prices.Querier, in Inputs) (map[string][]prices.Bar, error) {
 	days := r.HistoryDays
