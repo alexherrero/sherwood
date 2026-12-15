@@ -60,6 +60,12 @@ type Job struct {
 	// backup is the example, and a backup taken late is as good as the one
 	// that was missed.
 	EveryDay bool
+	// EveningBefore makes a trading-day job run at Hour:Minute on the
+	// calendar evening before each trading date, for that date: a run in the
+	// stock market's overnight session, which belongs to the next trading
+	// date (clock.Hours.RunTime). Monday's run is held on Sunday evening.
+	// Its runs carry the trading date they are for.
+	EveningBefore bool
 	// Every, when set, makes this an interval job: it runs at the session's
 	// open and then every Every until the close, on trading days only (the
 	// last slot starts before the close, and a half day has fewer slots).
@@ -224,6 +230,8 @@ func (s *Scheduler) Register(j Job) error {
 		return fmt.Errorf("scheduler: job %q interval %v is not a whole number of minutes", j.Name, j.Every)
 	case j.Every > 0 && (j.Hour != 0 || j.Minute != 0 || j.EveryDay):
 		return fmt.Errorf("scheduler: job %q runs at an interval, so it takes no time of day and is not every-day", j.Name)
+	case j.EveningBefore && (j.Every > 0 || j.EveryDay):
+		return fmt.Errorf("scheduler: job %q runs the evening before a trading date, so it is neither an interval nor an every-day job", j.Name)
 	}
 	for _, have := range s.jobs {
 		if have.Name == j.Name {
@@ -323,7 +331,7 @@ func (s *Scheduler) RunDue(ctx context.Context) error {
 			return err
 		}
 		queue = append(queue, due{i, ses, at})
-		if date != today {
+		if date < today {
 			missed[i]++
 		}
 		// A run that never started near its time was missed. A failed or
@@ -357,9 +365,19 @@ func (s *Scheduler) RunDue(ctx context.Context) error {
 			queue = append(queue, due{i, *current, slot})
 		}
 	}
+	// An evening-before job's run for the next trading date may have come
+	// already: tonight's, or the weekend's for Monday.
+	if ahead, err := s.nextSession(now, jobs); err != nil {
+		return err
+	} else if ahead != nil {
+		sessions = append(sessions, *ahead)
+	}
 	for _, ses := range sessions {
 		for i, j := range jobs {
 			if j.EveryDay || j.Every > 0 {
+				continue
+			}
+			if !j.EveningBefore && store.FormatDate(ses.Date) > today {
 				continue
 			}
 			if err := consider(i, ses); err != nil {
@@ -404,13 +422,33 @@ func (s *Scheduler) RunDue(ctx context.Context) error {
 			TradingDate: d.session.Date,
 			Session:     d.session,
 			Scheduled:   d.at,
-			CatchUp:     date != today,
+			CatchUp:     date < today,
 		}
 		if err := s.runOne(ctx, jobs, jobs[d.job], r); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// nextSession returns the session of the next trading date after now's
+// date when a job runs the evening before its date, and nil otherwise.
+func (s *Scheduler) nextSession(now time.Time, jobs []Job) (*clock.Session, error) {
+	for _, j := range jobs {
+		if !j.EveningBefore {
+			continue
+		}
+		next, err := s.cal.NextTradingDay(clock.DateOf(now))
+		if err != nil {
+			return nil, fmt.Errorf("scheduler: next trading day: %w", err)
+		}
+		ses, err := s.cal.Session(next)
+		if err != nil {
+			return nil, fmt.Errorf("scheduler: %w", err)
+		}
+		return &ses, nil
+	}
+	return nil, nil
 }
 
 // window returns the sessions of the last catchUp trading dates up to and
@@ -530,6 +568,23 @@ func (s *Scheduler) nextJob(jobs []Job, now time.Time) (Job, time.Time, error) {
 				at = atTime(tomorrow, j)
 			}
 		}
+		if j.EveningBefore {
+			// The first trading date whose evening-before run is still
+			// ahead: at most the two after today.
+			at = time.Time{}
+			for d, n := following, 0; n < 3; n++ {
+				if t := atTime(d, j); t.After(now) {
+					at = t
+					break
+				}
+				if d, err = s.cal.NextTradingDay(d); err != nil {
+					return Job{}, time.Time{}, fmt.Errorf("scheduler: next trading day: %w", err)
+				}
+			}
+			if at.IsZero() {
+				continue
+			}
+		}
 		if best.IsZero() || at.Before(best) {
 			best, first = at, j
 		}
@@ -614,6 +669,9 @@ func (s *Scheduler) slotRan(ctx context.Context, key runKey, slot time.Time) (bo
 
 func atTime(date time.Time, j Job) time.Time {
 	y, m, d := date.Date()
+	if j.EveningBefore {
+		d--
+	}
 	return time.Date(y, m, d, j.Hour, j.Minute, 0, 0, clock.Eastern)
 }
 
