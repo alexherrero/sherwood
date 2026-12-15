@@ -228,7 +228,7 @@ func TestUnknownRuleTypeIsRefused(t *testing.T) {
 func TestEveryRegisteredRuleTypeIsAccepted(t *testing.T) {
 	want := []string{
 		"moving_average_cross", "breakout", "momentum_ranking", "pullback",
-		"fixed_stop", "trailing_stop", "size_fixed_amount", "size_by_risk",
+		"fixed_stop", "trailing_stop", "size_fixed_amount", "size_by_risk", "overnight_hold",
 	}
 	if got := RuleTypes(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("RuleTypes() = %v, want %v", got, want)

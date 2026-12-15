@@ -2,6 +2,8 @@ package config
 
 import (
 	"slices"
+
+	"github.com/alexherrero/sherwood/internal/coins"
 )
 
 // An AssetClass says what kind of security a symbol is. Rules, the risk
@@ -15,6 +17,9 @@ const (
 	ClassStock   AssetClass = "stock"
 	ClassETF     AssetClass = "etf"
 	ClassBondETF AssetClass = "bond_etf"
+	// ClassCrypto is a coin, written CRYPTO:<code>. The symbol implies the
+	// class: asset_classes never names one.
+	ClassCrypto AssetClass = "crypto"
 )
 
 // assetClasses lists the classes asset_classes may name, in the order the
@@ -29,13 +34,19 @@ func (c AssetClass) Label() string {
 		return "ETF"
 	case ClassBondETF:
 		return "Bond ETF"
+	case ClassCrypto:
+		return "Crypto"
 	default:
 		return ""
 	}
 }
 
-// ClassOf returns sym's asset class: the one the file gives it, or stock.
+// ClassOf returns sym's asset class: crypto for a coin, the one the file
+// gives it, or stock.
 func (s *Strategy) ClassOf(sym string) AssetClass {
+	if coins.IsSymbol(sym) {
+		return ClassCrypto
+	}
 	if c, ok := s.AssetClasses[sym]; ok {
 		return c
 	}
@@ -52,6 +63,10 @@ func checkAssetClasses(p *problems, classes map[string]string) map[string]AssetC
 	slices.Sort(symbols)
 	out := make(map[string]AssetClass, len(classes))
 	for _, sym := range symbols {
+		if coins.IsSymbol(sym) {
+			p.add("asset_classes has %s, a coin; a CRYPTO: symbol is always crypto, so leave it out", sym)
+			continue
+		}
 		if len(sym) > maxSymbolLen || !symbolText.MatchString(sym) {
 			p.add("asset_classes has %q, which is not a symbol (capital letters, digits, and one . or - for a share class)", sym)
 			continue

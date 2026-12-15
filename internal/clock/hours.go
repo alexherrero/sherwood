@@ -45,11 +45,12 @@ func timeOfDayOf(t time.Time) TimeOfDay {
 // Market names a market whose trading hours the hours table holds.
 type Market string
 
-// The markets. Stocks covers every class a strategy file may hold today:
-// stocks, ETFs and bond ETFs all trade in the one US equity session. Crypto
-// (task 012) is meant to join the table as a market that is always open.
+// The markets. Stocks covers stocks, ETFs and bond ETFs, which all trade in
+// the one US equity session. Crypto is the coins on the allowed list
+// (package coins), which trade every minute of every day.
 const (
 	Stocks Market = "stocks"
+	Crypto Market = "crypto"
 )
 
 // Hours are one market's trading hours, every time of day in US Eastern time.
@@ -119,6 +120,14 @@ var hoursTable = map[Market]Hours{
 		NightOpen:           At(21, 0),
 		NightClose:          At(4, 0),
 		Source:              "Nasdaq 23/5 rule (Federal Register 2026-07259) and Robinhood 24 Hour Market",
+	},
+	// Crypto trades around the clock, weekends and holidays included, at the
+	// broker (Robinhood Crypto: "24 hours a day, 7 days a week") and at both
+	// price sources. It has no regular session, no pause and no calendar.
+	Crypto: {
+		Market:     Crypto,
+		AlwaysOpen: true,
+		Source:     "Robinhood Crypto trades 24 hours a day, 7 days a week",
 	},
 }
 

@@ -192,7 +192,7 @@ func Evaluate(in Inputs) (*Plan, error) {
 		if in.Books != nil {
 			own = in.Books.Holdings(def.Name)
 		}
-		err := evaluateDef(plan, def, own, in.Strategy.Hash, date,
+		err := evaluateDef(plan, def, own, in.Strategy.Hash, date, time.Time{},
 			func(sym string) bool { return !in.Day.Excluded(sym) },
 			func(sym string, active bool) ([]rules.Bar, error) { return barsFor(in.Bars[sym], sym, ds, active) },
 			func(sym string, kind Kind) string { return Key(def.Name, sym, kind.Side(), kind, date) },
@@ -209,7 +209,7 @@ func Evaluate(in Inputs) (*Plan, error) {
 // signals and suggestions to plan. active says which stocks have usable
 // prices, bars gives each stock's bars, and key each signal's key; a stock
 // that is not active is added to excluded.
-func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, hash string, date time.Time,
+func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, hash string, date, at time.Time,
 	active func(string) bool, bars func(string, bool) ([]rules.Bar, error), key func(string, Kind) string,
 	excluded map[string]bool) error {
 	held := make(map[string]*rules.Holding, len(own))
@@ -236,7 +236,7 @@ func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, has
 		if err != nil {
 			return err
 		}
-		inputs[i] = rules.Input{Symbol: sym, Bars: b, Holding: held[sym]}
+		inputs[i] = rules.Input{Symbol: sym, Bars: b, Holding: held[sym], At: at}
 	}
 	verdicts, err := set.Combine(inputs, func(i int) bool { return on[i] })
 	if err != nil {
@@ -311,7 +311,7 @@ func EvaluateRun(in RunInputs) (*Plan, error) {
 	agreed := in.Prices.Agreed()
 	plan := &Plan{Date: date}
 	excluded := map[string]bool{}
-	err := evaluateDef(plan, def, in.Holdings, in.Strategy.Hash, date,
+	err := evaluateDef(plan, def, in.Holdings, in.Strategy.Hash, date, in.At,
 		func(sym string) bool { _, ok := agreed[sym]; return ok },
 		func(sym string, active bool) ([]rules.Bar, error) {
 			out := make([]rules.Bar, 0, len(in.Bars[sym])+1)

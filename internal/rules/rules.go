@@ -41,6 +41,10 @@ type Input struct {
 	Bars []Bar
 	// Holding is nil when the stock is not held.
 	Holding *Holding
+	// At is the instant of the scheduled run deciding the stock, or zero
+	// for the after-close run and a back-test day. Only a rule that trades
+	// at set times of day (overnight_hold) reads it.
+	At time.Time
 }
 
 // Outcome is what a rule says to do with a stock today.

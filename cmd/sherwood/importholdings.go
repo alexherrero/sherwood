@@ -17,6 +17,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -216,6 +217,11 @@ func toSnapshot(h holdingsReply, c cashReply) (holdings.Snapshot, error) {
 			return holdings.Snapshot{}, fmt.Errorf("%w: holdings: row %d has no symbol", broker.ErrBadReply, i+1)
 		}
 		qty, err := money.ParseQuantity(row.Quantity)
+		if err == nil {
+			// A stock is never finer than fractional shares; only a coin
+			// takes its own finer increment.
+			err = coins.Policy(symbol, true).Check(qty)
+		}
 		if err != nil {
 			return holdings.Snapshot{}, fmt.Errorf("%w: holdings: %s quantity: %w", broker.ErrBadReply, symbol, err)
 		}

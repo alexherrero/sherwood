@@ -12,6 +12,7 @@ import (
 	"unicode"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
@@ -42,6 +43,7 @@ const (
 	RuleTrailingStop       = "trailing_stop"
 	RuleSizeFixedAmount    = "size_fixed_amount"
 	RuleSizeByRisk         = "size_by_risk"
+	RuleOvernightHold      = "overnight_hold"
 )
 
 var ruleTypes = []string{
@@ -53,6 +55,7 @@ var ruleTypes = []string{
 	RuleTrailingStop,
 	RuleSizeFixedAmount,
 	RuleSizeByRisk,
+	RuleOvernightHold,
 }
 
 // RuleTypes returns the known rule type names, in a fixed order.
@@ -154,6 +157,24 @@ type StrategyDef struct {
 	// Days is the days the runs are held on: DaysTradingDays (the default)
 	// or DaysEveryDay. It is empty when Runs is.
 	Days Days
+	// PaperOnly keeps the strategy on the paper broker even when the
+	// settings file's mode is live: its orders never reach the live broker.
+	PaperOnly bool
+	// CryptoFees is how the strategy's crypto trades are charged in paper
+	// fills and the back-test; coins.DefaultFeeModel when the file names
+	// none.
+	CryptoFees coins.FeeModel
+}
+
+// HoldsCrypto reports whether the strategy lists a coin among its stocks.
+func (d StrategyDef) HoldsCrypto() bool {
+	return slices.ContainsFunc(d.Stocks, coins.IsSymbol)
+}
+
+// HoldsStocks reports whether the strategy lists a stock, ETF or bond ETF,
+// or takes the watchlist's stocks.
+func (d StrategyDef) HoldsStocks() bool {
+	return d.IncludeWatchlist || slices.ContainsFunc(d.Stocks, func(s string) bool { return !coins.IsSymbol(s) })
 }
 
 // Days says which days a strategy's runs are held on.
@@ -176,9 +197,25 @@ const MaxRuns = 6
 // Scheduled reports whether the strategy sets its own runs.
 func (d StrategyDef) Scheduled() bool { return len(d.Runs) > 0 }
 
-// Market is the market the strategy trades: every class a strategy file
-// may hold today trades in the US stock session.
-func (d StrategyDef) Market() clock.Market { return clock.Stocks }
+// Market is the market whose hours the strategy's runs keep: crypto for a
+// strategy that holds only coins, which may run at any hour on any day, and
+// the US stock session for every other one. A strategy that mixes coins and
+// stocks keeps the stock market's hours, the narrower of the two, so none
+// of its runs falls when its stocks cannot trade.
+func (d StrategyDef) Market() clock.Market {
+	if d.HoldsCrypto() && !d.HoldsStocks() {
+		return clock.Crypto
+	}
+	return clock.Stocks
+}
+
+// MarketOf is the market a symbol trades in.
+func MarketOf(sym string) clock.Market {
+	if coins.IsSymbol(sym) {
+		return clock.Crypto
+	}
+	return clock.Stocks
+}
 
 // StrategyLimits are one strategy's limits, as in force for it.
 type StrategyLimits struct {
@@ -286,6 +323,8 @@ type strategyDefFile struct {
 	Limits           *strategyLimitsFile `yaml:"limits"`
 	Runs             []string            `yaml:"runs"`
 	Days             string              `yaml:"days"`
+	PaperOnly        bool                `yaml:"paper_only"`
+	CryptoFees       string              `yaml:"crypto_fees"`
 }
 
 // strategyLimitsFile is a strategy's own limits: the ones a strategy may set
@@ -336,7 +375,7 @@ func ParseStrategy(data []byte) (*Strategy, error) {
 		f.Limits = &limitsFile{}
 	}
 	s.Limits = checkLimits(p, f.Limits)
-	s.Watchlist = checkSymbols(p, "watchlist", f.Watchlist)
+	s.Watchlist = checkSymbols(p, "watchlist", f.Watchlist, false)
 	s.Strategies = checkStrategies(p, f.Strategies, s.Limits)
 	s.AssetClasses = checkAssetClasses(p, f.AssetClasses)
 	s.Sectors = checkSectors(p, f.Sectors, s)
@@ -475,6 +514,15 @@ func checkLimits(p *problems, f *limitsFile) Limits {
 // characters.
 func ValidSymbol(sym string) bool { return len(sym) <= maxSymbolLen && symbolText.MatchString(sym) }
 
+// ValidAnySymbol reports whether sym is a stock symbol or a coin on the
+// allowed list, CRYPTO:<code>.
+func ValidAnySymbol(sym string) bool {
+	if _, ok := coins.Of(sym); ok {
+		return true
+	}
+	return ValidSymbol(sym)
+}
+
 // WithWatchlist returns a copy of s whose watchlist is watched, the
 // watchlist in force, and in which each strategy with IncludeWatchlist runs
 // its rules over its own stocks followed by every watched stock it does not
@@ -507,11 +555,23 @@ func (s *Strategy) WithoutScheduled() *Strategy {
 	return &out
 }
 
-// checkSymbols checks a list of stock symbols: well formed and not repeated.
-func checkSymbols(p *problems, field string, symbols []string) []string {
+// checkSymbols checks a list of symbols: well formed and not repeated. With
+// crypto set it also takes a coin, CRYPTO:<code>, from the allowed list
+// (package coins); the watchlist holds stocks only.
+func checkSymbols(p *problems, field string, symbols []string, crypto bool) []string {
 	seen := make(map[string]bool, len(symbols))
 	for i, sym := range symbols {
-		if len(sym) > maxSymbolLen || !symbolText.MatchString(sym) {
+		if coins.IsSymbol(sym) {
+			switch _, ok := coins.Of(sym); {
+			case !crypto:
+				p.add("%s[%d] is %s, a coin; the watchlist holds stocks only, so list a coin in a strategy's stocks", field, i, sym)
+				continue
+			case !ok:
+				p.add("%s[%d] is %s, which is not on sherwood's allowed coin list (%s)", field, i, sym,
+					strings.Join(coins.Symbols(), ", "))
+				continue
+			}
+		} else if len(sym) > maxSymbolLen || !symbolText.MatchString(sym) {
 			p.add("%s[%d] is %q, which is not a stock symbol (capital letters, digits, and one . or - for a share class)", field, i, sym)
 			continue
 		}
@@ -560,7 +620,7 @@ func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []Strategy
 		if len(f.Stocks) == 0 {
 			p.add("%s: stocks is missing or empty", where)
 		}
-		def.Stocks = checkSymbols(p, where+": stocks", f.Stocks)
+		def.Stocks = checkSymbols(p, where+": stocks", f.Stocks, true)
 		if len(f.Rules) == 0 {
 			p.add("%s: rules is missing or empty", where)
 		}
@@ -575,6 +635,8 @@ func checkStrategies(p *problems, defs []strategyDefFile, top Limits) []Strategy
 		}
 		def.Limits = checkStrategyLimits(p, where, f.Limits, top)
 		def.Runs, def.Days = checkRuns(p, where, f, def.Market())
+		def.PaperOnly = f.PaperOnly
+		def.CryptoFees = checkCrypto(p, where, f, def)
 		out = append(out, def)
 	}
 	return out
@@ -687,6 +749,29 @@ func checkStrategyLimits(p *problems, where string, f *strategyLimitsFile, top L
 	return l
 }
 
+// checkCrypto checks what a strategy holding coins must set: its own runs,
+// because a coin is priced at a run, not by the after-close job; and its
+// crypto_fees, which names how its crypto trades are charged.
+func checkCrypto(p *problems, where string, f strategyDefFile, def StrategyDef) coins.FeeModel {
+	if def.HoldsCrypto() && f.Runs == nil {
+		p.add("%s: it holds %s, so it must set runs: crypto is priced and traded only at a strategy's own runs, "+
+			"such as runs: [\"09:25\", \"15:55\"]", where, strings.Join(slices.DeleteFunc(slices.Clone(def.Stocks),
+			func(s string) bool { return !coins.IsSymbol(s) }), ", "))
+	}
+	if f.CryptoFees == "" {
+		return coins.DefaultFeeModel
+	}
+	m := coins.FeeModel(f.CryptoFees)
+	if !slices.Contains(coins.FeeModels(), m) {
+		names := make([]string, 0, 3)
+		for _, x := range coins.FeeModels() {
+			names = append(names, string(x))
+		}
+		p.add("%s: crypto_fees is %q; give %s", where, f.CryptoFees, strings.Join(names, ", "))
+	}
+	return m
+}
+
 // maxSectorLen bounds a sector name's length.
 const maxSectorLen = 40
 
@@ -704,6 +789,10 @@ func checkSectors(p *problems, sectors map[string]string, s *Strategy) map[strin
 	out := make(map[string]string, len(sectors))
 	for _, sym := range symbols {
 		name := sectors[sym]
+		if coins.IsSymbol(sym) {
+			p.add("sectors has %s, a coin; every coin counts under the crypto sector, so leave it out", sym)
+			continue
+		}
 		if len(sym) > maxSymbolLen || !symbolText.MatchString(sym) {
 			p.add("sectors has %q, which is not a stock symbol (capital letters, digits, and one . or - for a share class)", sym)
 			continue
@@ -719,6 +808,13 @@ func checkSectors(p *problems, sectors map[string]string, s *Strategy) map[strin
 		out[sym] = name
 	}
 	out = classSectors(out, s.AssetClasses)
+	for _, def := range s.Strategies {
+		for _, sym := range def.Stocks {
+			if coins.IsSymbol(sym) {
+				out[sym] = string(ClassCrypto)
+			}
+		}
+	}
 	need, why := s.SectorsNeeded()
 	if len(need) == 0 {
 		return out

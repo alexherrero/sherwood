@@ -75,6 +75,7 @@ func TestEveryRuleParsesToItsKind(t *testing.T) {
 		config.RuleTrailingStop:       {"distance", "0.10"},
 		config.RuleSizeFixedAmount:    {"amount", "100.00"},
 		config.RuleSizeByRisk:         {"risk_per_trade", "0.01"},
+		config.RuleOvernightHold:      {"buy_at", "15:55", "sell_at", "09:25"},
 	}
 	for _, def := range Definitions() {
 		kv, ok := valid[def.Type]

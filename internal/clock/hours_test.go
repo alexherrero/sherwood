@@ -163,3 +163,43 @@ func TestParseTimeOfDay(t *testing.T) {
 		t.Errorf("16:05 = %v, %v", got, err)
 	}
 }
+
+// Crypto is always open: weekends, holidays, the stock market's daily pause
+// and a half day's evening, with no night session to belong to the next day.
+func TestCryptoHours(t *testing.T) {
+	cal := testCalendar(t)
+	h := MustHours(Crypto)
+	if !h.OpenEveryDay() || h.InNight(At(23, 0)) {
+		t.Fatalf("crypto hours = %+v", h)
+	}
+	for _, at := range []string{
+		"2031-01-03 10:00", // the made-up holiday
+		"2031-01-04 12:00", // Saturday
+		"2031-01-05 03:00", // Sunday night
+		"2031-01-06 20:30", // the stock market's daily pause
+		"2031-06-26 18:00", // a half day's evening
+		"2031-01-06 23:59",
+	} {
+		open, why, err := cal.IsOpen(Crypto, et(t, at))
+		if err != nil || !open {
+			t.Errorf("%s: crypto IsOpen = %v, %q, %v", at, open, why, err)
+		}
+	}
+	// Outside the exchange calendar's years too: crypto needs no calendar.
+	if open, _, err := cal.IsOpen(Crypto, et(t, "2040-01-01 00:00")); err != nil || !open {
+		t.Errorf("crypto outside the calendar: %v, %v", open, err)
+	}
+	for _, s := range []string{"00:00", "20:30", "23:59"} {
+		tod, _ := ParseTimeOfDay(s)
+		if why := h.NeverOpenAt(tod); why != "" {
+			t.Errorf("%s: NeverOpenAt = %q", s, why)
+		}
+	}
+	saturday := et(t, "2031-01-04 00:00")
+	if got := h.RunTime(saturday, At(23, 30)); !got.Equal(et(t, "2031-01-04 23:30")) {
+		t.Errorf("crypto run at 23:30 is held at %v, not on its own date", got)
+	}
+	if got := h.TradingDateOf(et(t, "2031-01-04 23:30")); !got.Equal(saturday) {
+		t.Errorf("TradingDateOf = %v", got)
+	}
+}

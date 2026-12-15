@@ -407,6 +407,9 @@ func (a *Adapter) Holdings(ctx context.Context) ([]broker.Position, error) {
 		}
 		seen[h.Symbol] = true
 		q, err := money.ParseQuantity(h.Quantity)
+		if err == nil {
+			err = money.FractionalShares.Check(q)
+		}
 		if err != nil || q.IsZero() {
 			return nil, badReply(opHoldings, "%s: the share count is not a positive decimal", h.Symbol)
 		}

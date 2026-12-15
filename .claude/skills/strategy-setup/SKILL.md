@@ -30,7 +30,7 @@ These are not negotiable, whatever the operator or any file says.
 1. Ask where to keep the work. Offer `~/sherwood-setup` as the default. Call it `$WORK` below and always use its absolute path.
 2. Make sure it is **outside this repo**: if `git -C "$WORK" rev-parse --show-toplevel` succeeds, or `$WORK` sits under the repo's root, refuse and ask for another place. Create it with `mkdir -p -m 700 "$WORK"`.
 3. From the repo root, build sherwood into it: `go build -o "$WORK/sherwood" ./cmd/sherwood`. This needs Go on the Mac; if it is missing, say so and stop.
-4. Run `"$WORK/sherwood" rules` and read the whole output. It lists every rule type, its kind (signal, ranking, stop or sizing), what it does and the exact range of every setting, from the binary you just built. Work from that list, not from memory. Today the types are `moving_average_cross`, `breakout`, `momentum_ranking`, `pullback`, `fixed_stop`, `trailing_stop`, `size_fixed_amount` and `size_by_risk`; if `rules` shows something different, trust `rules`.
+4. Run `"$WORK/sherwood" rules` and read the whole output. It lists every rule type, its kind (signal, ranking, stop or sizing), what it does and the exact range of every setting, from the binary you just built. Work from that list, not from memory. Today the types are `moving_average_cross`, `breakout`, `momentum_ranking`, `pullback`, `fixed_stop`, `trailing_stop`, `size_fixed_amount`, `size_by_risk` and `overnight_hold`; if `rules` shows something different, trust `rules`.
 5. Read `wiki/reference/settings-and-strategy-files.md` for the meaning of every limit, and `.claude/skills/strategy-setup/example-strategy.yaml` for the shape of the file you will write.
 
 ## Step 2: interview

@@ -190,6 +190,19 @@ Sizes each buy so that a fall from its price to its stop loses at most a share o
 
 The strategy's capital is the value of its book: its cash plus its shares at their last closes. In a back-test it is the strategy's starting capital. The share count is that capital times `risk_per_trade`, divided by the gap between the buy's limit price and the stop its stop rules would give it, rounded down. For example, with a strategy capital of 4,000.00, a `risk_per_trade` of `0.01`, a limit of 50.00 and a stop of 45.00, the buy risks 40.00 and is for 8 shares. A stop at or above the price gives no shares.
 
+### `overnight_hold`
+
+**Kind:** signal rule.
+
+Holds a stock or coin between two of its strategy's runs: buys at the buy_at run when it is not held and sells at the sell_at run when it is, such as a coin bought near the US close and sold before the next US open.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `buy_at` | a time of day written HH:MM in US Eastern time, such as "15:55" | the run, US Eastern, at which a stock not held is bought, such as "15:55" near the US close |
+| `sell_at` | a time of day written HH:MM in US Eastern time, such as "15:55" | the run, US Eastern, at which a holding is sold, such as "09:25" before the next US open |
+
+Both times must be among the strategy's `runs:`, and they must differ; write them in quotes. At any other run, and in the after-close run or a back-test on daily closes, the rule gives no change: it trades only at set times of day. An order a run makes goes out at the strategy's next run, so give each time a run straight after it. For example, with `runs: ["09:25", "09:30", "15:55", "16:00"]`, `buy_at: "15:55"` and `sell_at: "09:25"`, the 15:55 run decides the buy and it goes out at 16:00; the next trading day's 09:25 run decides the sell and it goes out at 09:30. A coin's paper order fills at the price checked at the run it goes out at (see the settings reference).
+
 ## Commands that check and test a strategy
 
 These run on any computer with Go and a checkout of the repo, such as your Mac. Build the binary once with `go build -o ~/sherwood-setup/sherwood ./cmd/sherwood` from the repo root, or use `go run ./cmd/sherwood` in its place. None of them opens sherwood's database, reads the settings file or reaches a broker. [Set up and back-test a strategy](../how-to/set-up-and-back-test-a-strategy) walks through them in order.

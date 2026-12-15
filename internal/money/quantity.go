@@ -12,10 +12,16 @@ import (
 // shares are on: a millionth of a share.
 const FractionalPlaces = 6
 
-// Quantity is a number of shares. It is never negative (a sale is an order
-// side, not a negative count) and never finer than FractionalPlaces. Whether
-// it must be whole is decided by a QuantityPolicy, which the caller passes in
-// from the strategy file. The zero value is zero shares.
+// MaxPlaces is the finest quantity sherwood stores at all: a hundred-millionth,
+// the finest a coin trades in (a coin's own increment may be coarser; see
+// IncrementPolicy). Stocks never go past FractionalPlaces.
+const MaxPlaces = 8
+
+// Quantity is a number of shares, or of a coin. It is never negative (a sale
+// is an order side, not a negative count) and never finer than MaxPlaces.
+// Whether it must be whole, or how fine it may be, is decided by a
+// QuantityPolicy, which the caller passes in from the strategy file and the
+// symbol. The zero value is zero shares.
 //
 // Quantity is not comparable with ==. Use Equal or Cmp.
 type Quantity struct {
@@ -28,13 +34,27 @@ type Quantity struct {
 // is deliberately invalid, so every caller has to choose.
 type QuantityPolicy int
 
-// The two share policies.
+// The two share policies. A coin's policy is IncrementPolicy.
 const (
 	// WholeShares allows only whole share counts.
 	WholeShares QuantityPolicy = iota + 1
 	// FractionalShares allows share counts to FractionalPlaces decimal places.
 	FractionalShares
 )
+
+// incrementBase starts the policies IncrementPolicy makes: incrementBase+n
+// allows n decimal places.
+const incrementBase = 100
+
+// IncrementPolicy is the policy for a coin whose quantity increment is
+// 10^-places, such as 8 for 0.00000001. places runs from 0 to MaxPlaces; any
+// other value gives a policy every use of which fails with ErrPolicy.
+func IncrementPolicy(places int32) QuantityPolicy {
+	if places < 0 || places > MaxPlaces {
+		return 0
+	}
+	return QuantityPolicy(incrementBase + int(places))
+}
 
 // PolicyFor returns FractionalShares when fractional is true and WholeShares
 // otherwise. It maps the strategy file's setting onto a policy.
@@ -52,9 +72,11 @@ func (p QuantityPolicy) Places() (int32, error) {
 		return 0, nil
 	case FractionalShares:
 		return FractionalPlaces, nil
-	default:
-		return 0, fmt.Errorf("%w: %d", ErrPolicy, int(p))
 	}
+	if n := int(p) - incrementBase; n >= 0 && n <= MaxPlaces {
+		return int32(n), nil
+	}
+	return 0, fmt.Errorf("%w: %d", ErrPolicy, int(p))
 }
 
 // String names the policy.
@@ -64,9 +86,11 @@ func (p QuantityPolicy) String() string {
 		return "whole shares"
 	case FractionalShares:
 		return "fractional shares"
-	default:
-		return fmt.Sprintf("QuantityPolicy(%d)", int(p))
 	}
+	if n, err := p.Places(); err == nil {
+		return "a coin increment of " + decimal.New(1, -n).StringFixed(n)
+	}
+	return fmt.Sprintf("QuantityPolicy(%d)", int(p))
 }
 
 // Parse parses a share count that must already fit p. It never rounds: "2.5"
@@ -126,7 +150,7 @@ func (p QuantityPolicy) SharesFor(budget Money, price Price) (Quantity, error) {
 }
 
 // ParseQuantity parses a share count with no policy applied beyond the type's
-// own limits: not negative and at most FractionalPlaces decimal places. Use
+// own limits: not negative and at most MaxPlaces decimal places. Use
 // QuantityPolicy.Parse where the strategy's policy is known.
 func ParseQuantity(s string) (Quantity, error) {
 	d, err := parseDecimal(s)
@@ -153,8 +177,8 @@ func checkQuantity(d decimal.Decimal) (Quantity, error) {
 	if d.IsNegative() {
 		return Quantity{}, fmt.Errorf("%w: share count %s", ErrNegative, d.String())
 	}
-	if places(d) > FractionalPlaces {
-		return Quantity{}, fmt.Errorf("%w: share count %s is finer than %d places", ErrPrecision, d.String(), FractionalPlaces)
+	if places(d) > MaxPlaces {
+		return Quantity{}, fmt.Errorf("%w: share count %s is finer than %d places", ErrPrecision, d.String(), MaxPlaces)
 	}
 	return Quantity{d: d}, nil
 }
@@ -197,7 +221,7 @@ func (q Quantity) LogValue() slog.Value { return slog.StringValue(q.String()) }
 func (q Quantity) Value() (driver.Value, error) { return q.String(), nil }
 
 // Scan reads q from TEXT. A REAL, INTEGER or NULL column value is refused, as
-// is a negative count or one finer than FractionalPlaces. The strategy's
+// is a negative count or one finer than MaxPlaces. The strategy's
 // policy is not applied here; call QuantityPolicy.Check where it matters.
 func (q *Quantity) Scan(src any) error {
 	s, err := scanText(src)
