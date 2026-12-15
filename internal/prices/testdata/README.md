@@ -14,3 +14,9 @@ it was downloaded from a source.
 - `twelvedata_bad_key.json`: its answer when the API key is missing or wrong.
 - `twelvedata_limit.json`: its answer once the per-minute or daily request
   limit is reached.
+- `tiingo_quote.json`: Tiingo's 24x5 consolidated snapshot for one ticker,
+  with tngoLast and its timestamp.
+- `tiingo_quote_unpublished.json`: the same snapshot before the feed has
+  published a current price (tngoLast null).
+- `twelvedata_quote.json`: Twelve Data's quote answer at a one-minute
+  interval, with the latest bar's close and its Unix time.

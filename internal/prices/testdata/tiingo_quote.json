@@ -1,0 +1,19 @@
+[
+  {
+    "ticker": "aapl",
+    "timestamp": "2026-12-14T15:59:58.123456789-05:00",
+    "tngoLast": 201.135,
+    "lqRefPrice": 201.135,
+    "prevClose": 199.5,
+    "prevDate": "2026-12-11",
+    "open": 200.1,
+    "high": 202.3,
+    "low": 199.8,
+    "volume": 123456,
+    "lqSpread": 0.0002,
+    "lqBidPrice": 201.13,
+    "lqBidSize": 100,
+    "lqAskPrice": 201.14,
+    "lqAskSize": 200
+  }
+]

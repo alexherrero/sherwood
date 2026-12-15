@@ -1,0 +1,19 @@
+{
+  "symbol": "AAPL",
+  "name": "Made Up Inc",
+  "exchange": "NASDAQ",
+  "mic_code": "XNGS",
+  "currency": "USD",
+  "datetime": "2026-12-14 15:59:00",
+  "timestamp": 1797281940,
+  "last_quote_at": 1797281940,
+  "open": "201.00",
+  "high": "201.20",
+  "low": "200.95",
+  "close": "201.10",
+  "volume": "12345",
+  "previous_close": "199.50",
+  "change": "1.60",
+  "percent_change": "0.80201",
+  "is_market_open": true
+}

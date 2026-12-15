@@ -196,3 +196,103 @@ func ParseTwelveData(symbol string, body []byte) ([]Bar, error) {
 	}
 	return splitAdjust(symbol, raw)
 }
+
+// twelveDataQuote is Twelve Data's quote answer, every number a string but
+// the times. An error comes back as status "error" with a code.
+type twelveDataQuote struct {
+	Status      string `json:"status"`
+	Code        int    `json:"code"`
+	Symbol      string `json:"symbol"`
+	Close       string `json:"close"`
+	Timestamp   *int64 `json:"timestamp"`
+	LastQuoteAt *int64 `json:"last_quote_at"`
+}
+
+// Quote fetches the stock's current price from Twelve Data's quote endpoint
+// at a one-minute interval: the close of the latest one-minute bar and when
+// that bar was. The free plan gives US stocks in real time during the
+// regular session only; its pre- and post-market prices (prepost) need a
+// paid plan, so outside 09:30 to 16:00 ET the latest bar is the regular
+// session's last, and a run then finds it stale (MaxQuoteAge). It costs one
+// credit, under the same 8-a-minute spacing as DailyBars.
+func (t *TwelveData) Quote(ctx context.Context, symbol string) (Quote, error) {
+	if err := CheckSymbol(symbol); err != nil {
+		return Quote{}, err
+	}
+	if t.Key.IsZero() || t.Key.Reveal() == "" {
+		return Quote{}, fmt.Errorf("twelvedata: no API key configured (prices.twelvedata_api_key)")
+	}
+	base := t.BaseURL
+	if base == "" {
+		base = TwelveDataBaseURL
+	}
+	q := url.Values{}
+	q.Set("symbol", symbol)
+	q.Set("interval", "1min")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base, "/")+"/quote?"+q.Encode(), nil)
+	if err != nil {
+		return Quote{}, fmt.Errorf("twelvedata: building request: %s", redactedError(err))
+	}
+	req.Header.Set("Authorization", "apikey "+t.Key.Reveal())
+	req.Header.Set("Accept", "application/json")
+	if err := t.wait(ctx); err != nil {
+		return Quote{}, err
+	}
+	status, body, err := get(defaultClient(t.Client), req, "twelvedata")
+	if err != nil {
+		return Quote{}, err
+	}
+	quote, err := ParseTwelveDataQuote(symbol, body)
+	if err == nil && status != http.StatusOK {
+		return Quote{}, fmt.Errorf("twelvedata: HTTP status %d for %s", status, symbol)
+	}
+	return quote, err
+}
+
+// ParseTwelveDataQuote reads a Twelve Data quote answer: the latest bar's
+// close, and its time (last_quote_at, else timestamp, in Unix seconds). An
+// error answer is read as ParseTwelveData reads one.
+func ParseTwelveDataQuote(symbol string, body []byte) (Quote, error) {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	var r twelveDataQuote
+	if err := dec.Decode(&r); err != nil {
+		return Quote{}, fmt.Errorf("%w: twelvedata: not a JSON quote", ErrBadResponse)
+	}
+	if dec.More() {
+		return Quote{}, fmt.Errorf("%w: twelvedata: trailing data after the quote", ErrBadResponse)
+	}
+	if r.Status == "error" {
+		switch r.Code {
+		case http.StatusBadRequest, http.StatusNotFound:
+			return Quote{}, fmt.Errorf("%w: twelvedata has no current price for %s (code %d)", ErrNoData, symbol, r.Code)
+		case http.StatusUnauthorized, http.StatusForbidden:
+			return Quote{}, fmt.Errorf("%w: twelvedata refused the API key (code %d)", ErrBadResponse, r.Code)
+		case http.StatusTooManyRequests:
+			return Quote{}, fmt.Errorf("%w: twelvedata: the request limit is reached", ErrBadResponse)
+		default:
+			return Quote{}, fmt.Errorf("%w: twelvedata: error code %d for %s", ErrBadResponse, r.Code, symbol)
+		}
+	}
+	if r.Symbol != symbol {
+		return Quote{}, fmt.Errorf("%w: twelvedata answered about %q, not %s", ErrBadResponse, r.Symbol, symbol)
+	}
+	d, err := parseNumber("close", r.Close)
+	if err != nil {
+		return Quote{}, err
+	}
+	if !d.IsPositive() {
+		return Quote{}, fmt.Errorf("%w: twelvedata: the close for %s is zero", ErrBadResponse, symbol)
+	}
+	p, err := toPrice("close", d, decimal.NewFromInt(1))
+	if err != nil {
+		return Quote{}, err
+	}
+	secs := r.LastQuoteAt
+	if secs == nil {
+		secs = r.Timestamp
+	}
+	if secs == nil || *secs <= 0 {
+		return Quote{}, fmt.Errorf("%w: twelvedata: the quote for %s has no time", ErrBadResponse, symbol)
+	}
+	return Quote{Symbol: symbol, Price: p, At: time.Unix(*secs, 0).UTC()}, nil
+}

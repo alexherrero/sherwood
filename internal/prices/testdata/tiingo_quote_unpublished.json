@@ -1,0 +1,14 @@
+[
+  {
+    "ticker": "aapl",
+    "timestamp": "2026-12-14T03:00:00-05:00",
+    "tngoLast": null,
+    "lqRefPrice": null,
+    "prevClose": 199.5,
+    "prevDate": "2026-12-11",
+    "open": null,
+    "high": null,
+    "low": null,
+    "volume": 0
+  }
+]
