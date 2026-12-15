@@ -48,6 +48,13 @@ import (
 //  6. The rules run on the daily bars with this run's checked price as the
 //     latest point, and the signals become orders sent at the strategy's
 //     next run.
+//  7. A strategy that holds coins sends its new protective sells at once: a
+//     coin has no resting stop at the broker, so its stop rules are checked
+//     against each run's price, and a coin at or below its stop is sold by a
+//     limit order at this same run.
+//
+// A strategy with days: every_day runs on every calendar date (a crypto
+// strategy's choice); its run jobs are every-day jobs.
 
 // runJobPrefix starts every run job's name: "strategy-run:<strategy>@HH:MM".
 // Never rename a run job once it has run: job_runs keys on the name.
@@ -93,7 +100,9 @@ func (a *afterClose) registerRuns(sched *scheduler.Scheduler) error {
 				Name:          runJobName(name, t),
 				Hour:          t.Hour(),
 				Minute:        t.Minute(),
-				EveningBefore: hours.InNight(t),
+				EveningBefore: def.Days != config.DaysEveryDay && hours.InNight(t),
+				// days: every_day holds the runs on every calendar date.
+				EveryDay: def.Days == config.DaysEveryDay,
 				// A strategy's runs are one piece of work: one alert a date.
 				AlertGroup: runJobPrefix + name,
 				Inputs: func(ctx context.Context, r scheduler.Run) ([]byte, error) {
@@ -131,7 +140,10 @@ func (sr *strategyRuns) def(ctx context.Context, name string) (config.StrategyDe
 func (sr *strategyRuns) nextRun(def config.StrategyDef, at time.Time) (time.Time, error) {
 	hours := clock.MustHours(def.Market())
 	d := hours.TradingDateOf(at)
-	if open, err := sr.calendar.IsTradingDay(d); err != nil {
+	nextDay := sr.calendar.NextTradingDay
+	if def.Days == config.DaysEveryDay {
+		nextDay = func(d time.Time) (time.Time, error) { return d.AddDate(0, 0, 1), nil }
+	} else if open, err := sr.calendar.IsTradingDay(d); err != nil {
 		return time.Time{}, err
 	} else if !open {
 		if d, err = sr.calendar.NextTradingDay(d); err != nil {
@@ -149,7 +161,7 @@ func (sr *strategyRuns) nextRun(def config.StrategyDef, at time.Time) (time.Time
 			return best, nil
 		}
 		var err error
-		if d, err = sr.calendar.NextTradingDay(d); err != nil {
+		if d, err = nextDay(d); err != nil {
 			return time.Time{}, err
 		}
 	}
@@ -370,7 +382,17 @@ func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) e
 	if _, err := runner.Record(ctx, plan); err != nil {
 		return err
 	}
-	_, err = prop.ProposeRun(ctx, proposal.Run{Strategy: name, Date: r.TradingDate, At: at, SendAt: in.nextRun,
+	made, err := prop.ProposeRun(ctx, proposal.Run{Strategy: name, Date: r.TradingDate, At: at, SendAt: in.nextRun,
 		Plan: plan, Prices: rp, Holdings: in.set, Cash: in.cash})
+	if err != nil || made.Protective == 0 || sr.exec == nil || !in.def.HoldsCrypto() {
+		return err
+	}
+	// A coin has no resting stop at the broker: a protective sell its stop
+	// rules made at this run goes out at once, at this run.
+	res, err := sr.exec.SendRun(ctx, name, at, agreed)
+	if res != nil {
+		log.Info("protective sells sent", "reason", fmt.Sprintf("%d sent, %d blocked by the risk check",
+			len(res.Sent), len(res.Blocked)))
+	}
 	return err
 }

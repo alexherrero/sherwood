@@ -25,14 +25,22 @@ import (
 func (e *Executor) SendRun(ctx context.Context, strategy string, at time.Time, prices map[string]money.Price) (*Result, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	session := clock.MustHours(clock.Stocks).TradingDateOf(at)
-	if _, err := e.calendar.Session(session); err != nil {
-		return nil, fmt.Errorf("execution: %w", err)
+	market := clock.Stocks
+	for _, def := range e.strategy.Strategies {
+		if def.Name == strategy {
+			market = def.Market()
+		}
+	}
+	session := clock.MustHours(market).TradingDateOf(at)
+	if market != clock.Crypto {
+		if _, err := e.calendar.Session(session); err != nil {
+			return nil, fmt.Errorf("execution: %w", err)
+		}
 	}
 	run := at
 	r, err := e.load(ctx, session, sendScope{
 		label:    fmt.Sprintf("%s's run at %s ET", strategy, at.In(clock.Eastern).Format("15:04")),
-		strategy: strategy, run: &run, prices: prices,
+		strategy: strategy, run: &run, prices: prices, market: market,
 		takes: func(o orders.Order) bool {
 			if !o.Scheduled() || o.Strategy != strategy {
 				return false

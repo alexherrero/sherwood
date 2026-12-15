@@ -10,6 +10,9 @@
 -- again before the migration commits, or it fails. Each table's indexes and
 -- triggers go with it and are made again after its rows are back.
 --
+-- In orders, a coin's protective sell (stop_sell) is a limit sell, not a
+-- stop: a coin has no resting stop at the broker.
+--
 -- fills gains fee, what a crypto fill was charged under the broker's fee
 -- schedule; NULL for every stock fill.
 --
@@ -183,8 +186,10 @@ CREATE TABLE orders (
     CHECK ((side = 'buy') = (kind IN ('buy', 'add'))),
     -- Each kind has one order type: buys and adds are day limit buys and
     -- protective sells are stops; trims and ordinary exits sell at the open,
-    -- or, sent at a run, as limit sells.
+    -- or, sent at a run, as limit sells. A coin has no resting stop: its
+    -- protective sell is a limit sell sent at a run (0016).
     CHECK (order_type = CASE WHEN kind IN ('buy', 'add') THEN 'day_limit_buy'
+                             WHEN kind = 'stop_sell' AND symbol GLOB 'CRYPTO:*' THEN 'limit_sell'
                              WHEN kind = 'stop_sell' THEN 'stop'
                              WHEN send_at IS NULL THEN 'sell_at_open'
                              ELSE 'limit_sell' END),

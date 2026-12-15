@@ -328,6 +328,12 @@ func toleranceOf(t config.Decimal) (decimal.Decimal, error) {
 // stockList merges the held and watched stocks into one sorted list with no
 // repeats, and says which are held.
 func stockList(s Stocks) (map[string]bool, []string, error) {
+	return symbolList(s, false)
+}
+
+// symbolList is stockList, taking coins too when coinsToo is set: a run's
+// check prices a coin as it does a stock.
+func symbolList(s Stocks, coinsToo bool) (map[string]bool, []string, error) {
 	held := make(map[string]bool, len(s.Held))
 	seen := make(map[string]bool, len(s.Held)+len(s.Watched))
 	var all []string
@@ -336,7 +342,7 @@ func stockList(s Stocks) (map[string]bool, []string, error) {
 			if err := CheckSymbol(sym); err != nil {
 				return nil, nil, err
 			}
-			if coins.IsSymbol(sym) {
+			if coins.IsSymbol(sym) && !coinsToo {
 				return nil, nil, fmt.Errorf("prices: %s is a coin; the after-close check takes stocks only (see FetchCryptoDay)", sym)
 			}
 			if !seen[sym] {

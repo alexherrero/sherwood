@@ -14,6 +14,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
@@ -58,7 +59,8 @@ type Proposer struct {
 }
 
 type strategyRules struct {
-	set rules.Set
+	set    rules.Set
+	market clock.Market
 }
 
 // New checks cfg and parses the strategies' rules.
@@ -94,7 +96,7 @@ func New(cfg Config) (*Proposer, error) {
 		if err != nil {
 			return nil, err
 		}
-		p.defs[def.Name] = strategyRules{set: set}
+		p.defs[def.Name] = strategyRules{set: set, market: def.Market()}
 	}
 	return p, nil
 }
@@ -455,6 +457,9 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 
 	switch s.Kind {
 	case signals.KindStopSell:
+		if coins.IsSymbol(s.Symbol) {
+			return p.coinProtect(s, in, pl, held)
+		}
 		stop := in.stops[stopKey(s.Strategy, s.Symbol)]
 		if stop == nil {
 			// A stop rule only sells at a stop it set, so this is a bug.
@@ -476,7 +481,7 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 		}
 		q := held
 		if s.Kind == signals.KindTrim {
-			half, err := p.policy.Round(held.Decimal().Div(decimal.NewFromInt(2)))
+			half, err := p.policyFor(s.Symbol).Round(held.Decimal().Div(decimal.NewFromInt(2)))
 			if err != nil {
 				return plan{}, "", err
 			}
@@ -546,7 +551,7 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	}
 	capital, unvalued := in.bookValue(s.Strategy)
 	size, err := def.set.Sizing.Size(rules.SizeInput{Symbol: s.Symbol, Price: limit, Stop: stop,
-		Capital: capital, Policy: p.policy})
+		Capital: capital, Policy: p.policyFor(s.Symbol)})
 	if err != nil {
 		if errors.Is(err, rules.ErrNoStop) {
 			return plan{}, "its stop rules give no initial stop, which its sizing rule needs", nil
@@ -653,4 +658,46 @@ func riskKind(k signals.Kind) risk.Kind {
 	default:
 		return risk.Sell
 	}
+}
+
+// policyFor is the quantity rule for symbol: a coin's own increment, or the
+// fractional-shares setting for a stock.
+func (p *Proposer) policyFor(symbol string) money.QuantityPolicy {
+	if coins.IsSymbol(symbol) {
+		return coins.Policy(symbol, true)
+	}
+	return p.policy
+}
+
+// coinProtect plans a coin's protective sell. A coin has no resting stop at
+// the broker, so the stop rules are checked at each run against the run's
+// checked price; when the price is at or below the stop, the whole holding
+// goes as a limit sell the buy limit margin below the run price, sent at
+// this same run, without approval.
+func (p *Proposer) coinProtect(s signals.Signal, in *inputs, pl plan, held money.Quantity) (plan, string, error) {
+	if in.run == nil {
+		return plan{}, "a coin is checked against its stop only at the strategy's runs", nil
+	}
+	if held.IsZero() {
+		return plan{}, "the coin is not held", nil
+	}
+	runPrice, ok := in.closes[s.Symbol]
+	if !ok {
+		return plan{}, "the coin has no checked price at the run", nil
+	}
+	limit, err := coins.RoundPrice(s.Symbol, runPrice.Decimal().Mul(decimal.NewFromInt(1).Sub(p.margin)))
+	if err != nil {
+		return plan{}, "", err
+	}
+	now := in.run.at
+	pl.order.SendAt, pl.risk.SendAt = &now, &now
+	pl.order.Quantity, pl.order.Price = held, &limit
+	pl.risk.Kind, pl.risk.Quantity, pl.risk.Price = risk.ProtectiveSell, held, limit
+	stop := ""
+	if st := in.stops[stopKey(s.Strategy, s.Symbol)]; st != nil {
+		stop = " at or below its stop of " + st.String()
+	}
+	pl.order.Reason = fmt.Sprintf("%s; the run price of %s is%s, so all %s sell at a limit of %s, the run price less %s, sent at once",
+		s.Reason, runPrice, stop, held, limit, percent(p.margin))
+	return pl, "", nil
 }

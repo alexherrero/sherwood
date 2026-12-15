@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
@@ -42,7 +43,11 @@ func (p *Proposer) ProposeRun(ctx context.Context, r Run) (Result, error) {
 		return Result{}, errors.New("proposal: a run needs its plan, its prices, and a send time after it")
 	}
 	date := clock.DateOf(r.Date)
-	sessionDate := clock.MustHours(clock.Stocks).TradingDateOf(r.SendAt)
+	market := clock.Stocks
+	if d, ok := p.defs[r.Strategy]; ok {
+		market = d.market
+	}
+	sessionDate := clock.MustHours(market).TradingDateOf(r.SendAt)
 	res := Result{Session: sessionDate}
 	log := p.cfg.Logger.With("trading_date", sessionDate.Format(clock.DateLayout))
 	if len(r.Plan.Signals) == 0 {
@@ -72,7 +77,7 @@ func (p *Proposer) ProposeRun(ctx context.Context, r Run) (Result, error) {
 		switch {
 		case err != nil:
 			return res, err
-		case why == "" && !now.Before(r.SendAt):
+		case why == "" && !now.Before(r.SendAt) && !runProtective(pl):
 			// Never an order into a later run's window: a run caught up
 			// after its send run has come proposes nothing.
 			why = "its send run at " + send + " has already come"
@@ -86,4 +91,10 @@ func (p *Proposer) ProposeRun(ctx context.Context, r Run) (Result, error) {
 		plans = append(plans, pl)
 	}
 	return p.commit(ctx, log, res, plans, in, sessionDate, now)
+}
+
+// runProtective is true of a coin's protective sell, which goes out at the
+// run that made it rather than at the next one.
+func runProtective(pl plan) bool {
+	return pl.order.Kind == signals.KindStopSell && coins.IsSymbol(pl.order.Symbol)
 }

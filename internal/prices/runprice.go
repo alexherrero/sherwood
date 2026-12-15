@@ -162,7 +162,7 @@ func (c *RunChecker) CheckRun(ctx context.Context, strategy string, date, at tim
 	if err != nil {
 		return nil, err
 	}
-	held, symbols, err := stockList(stocks)
+	held, symbols, err := symbolList(stocks, true)
 	if err != nil {
 		return nil, err
 	}
