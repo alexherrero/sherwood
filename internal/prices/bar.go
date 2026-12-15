@@ -11,6 +11,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
@@ -73,8 +74,15 @@ var symbolText = regexp.MustCompile(`^[A-Z][A-Z0-9]*([.-][A-Z0-9]+)?$`)
 
 const maxSymbolLen = 10
 
-// CheckSymbol reports whether s is a well-formed stock symbol.
+// CheckSymbol reports whether s is a well-formed stock symbol or a coin on
+// the allowed list (package coins).
 func CheckSymbol(s string) error {
+	if coins.IsSymbol(s) {
+		if _, ok := coins.Of(s); !ok {
+			return fmt.Errorf("prices: %s is not on the allowed coin list", s)
+		}
+		return nil
+	}
 	if len(s) > maxSymbolLen || !symbolText.MatchString(s) {
 		return fmt.Errorf("prices: %q is not a stock symbol", s)
 	}

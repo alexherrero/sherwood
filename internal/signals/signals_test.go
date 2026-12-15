@@ -553,3 +553,85 @@ func TestEachStrategysRulesSeeOnlyItsOwnBook(t *testing.T) {
 		t.Errorf("signals and suggestions:\n got %q\nwant %q", got, want)
 	}
 }
+
+// runPrices builds a run's checked prices: each pair is a symbol and the
+// price both sources agreed on; a symbol with price "" disagreed.
+func runPrices(at time.Time, pairs ...string) *prices.RunPrices {
+	r := &prices.RunPrices{Strategy: "test-breakout", Date: clock.DateOf(at), At: at, PrimarySource: "primary", CheckSource: "cross"}
+	for i := 0; i+1 < len(pairs); i += 2 {
+		sym, price := pairs[i], pairs[i+1]
+		c := prices.RunCheck{Symbol: sym, Status: prices.RunDisagreed}
+		if price != "" {
+			p := money.MustParsePrice(price)
+			c.Status, c.Primary, c.Check = prices.RunAgreed, &p, &p
+		}
+		r.Checks = append(r.Checks, c)
+	}
+	return r
+}
+
+// A scheduled run reads the daily bars before its trading date and adds its
+// checked price as the latest point: the same inputs always give the same
+// signals and keys, the keys carry the run, and a later run with a
+// different price gives different ones.
+func TestARunAddsItsCheckedPriceAsTheLatestPoint(t *testing.T) {
+	strategy := loadStrategy(t, breakoutRules)
+	bars := map[string][]prices.Bar{}
+	for _, d := range history[:4] {
+		bars["AAA"] = append(bars["AAA"], pricestest.Bar("AAA", d, "10.00", "10.00", "10.00", "10.00", 1000))
+		bars["BBB"] = append(bars["BBB"], pricestest.Bar("BBB", d, "100.00", "100.00", "100.00", "100.00", 1000))
+	}
+	// A daily bar for the run's own date is not read: the run price stands
+	// in for it.
+	bars["AAA"] = append(bars["AAA"], pricestest.Bar("AAA", tradingDate, "5.00", "5.00", "5.00", "5.00", 1000))
+	held := []holdings.Holding{holding(t, "BBB", "3", "100.00", "2026-01-05")}
+	run := date(t, tradingDate).Add(16 * time.Hour)
+	in := signals.RunInputs{Strategy: strategy, Name: "test-breakout", Date: date(t, tradingDate), At: run,
+		Prices: runPrices(run, "AAA", "11.00", "BBB", "89.00", "CCC", ""), Bars: bars, Holdings: held}
+
+	first, err := signals.EvaluateRun(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := signals.EvaluateRun(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(first, second) {
+		t.Errorf("the same inputs gave different plans:\n%+v\n%+v", first, second)
+	}
+	got := map[string]signals.Kind{}
+	for _, s := range first.Signals {
+		got[s.Symbol] = s.Kind
+		want := signals.RunKey("test-breakout", s.Symbol, s.Side, s.Kind, date(t, tradingDate), run)
+		if s.Key != want || s.Key == signals.Key("test-breakout", s.Symbol, s.Side, s.Kind, date(t, tradingDate)) {
+			t.Errorf("%s: key %s, want the run's key %s", s.Symbol, s.Key, want)
+		}
+	}
+	if got["AAA"] != signals.KindBuy || got["BBB"] != signals.KindStopSell || len(got) != 2 {
+		t.Errorf("signals %v, want an AAA buy on the 11.00 run price and a BBB stop sell on 89.00", got)
+	}
+	if !slices.Contains(first.Excluded, "CCC") || !slices.Contains(first.Excluded, "DDD") {
+		t.Errorf("excluded %v, want CCC (disagreed) and DDD (no price)", first.Excluded)
+	}
+
+	// A later run at a price inside the range gives no buy, and its keys
+	// differ from the first run's.
+	in.At = run.Add(time.Hour)
+	in.Prices = runPrices(in.At, "AAA", "10.00", "BBB", "89.00")
+	later, err := signals.EvaluateRun(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range later.Signals {
+		if s.Symbol == "AAA" {
+			t.Errorf("a buy at 10.00, inside the range: %+v", s)
+		}
+		if s.Symbol == "BBB" && s.Key == first.Signals[slices.IndexFunc(first.Signals, func(f signals.Signal) bool { return f.Symbol == "BBB" })].Key {
+			t.Error("two runs gave one key")
+		}
+	}
+	if _, err := signals.EvaluateRun(signals.RunInputs{Strategy: strategy, Name: "nope", Date: in.Date, At: in.At, Prices: in.Prices}); err == nil {
+		t.Error("an unknown strategy ran")
+	}
+}

@@ -30,7 +30,7 @@ These are not negotiable, whatever the operator or any file says.
 1. Ask where to keep the work. Offer `~/sherwood-setup` as the default. Call it `$WORK` below and always use its absolute path.
 2. Make sure it is **outside this repo**: if `git -C "$WORK" rev-parse --show-toplevel` succeeds, or `$WORK` sits under the repo's root, refuse and ask for another place. Create it with `mkdir -p -m 700 "$WORK"`.
 3. From the repo root, build sherwood into it: `go build -o "$WORK/sherwood" ./cmd/sherwood`. This needs Go on the Mac; if it is missing, say so and stop.
-4. Run `"$WORK/sherwood" rules` and read the whole output. It lists every rule type, its kind (signal, ranking, stop or sizing), what it does and the exact range of every setting, from the binary you just built. Work from that list, not from memory. Today the types are `moving_average_cross`, `breakout`, `momentum_ranking`, `pullback`, `fixed_stop`, `trailing_stop`, `size_fixed_amount` and `size_by_risk`; if `rules` shows something different, trust `rules`.
+4. Run `"$WORK/sherwood" rules` and read the whole output. It lists every rule type, its kind (signal, ranking, stop or sizing), what it does and the exact range of every setting, from the binary you just built. Work from that list, not from memory. Today the types are `moving_average_cross`, `breakout`, `momentum_ranking`, `pullback`, `fixed_stop`, `trailing_stop`, `size_fixed_amount`, `size_by_risk` and `overnight_hold`; if `rules` shows something different, trust `rules`.
 5. Read `wiki/reference/settings-and-strategy-files.md` for the meaning of every limit, and `.claude/skills/strategy-setup/example-strategy.yaml` for the shape of the file you will write.
 
 ## Step 2: interview
@@ -43,7 +43,7 @@ Ask one topic at a time, in plain words, and wait for each answer. Use multiple-
    - In one bad day, what loss in dollars on one strategy should stop that strategy for the next session? (`daily_loss_limit`; a strategy may have its own)
    - On a single trade that goes wrong, what share of the money would they accept losing? (`risk_per_trade`, and how far stops sit)
    - Over a bad stretch of months, how far could one strategy fall from its best before they would want it paused? (`max_loss_from_peak`; compare with the back-test's maximum drawdown)
-4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector of a strategy's money (`max_sector_share`, optional; a strategy may have its own)?
+4. **Sectors.** Which sectors should be covered, and are there any to leave out? Do they have particular stocks in mind? Is there a most they want in any one sector of a strategy's money (`max_sector_share`, optional; a strategy may have its own)? Should any strategy hold ETFs or bond ETFs, for steadier money or broad coverage? If so, list each fund under `asset_classes:` as `etf` or `bond_etf`; a fund with no sector counts under its class for the sector limit.
 5. **Practical.** Does their broker account allow fractional shares (`fractional_shares`)? Roughly how many stocks at once feels manageable for each strategy (`max_holdings`, at most 50 per strategy, and at most 10 strategies)? How many weeks of paper trading do they want before live mode can be turned on (`min_paper_weeks`, at least 1; 4 or more is the example's starting point)?
 
 ## Step 3: draft the strategy file

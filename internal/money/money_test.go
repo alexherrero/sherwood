@@ -311,8 +311,9 @@ func TestQuantityArithmetic(t *testing.T) {
 	if _, err := money.Shares(-1); !errors.Is(err, money.ErrNegative) {
 		t.Errorf("Shares(-1) err = %v", err)
 	}
-	if _, err := money.ParseQuantity("0.0000001"); !errors.Is(err, money.ErrPrecision) {
-		t.Errorf("seven places err = %v", err)
+	// A quantity may carry a coin's eight places, never nine (task 012).
+	if _, err := money.ParseQuantity("0.000000001"); !errors.Is(err, money.ErrPrecision) {
+		t.Errorf("nine places err = %v", err)
 	}
 }
 

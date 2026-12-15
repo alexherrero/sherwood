@@ -16,9 +16,29 @@ import (
 // nothing more.
 //
 // Protective sells are left alone: they never wait for approval. So are
-// approved orders, which the execution layer sends or expires.
+// approved orders, which the execution layer sends or expires, and orders
+// sent at a scheduled run, which ExpireRun declines.
 func (p *Proposer) Expire(ctx context.Context, through time.Time) (int, error) {
 	last := clock.DateOf(through)
+	return p.expire(ctx, func(o orders.Order) bool { return !o.Scheduled() && !o.Date.After(last) },
+		func(o orders.Order) string {
+			return "It was not approved by the end of its trading day, " + o.Date.Format(clock.DateLayout) + "."
+		})
+}
+
+// ExpireRun declines every order of strategy made at a scheduled run that
+// is still waiting for approval, or never checked, when its send run at or
+// before at has come: an approval lasts only until the run it goes out at.
+func (p *Proposer) ExpireRun(ctx context.Context, strategy string, at time.Time) (int, error) {
+	return p.expire(ctx, func(o orders.Order) bool {
+		return o.Scheduled() && o.Strategy == strategy && !o.SendAt.After(at)
+	}, func(o orders.Order) string {
+		return "It was not approved before the run it was to go out at, " +
+			o.SendAt.In(clock.Eastern).Format("2006-01-02 15:04") + " ET."
+	})
+}
+
+func (p *Proposer) expire(ctx context.Context, due func(orders.Order) bool, why func(orders.Order) string) (int, error) {
 	now := p.cfg.Clock.Now()
 	type expired struct {
 		order orders.Order
@@ -32,7 +52,7 @@ func (p *Proposer) Expire(ctx context.Context, through time.Time) (int, error) {
 			return err
 		}
 		for _, o := range waiting {
-			if o.Protective() || o.Date.After(last) {
+			if o.Protective() || !due(o) {
 				continue
 			}
 			at := now
@@ -41,8 +61,7 @@ func (p *Proposer) Expire(ctx context.Context, through time.Time) (int, error) {
 			}
 			from := o.State
 			o, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Declined, Actor: orders.Expiry,
-				Reason: "It was not approved by the end of its trading day, " + o.Date.Format(clock.DateLayout) + ".",
-				At:     at})
+				Reason: why(o), At: at})
 			if err != nil {
 				return err
 			}

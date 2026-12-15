@@ -120,7 +120,7 @@ func (s *Server) buildExport(r *http.Request) (feed.Export, error) {
 	if err != nil {
 		return feed.Export{}, err
 	}
-	return feed.BuildExport(ctx, tx, s.clock.Now(), watched)
+	return feed.BuildExport(ctx, tx, s.clock.Now(), watched, func(sym string) string { return string(s.strategy.ClassOf(sym)) })
 }
 
 // serveExport answers GET /research/export with the research export.

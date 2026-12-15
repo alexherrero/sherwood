@@ -85,7 +85,8 @@ func (f *fixture) recordSignal(key, symbol, date, side, kind, reason string) {
 func researchFixture(t *testing.T) *fixture {
 	t.Helper()
 	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, c *Config) {
-		c.Strategy = &config.Strategy{Watchlist: []string{"CCC", "AAA"}}
+		c.Strategy = &config.Strategy{Watchlist: []string{"CCC", "AAA"},
+			AssetClasses: map[string]config.AssetClass{"AAA": config.ClassBondETF}}
 	})
 	f.recordHoldings("2026-11-16T14:00:00Z", heldCash,
 		holding(t, "CCC", heldQuantity, heldCost), holding(t, "BBB", "3", "40.00"))
@@ -144,7 +145,7 @@ func TestTheExportCarriesOnlyTheAllowedFields(t *testing.T) {
 	fieldPaths("", v, got)
 	want := []string{
 		"version", "generated_at", "signal_date", "symbols", "signals",
-		"symbols[].symbol", "symbols[].held", "symbols[].watched", "symbols[].closes",
+		"symbols[].symbol", "symbols[].held", "symbols[].watched", "symbols[].class", "symbols[].closes",
 		"symbols[].closes[].date", "symbols[].closes[].close",
 		"signals[].key", "signals[].symbol", "signals[].side", "signals[].kind", "signals[].reason",
 	}
@@ -399,4 +400,18 @@ func TestHandleMachineTakesOnlyGetAndPost(t *testing.T) {
 		}
 	}()
 	f.srv.HandleMachine(http.MethodPut, "/put", http.NotFoundHandler())
+}
+
+func TestTheExportGivesEachSymbolsAssetClass(t *testing.T) {
+	e, err := feed.DecodeExport(researchFixture(t).export().Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range e.Symbols {
+		got[s.Symbol] = s.Class
+	}
+	if got["AAA"] != "bond_etf" || got["BBB"] != "stock" || got["CCC"] != "stock" {
+		t.Errorf("classes %v, want AAA bond_etf and the rest stock", got)
+	}
 }

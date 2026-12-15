@@ -11,6 +11,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/money"
 )
@@ -29,6 +30,9 @@ const (
 	// Amount is a dollar amount above 0 with at most two decimal places,
 	// written as a plain decimal such as 250 or 99.50.
 	Amount SettingType = "dollar amount"
+	// TimeOfDay is a time of day in US Eastern time, written HH:MM in
+	// quotes, such as "15:55".
+	TimeOfDay SettingType = "time of day"
 )
 
 // Setting describes one setting of a rule type: its name in the strategy
@@ -51,6 +55,8 @@ func (s Setting) Range() string {
 		return "a fraction above 0 and below 1, such as 0.05 for 5%"
 	case Amount:
 		return "a dollar amount above 0 with at most two decimal places"
+	case TimeOfDay:
+		return "a time of day written HH:MM in US Eastern time, such as \"15:55\""
 	}
 	return string(s.Type)
 }
@@ -89,6 +95,7 @@ type values struct {
 	whole    map[string]int
 	fraction map[string]decimal.Decimal
 	amount   map[string]money.Money
+	times    map[string]clock.TimeOfDay
 	problems []string
 }
 
@@ -113,6 +120,7 @@ func parseSettings(specs []Setting, in map[string]config.Scalar) *values {
 		whole:    map[string]int{},
 		fraction: map[string]decimal.Decimal{},
 		amount:   map[string]money.Money{},
+		times:    map[string]clock.TimeOfDay{},
 	}
 	known := make([]string, len(specs))
 	for i, s := range specs {
@@ -166,6 +174,13 @@ func parseSettings(specs []Setting, in map[string]config.Scalar) *values {
 				continue
 			}
 			v.amount[s.Name] = m
+		case TimeOfDay:
+			t, err := clock.ParseTimeOfDay(text)
+			if err != nil {
+				bad()
+				continue
+			}
+			v.times[s.Name] = t
 		}
 	}
 	return v

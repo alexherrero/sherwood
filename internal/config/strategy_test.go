@@ -228,7 +228,7 @@ func TestUnknownRuleTypeIsRefused(t *testing.T) {
 func TestEveryRegisteredRuleTypeIsAccepted(t *testing.T) {
 	want := []string{
 		"moving_average_cross", "breakout", "momentum_ranking", "pullback",
-		"fixed_stop", "trailing_stop", "size_fixed_amount", "size_by_risk",
+		"fixed_stop", "trailing_stop", "size_fixed_amount", "size_by_risk", "overnight_hold",
 	}
 	if got := RuleTypes(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("RuleTypes() = %v, want %v", got, want)
@@ -696,4 +696,45 @@ func TestAFileHoldsAtMostTenStrategies(t *testing.T) {
 	if len(problems) != 1 {
 		t.Errorf("problems %q, want only the count", problems)
 	}
+}
+
+func TestAssetClassesAreReadAndDefaultToStock(t *testing.T) {
+	doc := replaced(t, validStrategy, "watchlist: [AAPL, MSFT, BRK.B]\n",
+		"watchlist: [AAPL, MSFT, BRK.B, VTI, BND]\nasset_classes:\n  VTI: etf\n  BND: bond_etf\n  AAPL: stock\n")
+	s, err := ParseStrategy([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for sym, want := range map[string]AssetClass{"VTI": ClassETF, "BND": ClassBondETF, "AAPL": ClassStock, "MSFT": ClassStock} {
+		if got := s.ClassOf(sym); got != want {
+			t.Errorf("ClassOf(%s) = %q, want %q", sym, got, want)
+		}
+	}
+	if ClassETF.Label() != "ETF" || ClassBondETF.Label() != "Bond ETF" || ClassStock.Label() != "" {
+		t.Errorf("labels %q %q %q", ClassETF.Label(), ClassBondETF.Label(), ClassStock.Label())
+	}
+}
+
+func TestAnUnknownAssetClassIsRefused(t *testing.T) {
+	refuse(t, replaced(t, validStrategy, "sectors:\n", "asset_classes:\n  VTI: mutual_fund\nsectors:\n"),
+		`asset_classes.VTI is "mutual_fund"; give stock, etf or bond_etf`)
+	refuse(t, replaced(t, validStrategy, "sectors:\n", "asset_classes:\n  vti: etf\nsectors:\n"),
+		`asset_classes has "vti", which is not a symbol`)
+}
+
+// An ETF or bond ETF with no sector counts under its class name for the
+// sector limit, so a strategy with a sector limit may hold one without a
+// sectors entry; a stock still needs one.
+func TestAFundWithNoSectorCountsUnderItsClass(t *testing.T) {
+	doc := replaced(t, validStrategy, "    stocks: [MSFT, BRK.B]\n", "    stocks: [MSFT, BRK.B, BND, VTI]\n")
+	doc = replaced(t, doc, "sectors:\n", "asset_classes:\n  BND: bond_etf\n  VTI: etf\nsectors:\n  VTI: broad-market\n")
+	s, err := ParseStrategy([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Sectors["BND"] != "bond_etf" || s.Sectors["VTI"] != "broad-market" {
+		t.Errorf("sectors BND %q, VTI %q; want bond_etf and the file's broad-market", s.Sectors["BND"], s.Sectors["VTI"])
+	}
+	refuse(t, replaced(t, validStrategy, "    stocks: [MSFT, BRK.B]\n", "    stocks: [MSFT, BRK.B, KO]\n"),
+		`sectors has no sector for KO, but max_sector_share is set for strategy "beta"`)
 }

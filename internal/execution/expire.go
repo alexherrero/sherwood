@@ -17,7 +17,8 @@ import (
 // on, the 09:35 send did not run, or it was approved after the send. An
 // approval lasts only until the end of its session, so it is never sent
 // later. It returns the orders it expired; running it again expires nothing
-// more. Every move goes through sw.OrderError.
+// more. Every move goes through sw.OrderError. An order sent at a scheduled
+// run is left to ExpireUnsentRun.
 func ExpireUnsent(ctx context.Context, st *store.Store, sw *halt.Switch, c clock.Clock, log *slog.Logger,
 	through time.Time) ([]orders.Order, error) {
 	last := clock.DateOf(through)
@@ -30,7 +31,7 @@ func ExpireUnsent(ctx context.Context, st *store.Store, sw *halt.Switch, c clock
 			return err
 		}
 		for _, o := range approved {
-			if o.Date.After(last) {
+			if o.Scheduled() || o.Date.After(last) {
 				continue
 			}
 			at := now

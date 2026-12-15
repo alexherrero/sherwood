@@ -136,6 +136,11 @@ func (f *fakeHelper) answer(op string, args map[string]any) (string, string) {
 		return rs[0], ""
 	}
 	switch op {
+	case opCryptoPlace:
+		if args["symbol"] == "CRYPTO:BTC" || args["price"] == nil {
+			return "", "bad_request"
+		}
+		fallthrough
 	case opPlace:
 		key, _ := args["ref"].(string)
 		symbol, _ := args["symbol"].(string)
@@ -148,13 +153,13 @@ func (f *fakeHelper) answer(op string, args map[string]any) (string, string) {
 			status: "accepted", filled: "0"}
 		f.orders[o.clientRef] = o
 		return mustJSON(o.report(true)), ""
-	case opLookup, opCancel:
+	case opLookup, opCancel, opCryptoLookup, opCryptoCancel:
 		key, _ := args["ref"].(string)
 		o, ok := f.orders[ClientRef(key)]
 		if !ok {
 			return "", "order_not_found"
 		}
-		if op == opCancel && (o.status == "accepted" || o.status == "partially_filled") {
+		if (op == opCancel || op == opCryptoCancel) && (o.status == "accepted" || o.status == "partially_filled") {
 			o.status = "cancelled"
 		}
 		return mustJSON(o.report(true)), ""

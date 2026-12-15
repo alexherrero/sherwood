@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -110,6 +112,9 @@ func (e *Executor) settleListed(ctx context.Context, res *Reconciled, what strin
 	}
 	var pending []orders.Order
 	for _, o := range mine {
+		if e.onPaper(o) {
+			continue // the paper broker's own record; it settles them itself
+		}
 		if o.State == orders.Submitted || o.State == orders.Unknown || !listed[o.Key] {
 			pending = append(pending, o)
 		}
@@ -133,7 +138,13 @@ func (e *Executor) settleOrders(ctx context.Context, res *Reconciled, pending []
 	answers := map[string]broker.Report{}
 	var errs []error
 	for _, o := range pending {
-		rep, err := call(ctx, e.timeout, func(ctx context.Context) (broker.Report, error) { return e.adapter.Lookup(ctx, o.Key) })
+		to, err := e.adapterFor(o)
+		if err != nil {
+			return answers, err
+		}
+		rep, err := call(ctx, e.timeout, func(ctx context.Context) (broker.Report, error) {
+			return broker.LookupFor(ctx, to, o.Symbol, o.Key)
+		})
 		if err != nil {
 			evidence := describe(o) + " could not be looked up during reconciliation: " + err.Error()
 			if o.State == orders.Submitted {
@@ -392,6 +403,23 @@ func (e *Executor) compare(ctx context.Context, res *Reconciled, open []broker.R
 			ours[h.Symbol] = ours[h.Symbol].Add(h.Quantity)
 		}
 	}
+	// In live mode the paper_only strategies' fills are on paper: what they
+	// changed in sherwood's records is not at the broker, so it is taken
+	// back out before comparing.
+	driftHeld, driftCash, err := e.paperDrift(ctx, tx)
+	if err != nil {
+		return err
+	}
+	for sym, d := range driftHeld {
+		left := ours[sym].Decimal().Sub(d)
+		q, err := money.ParseQuantity(left.String())
+		if err != nil {
+			res.Differences = append(res.Differences,
+				fmt.Sprintf("%s: the paper_only strategies' paper fills (%s) do not fit sherwood's holding of %s.", sym, d, ours[sym]))
+			continue
+		}
+		ours[sym] = q
+	}
 	theirs := map[string]money.Quantity{}
 	for _, p := range positions {
 		theirs[p.Symbol] = theirs[p.Symbol].Add(p.Quantity)
@@ -414,6 +442,7 @@ func (e *Executor) compare(ctx context.Context, res *Reconciled, open []broker.R
 	default:
 		cash = c.Amount
 	}
+	cash = money.FromDecimal(cash.Decimal().Sub(driftCash))
 	if !cash.Equal(brokerCash) {
 		ourCash := "$" + cash.String()
 		if !recorded {
@@ -423,7 +452,7 @@ func (e *Executor) compare(ctx context.Context, res *Reconciled, open []broker.R
 			fmt.Sprintf("Cash: sherwood has recorded %s, the broker $%s.", ourCash, brokerCash))
 	}
 
-	diffs, err := compareOpen(ctx, tx, open)
+	diffs, err := compareOpen(ctx, tx, open, e.onPaper)
 	if err != nil {
 		return err
 	}
@@ -434,12 +463,14 @@ func (e *Executor) compare(ctx context.Context, res *Reconciled, open []broker.R
 // compareOpen compares the orders sherwood has open (or whose answer it never
 // recorded) with the broker's open orders: which ones, their status and their
 // filled shares. It returns the differences, one sentence each.
-func compareOpen(ctx context.Context, tx orders.Querier, open []broker.Report) ([]string, error) {
+func compareOpen(ctx context.Context, tx orders.Querier, open []broker.Report, onPaper func(orders.Order) bool) ([]string, error) {
 	var diffs []string
-	mine, err := orders.InState(ctx, tx, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown)
+	all, err := orders.InState(ctx, tx, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
+	// A paper_only strategy's orders in live mode are the paper broker's.
+	mine := slices.DeleteFunc(all, onPaper)
 	byRef := map[string]orders.Order{}
 	for _, o := range mine {
 		byRef[o.Key] = o
@@ -510,4 +541,60 @@ func keys(a, b map[string]money.Quantity) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+// paperDrift is, in live mode, what the paper_only strategies' paper fills
+// have changed in sherwood's records since the account was last read from
+// the broker (the newest imported or reconciled cash reading): shares per
+// symbol, bought less sold, and cash, received less paid and less fees.
+// Neither is at the broker. It is empty in paper mode.
+func (e *Executor) paperDrift(ctx context.Context, tx *sql.Tx) (map[string]decimal.Decimal, decimal.Decimal, error) {
+	held := map[string]decimal.Decimal{}
+	cash := decimal.Zero
+	if e.paper == nil || len(e.paperOnly) == 0 {
+		return held, cash, nil
+	}
+	var since sql.NullString
+	if err := tx.QueryRowContext(ctx,
+		`SELECT max(as_of) FROM cash_snapshots WHERE source IN ('import', 'reconcile')`).Scan(&since); err != nil {
+		return nil, cash, fmt.Errorf("execution: %w", err)
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT o.strategy, o.symbol, o.side, f.quantity, f.value, f.fee
+		FROM fills f JOIN orders o ON o.id = f.order_id
+		WHERE f.filled_at > ? ORDER BY f.id`, since.String)
+	if err != nil {
+		return nil, cash, fmt.Errorf("execution: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var strategy, symbol, side, qty, value string
+		var fee sql.NullString
+		if err := rows.Scan(&strategy, &symbol, &side, &qty, &value, &fee); err != nil {
+			return nil, cash, fmt.Errorf("execution: %w", err)
+		}
+		if !e.paperOnly[strategy] {
+			continue
+		}
+		q, err1 := decimal.NewFromString(qty)
+		v, err2 := decimal.NewFromString(value)
+		if err := errors.Join(err1, err2); err != nil {
+			return nil, cash, fmt.Errorf("execution: a fill of %s: %w", symbol, err)
+		}
+		if fee.Valid {
+			f, err := decimal.NewFromString(fee.String)
+			if err != nil {
+				return nil, cash, fmt.Errorf("execution: a fill's fee: %w", err)
+			}
+			cash = cash.Sub(f)
+		}
+		if side == string(signals.SideBuy) {
+			held[symbol] = held[symbol].Add(q)
+			cash = cash.Sub(v)
+		} else {
+			held[symbol] = held[symbol].Sub(q)
+			cash = cash.Add(v)
+		}
+	}
+	return held, cash, rows.Err()
 }

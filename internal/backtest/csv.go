@@ -33,6 +33,121 @@ var plainNumber = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?$`)
 // maxBarsFile bounds a bars file's size.
 const maxBarsFile = 16 << 20
 
+// intradayHeader is an intraday bars file's header: each bar's start time
+// in place of a date. A Volume column after Close is allowed and ignored.
+var intradayHeader = []string{"Time", "Open", "High", "Low", "Close"}
+
+// LoadBarsDir reads each symbol's bars file from dir/<SYMBOL>.csv, such as
+// CRYPTO:BTC.csv for a coin. A file headed Date is daily bars (LoadCSVDir);
+// one headed Time is a coin's intraday bars (ReadIntradayCSV), returned
+// apart.
+func LoadBarsDir(dir string, symbols []string) (map[string][]prices.Bar, map[string][]prices.IntradayBar, error) {
+	daily := map[string][]prices.Bar{}
+	intraday := map[string][]prices.IntradayBar{}
+	for _, sym := range slices.Sorted(slices.Values(symbols)) {
+		if _, done := daily[sym]; done {
+			continue
+		}
+		if _, done := intraday[sym]; done {
+			continue
+		}
+		if err := prices.CheckSymbol(sym); err != nil {
+			return nil, nil, err
+		}
+		path := filepath.Join(dir, sym+".csv")
+		b, err := readFile(path)
+		if err != nil {
+			return nil, nil, fmt.Errorf("%w: %s: %w", ErrCSV, sym, err)
+		}
+		if strings.HasPrefix(string(b), "Time,") {
+			bars, err := ReadIntradayCSV(sym, strings.NewReader(string(b)))
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", path, err)
+			}
+			intraday[sym] = bars
+			continue
+		}
+		bars, err := ReadCSV(sym, strings.NewReader(string(b)))
+		if err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", path, err)
+		}
+		daily[sym] = bars
+	}
+	return daily, intraday, nil
+}
+
+// readFile reads a bars file, no larger than maxBarsFile.
+func readFile(path string) ([]byte, error) {
+	f, err := os.Open(path) //nolint:gosec // the operator's own bars folder and a checked symbol
+	if err != nil {
+		return nil, err
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxBarsFile+1))
+	cerr := f.Close()
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxBarsFile {
+		return nil, fmt.Errorf("the file is larger than %d bytes", maxBarsFile)
+	}
+	return b, cerr
+}
+
+// ReadIntradayCSV reads one coin's intraday bars: the header
+// Time,Open,High,Low,Close (optionally ,Volume), one row per bar, oldest
+// first, with each bar's start time in RFC 3339, such as
+// 2024-01-02T14:30:00Z, and prices as plain decimals, kept exactly.
+func ReadIntradayCSV(symbol string, r io.Reader) ([]prices.IntradayBar, error) {
+	cr := csv.NewReader(r)
+	cr.FieldsPerRecord = -1
+	head, err := cr.Read()
+	if err != nil {
+		return nil, fmt.Errorf("%w: reading the header: %w", ErrCSV, err)
+	}
+	volume := len(head) == len(intradayHeader)+1 && strings.TrimSpace(head[len(intradayHeader)]) == "Volume"
+	if (len(head) != len(intradayHeader) && !volume) || !slices.Equal(trimAll(head[:min(len(head), len(intradayHeader))]), intradayHeader) {
+		return nil, fmt.Errorf("%w: the header must be %s (optionally ,Volume), not %s",
+			ErrCSV, strings.Join(intradayHeader, ","), strings.Join(head, ","))
+	}
+	var bars []prices.IntradayBar
+	for line := 2; ; line++ {
+		rec, err := cr.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: %w", ErrCSV, err)
+		}
+		if len(rec) != len(head) {
+			return nil, fmt.Errorf("%w: line %d has %d fields, want %d", ErrCSV, line, len(rec), len(head))
+		}
+		rec = trimAll(rec)
+		at, err := time.Parse(time.RFC3339, rec[0])
+		if err != nil {
+			return nil, fmt.Errorf("%w: line %d: time %q is not RFC 3339, such as 2024-01-02T14:30:00Z", ErrCSV, line, rec[0])
+		}
+		b := prices.IntradayBar{Symbol: symbol, At: at.UTC()}
+		for i, dst := range []*decimal.Decimal{&b.Open, &b.High, &b.Low, &b.Close} {
+			v := rec[i+1]
+			if len(v) > 32 || !plainNumber.MatchString(v) {
+				return nil, fmt.Errorf("%w: line %d: %s %q is not a plain decimal", ErrCSV, line, intradayHeader[i+1], v)
+			}
+			*dst = decimal.RequireFromString(v)
+		}
+		if b.High.LessThan(decimal.Max(b.Open, b.Close, b.Low)) || b.Low.GreaterThan(decimal.Min(b.Open, b.Close)) || !b.Low.IsPositive() {
+			return nil, fmt.Errorf("%w: line %d: the high must be the highest price and the low the lowest, above zero", ErrCSV, line)
+		}
+		if n := len(bars); n > 0 && !b.At.After(bars[n-1].At) {
+			return nil, fmt.Errorf("%w: line %d: %s is not after the bar before it", ErrCSV, line, rec[0])
+		}
+		bars = append(bars, b)
+	}
+	if len(bars) == 0 {
+		return nil, fmt.Errorf("%w: no bars", ErrCSV)
+	}
+	return bars, nil
+}
+
 // LoadCSVDir reads each symbol's bars from dir/<SYMBOL>.csv. A file has the
 // header Date,Open,High,Low,Close (optionally ,Volume), one row per trading
 // date, oldest first, with dates as YYYY-MM-DD and prices as plain decimals.

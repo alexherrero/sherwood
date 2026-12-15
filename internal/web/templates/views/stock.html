@@ -2,7 +2,7 @@
 {{with .Data -}}
 <header class="page-head stock-head">
 <a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Portfolio</a>
-<h1>{{.Symbol}}</h1>
+<h1>{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}</h1>
 </header>
 {{if not .HasPrice -}}
 <section class="card empty-state" aria-label="Price">

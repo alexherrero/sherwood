@@ -4,13 +4,17 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/backtest"
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -428,5 +432,98 @@ func TestFetchBarsStopsOnASourceError(t *testing.T) {
 		if strings.HasPrefix(e.Name(), ".bars-") {
 			t.Errorf("left a temporary file %s", e.Name())
 		}
+	}
+}
+
+// intradayFake is a fake Tiingo that also gives a coin's intraday bars: one
+// every 30 minutes, 50000.00 in the regular session and 50500.00 outside it.
+// It records each range asked for. Every price is made up.
+type intradayFake struct {
+	*pricestest.Source
+	asked [][2]string
+}
+
+func (f *intradayFake) IntradayBars(_ context.Context, symbol, freq string, from, to time.Time) ([]prices.IntradayBar, error) {
+	if freq != "30min" {
+		return nil, fmt.Errorf("made-up: frequency %q", freq)
+	}
+	f.asked = append(f.asked, [2]string{from.Format(clock.DateLayout), to.Format(clock.DateLayout)})
+	var out []prices.IntradayBar
+	// As Tiingo does, the end date's whole UTC day, and one bar past it.
+	start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+	end := time.Date(to.Year(), to.Month(), to.Day()+1, 0, 30, 0, 0, time.UTC)
+	for at := start; at.Before(end); at = at.Add(30 * time.Minute) {
+		et := at.In(clock.Eastern)
+		tod := et.Hour()*60 + et.Minute()
+		p := decimal.RequireFromString("50500.00")
+		if tod >= 9*60+30 && tod < 16*60 {
+			p = decimal.RequireFromString("50000.00")
+		}
+		out = append(out, prices.IntradayBar{Symbol: symbol, At: at, Open: p, High: p, Low: p, Close: p})
+	}
+	return out, nil
+}
+
+// fetch-bars -crypto-interval writes a coin's intraday bars, asked for a few
+// days at a time, and the back-tester replays them at the strategy's runs.
+func TestFetchBarsWritesACoinsIntradayBarsForTheBacktester(t *testing.T) {
+	f := writeExamples(t, nil, func(s string) string {
+		head, _, _ := strings.Cut(s, "\nwatchlist:\n")
+		return head + `
+watchlist: []
+strategies:
+  - name: test-overnight
+    capital: "5000.00"
+    stocks: [CRYPTO:BTC]
+    runs: ["09:00", "09:30", "10:00", "15:00", "15:30", "16:00"]
+    limits:
+      max_holdings: 5
+    rules:
+      - type: overnight_hold
+        settings:
+          buy_at: "15:00"
+          sell_at: "09:00"
+      - type: size_fixed_amount
+        settings:
+          amount: "1000.00"
+`
+	})
+	src := &intradayFake{Source: pricestest.New("tiingo")}
+	var token string
+	e := fakeTiingo(src, &token)
+	e.getenv = func(k string) string {
+		if k == envTiingoToken {
+			return fakeToken
+		}
+		return ""
+	}
+	out := filepath.Join(f.dir, "bars")
+	stdout, _, err := runCmd(t, e, "fetch-bars", "-strategy", f.strategy, "-out", out, "-from", "2025-03-03", "-to", "2025-03-07",
+		"-crypto-interval", "30min", "-chunk-days", "2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := [][2]string{{"2025-03-03", "2025-03-04"}, {"2025-03-05", "2025-03-06"}, {"2025-03-07", "2025-03-07"}}; !reflect.DeepEqual(src.asked, want) {
+		t.Errorf("asked for %v, want %v", src.asked, want)
+	}
+	b, err := os.ReadFile(filepath.Join(out, "CRYPTO:BTC.csv")) //nolint:gosec // a test temp file
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	if lines[0] != "Time,Open,High,Low,Close" || lines[1] != "2025-03-03T00:00:00Z,50500,50500,50500,50500" ||
+		len(lines) != 1+5*48+1 {
+		t.Errorf("the file has %d lines, starting %q", len(lines), lines[:2])
+	}
+	if !strings.Contains(stdout, "CRYPTO:BTC: 241 30min bars from 2025-03-03 to 2025-03-07") {
+		t.Errorf("output:\n%s", stdout)
+	}
+	report, _, err := backtestRun(t, "-strategy", f.strategy, "-bars", out, "-from", "2025-03-03", "-trades")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report, "Runs:             30") || !strings.Contains(report, "2025-03-04 10:00 sell") ||
+		!strings.Contains(report, "Crypto fees:") {
+		t.Errorf("report:\n%s", report)
 	}
 }

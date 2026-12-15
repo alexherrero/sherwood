@@ -13,8 +13,12 @@ import pytest
 import fakes
 from brokerhelper.library import (
     API_ROOT,
+    CRYPTO_ACCOUNTS_URL,
+    CRYPTO_ORDERS_URL,
+    CURRENCY_PAIRS_URL,
     INSTRUMENTS_URL,
     MAX_PAGES,
+    NUMMUS_ROOT,
     ORDERS_URL,
     REQUEST_TIMEOUT,
     BrokerAuthError,
@@ -23,6 +27,7 @@ from brokerhelper.library import (
     Session,
     cancel_url,
     client_ref,
+    crypto_cancel_url,
 )
 
 SESSION = Session("Bearer", fakes.ACCESS_TOKEN)
@@ -480,3 +485,164 @@ def test_instruments_for_and_portfolio():
 )
 def test_the_new_messages_are_passed_on(message):
     assert BrokerCallError(message).safe_message() == message
+
+
+# --- The crypto calls -----------------------------------------------------------
+#
+# The routes and the payload are robin-stocks 3.4.0's: urls.py
+# crypto_account_url, crypto_currency_pairs_url, order_crypto_url /
+# crypto_orders_url and crypto_cancel_url, and orders.py order_crypto().
+
+CRYPTO_ORDER_ID = fakes.crypto_order_id(1)
+CRYPTO_CANCEL = f"{CRYPTO_ORDERS_URL}{CRYPTO_ORDER_ID}/cancel/"
+CRYPTO_PAYLOAD = {
+    "account_id": fakes.CRYPTO_ACCOUNT_ID,
+    "currency_pair_id": fakes.pair_id(1),
+    "price": "123.45",
+    "quantity": "0.001",
+    "ref_id": client_ref(fakes.KEY_4),
+    "side": "buy",
+    "time_in_force": "gtc",
+    "type": "limit",
+}
+
+
+def test_the_crypto_routes_are_the_librarys():
+    assert NUMMUS_ROOT == "https://nummus.robinhood.com/"
+    assert CRYPTO_ACCOUNTS_URL == "https://nummus.robinhood.com/accounts/"
+    assert CURRENCY_PAIRS_URL == "https://nummus.robinhood.com/currency_pairs/"
+    assert CRYPTO_ORDERS_URL == "https://nummus.robinhood.com/orders/"
+    assert crypto_cancel_url(CRYPTO_ORDER_ID) == f"https://nummus.robinhood.com/orders/{CRYPTO_ORDER_ID}/cancel/"
+
+
+def test_crypto_accounts_and_currency_pairs_read_every_page_with_the_session():
+    pairs2 = f"{CURRENCY_PAIRS_URL}?cursor=abc"
+    lib, http, _ = make(
+        {
+            (CRYPTO_ACCOUNTS_URL, ()): Response(200, {"results": [fakes.crypto_account()], "next": None}),
+            (CURRENCY_PAIRS_URL, ()): Response(200, {"results": fakes.CURRENCY_PAIRS[:1], "next": pairs2}),
+            (pairs2, ()): Response(200, {"results": fakes.CURRENCY_PAIRS[1:], "next": None}),
+        }
+    )
+    assert lib.crypto_accounts(SESSION) == [fakes.crypto_account()]
+    assert lib.currency_pairs(SESSION) == fakes.CURRENCY_PAIRS
+    assert [r["url"] for r in http.requests] == [CRYPTO_ACCOUNTS_URL, CURRENCY_PAIRS_URL, pairs2]
+    for r in http.requests:
+        assert "method" not in r
+        assert r["params"] is None
+        assert r["headers"] == {"Authorization": f"Bearer {fakes.ACCESS_TOKEN}"}
+        assert r["timeout"] == REQUEST_TIMEOUT
+        assert r["allow_redirects"] is False
+
+
+def test_crypto_order_by_ref_stops_at_the_page_that_holds_the_order():
+    page2 = f"{CRYPTO_ORDERS_URL}?cursor=2"
+    lib, http, _ = make(
+        {
+            (CRYPTO_ORDERS_URL, ()): Response(200, {"results": fakes.CRYPTO_ORDERS[2:], "next": page2}),
+            (page2, ()): Response(200, {"results": fakes.CRYPTO_ORDERS[:2], "next": f"{CRYPTO_ORDERS_URL}?cursor=3"}),
+        }
+    )
+    found = lib.crypto_order_by_ref(SESSION, client_ref(fakes.KEY_1))
+    assert found["id"] == fakes.crypto_order_id(1)
+    assert [r["url"] for r in http.requests] == [CRYPTO_ORDERS_URL, page2]
+
+
+def test_crypto_order_by_ref_answers_none_after_the_last_page():
+    lib, http, _ = make({(CRYPTO_ORDERS_URL, ()): Response(200, {"results": fakes.CRYPTO_ORDERS, "next": None})})
+    assert lib.crypto_order_by_ref(SESSION, client_ref("f" * 64)) is None
+    assert len(http.requests) == 1
+
+
+def test_crypto_order_by_ref_fails_on_a_failed_page_rather_than_answering_none():
+    page2 = f"{CRYPTO_ORDERS_URL}?cursor=2"
+    lib, _, _ = make(
+        {
+            (CRYPTO_ORDERS_URL, ()): Response(200, {"results": [], "next": page2}),
+            (page2, ()): Response(500, {}),
+        }
+    )
+    with pytest.raises(BrokerCallError):
+        lib.crypto_order_by_ref(SESSION, client_ref(fakes.KEY_1))
+
+
+def test_crypto_order_by_ref_does_not_follow_an_endless_list():
+    table = {}
+    url = CRYPTO_ORDERS_URL
+    for n in range(MAX_PAGES + 1):
+        following = f"{CRYPTO_ORDERS_URL}?cursor={n}"
+        table[(url, ())] = Response(200, {"results": [], "next": following})
+        url = following
+    lib, http, _ = make(table)
+    with pytest.raises(BrokerCallError, match="pages"):
+        lib.crypto_order_by_ref(SESSION, client_ref(fakes.KEY_1))
+    assert len(http.requests) == MAX_PAGES
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "https://elsewhere.example.com/orders/?cursor=abc",
+        "http://nummus.robinhood.com/orders/?cursor=abc",
+        "https://nummus.robinhood.com.example.com/orders/",
+    ],
+)
+def test_the_crypto_session_is_never_sent_to_another_host(link):
+    lib, http, _ = make({(CRYPTO_ORDERS_URL, ()): Response(200, {"results": [], "next": link})})
+    with pytest.raises(BrokerCallError, match="other than"):
+        lib.crypto_order_by_ref(SESSION, client_ref(fakes.KEY_1))
+    assert [r["url"] for r in http.requests] == [CRYPTO_ORDERS_URL]
+
+
+def test_place_crypto_order_posts_the_payload_once_as_json_to_the_crypto_order_list():
+    record = fakes.crypto_order(1, "unconfirmed", CRYPTO_PAYLOAD["ref_id"])
+    lib, http, _ = make({("POST", CRYPTO_ORDERS_URL): Response(201, record)})
+    assert lib.place_crypto_order(SESSION, CRYPTO_PAYLOAD) == record
+    assert http.requests == [
+        {
+            "method": "POST",
+            "url": CRYPTO_ORDERS_URL,
+            "json": CRYPTO_PAYLOAD,
+            "headers": {"Authorization": f"Bearer {fakes.ACCESS_TOKEN}", "Content-Type": "application/json"},
+            "timeout": REQUEST_TIMEOUT,
+            "allow_redirects": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize("status,error", [(401, BrokerAuthError), (400, BrokerCallError), (500, BrokerCallError)])
+def test_a_failed_crypto_place_is_an_error_sent_once(status, error):
+    lib, http, _ = make({("POST", CRYPTO_ORDERS_URL): Response(status, {})})
+    with pytest.raises(error):
+        lib.place_crypto_order(SESSION, CRYPTO_PAYLOAD)
+    assert len(http.requests) == 1
+
+
+def test_a_crypto_place_that_fails_in_flight_is_not_retried():
+    lib, http, _ = make({("POST", CRYPTO_ORDERS_URL): TimeoutError("read timed out")})
+    with pytest.raises(BrokerCallError, match="TimeoutError"):
+        lib.place_crypto_order(SESSION, CRYPTO_PAYLOAD)
+    assert len(http.requests) == 1
+
+
+def test_cancel_crypto_order_posts_once_to_the_crypto_cancel_link_with_no_body():
+    lib, http, _ = make({("POST", CRYPTO_CANCEL): Response(200, {})})
+    assert lib.cancel_crypto_order(SESSION, CRYPTO_ORDER_ID) is None
+    assert http.requests == [
+        {
+            "method": "POST",
+            "url": CRYPTO_CANCEL,
+            "json": None,
+            "headers": {"Authorization": f"Bearer {fakes.ACCESS_TOKEN}"},
+            "timeout": REQUEST_TIMEOUT,
+            "allow_redirects": False,
+        }
+    ]
+
+
+@pytest.mark.parametrize("order_id", ["", "../accounts", f"{CRYPTO_ORDER_ID}/../x", "0000000D-0000-4000-8000-000000000001", None])
+def test_a_crypto_cancel_with_a_strange_id_is_never_sent(order_id):
+    lib, http, _ = make({})
+    with pytest.raises(BrokerCallError, match="not a UUID"):
+        lib.cancel_crypto_order(SESSION, order_id)
+    assert http.requests == []

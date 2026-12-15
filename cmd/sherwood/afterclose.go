@@ -13,6 +13,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/broker/paper"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -107,7 +108,13 @@ func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys
 	}
 	a := &afterClose{store: db, clock: e.clock, calendar: clock.NYSE(), log: logger, strategy: strategy,
 		halts: halts, alerts: alerts, paper: tr.paper, exec: tr.exec, healthy: tr.healthy, primary: primary, check: check}
-	return a.register(sched)
+	if err := a.register(sched); err != nil {
+		return err
+	}
+	if err := a.registerCryptoClose(sched); err != nil {
+		return err
+	}
+	return a.registerRuns(sched)
 }
 
 func (a *afterClose) register(sched *scheduler.Scheduler) error {
@@ -234,7 +241,10 @@ func (a *afterClose) gather(ctx context.Context, r scheduler.Run) (*afterCloseIn
 	}
 	slices.Sort(watched)
 	in.Watched = slices.Compact(watched)
-	in.stocks = prices.Stocks{Held: in.Held, Watched: in.Watched}
+	// The after-close check is the stock market's; a coin's daily bar is
+	// checked by the crypto-close job on its UTC day.
+	notCoin := func(l []string) []string { return slices.DeleteFunc(slices.Clone(l), coins.IsSymbol) }
+	in.stocks = prices.Stocks{Held: notCoin(in.Held), Watched: notCoin(in.Watched)}
 	return in, nil
 }
 
@@ -310,7 +320,8 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 		return err
 	}
 	runner := &signals.Runner{Store: a.store, Clock: a.clock, Log: log}
-	res, err := runner.RunBooks(ctx, r.TradingDate, in.strategy, in.books)
+	// A strategy with runs of its own is evaluated at its runs, not here.
+	res, err := runner.RunBooks(ctx, r.TradingDate, in.strategy.WithoutScheduled(), in.books)
 	if err != nil {
 		return err
 	}

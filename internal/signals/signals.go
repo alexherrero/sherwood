@@ -17,6 +17,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/rules"
+	"github.com/alexherrero/sherwood/internal/store"
 )
 
 // ErrInput is wrapped by Evaluate's errors about its inputs.
@@ -108,6 +109,20 @@ func Key(strategy, symbol string, side Side, kind Kind, date time.Time) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// RunKey is the key of a signal made at a scheduled run of its strategy,
+// and of the order made from it: Key's fields and the run's time, so two
+// runs on one trading date make two keys, and the same run made again
+// makes the same one.
+func RunKey(strategy, symbol string, side Side, kind Kind, date, run time.Time) string {
+	b, err := json.Marshal([]string{strategy, symbol, string(side), string(kind),
+		clock.DateOf(date).Format(clock.DateLayout), store.FormatTime(run)})
+	if err != nil {
+		panic("signals: encoding a key: " + err.Error())
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
 // Inputs is everything one rules run reads.
 type Inputs struct {
 	// Date is the trading date; only its Eastern calendar date is read.
@@ -177,54 +192,148 @@ func Evaluate(in Inputs) (*Plan, error) {
 		if in.Books != nil {
 			own = in.Books.Holdings(def.Name)
 		}
-		held := make(map[string]*rules.Holding, len(own))
-		for _, h := range own {
-			cost, err := h.CostPrice()
-			if err != nil {
-				return nil, fmt.Errorf("%w: holding %s: %w", ErrInput, h.Symbol, err)
-			}
-			held[h.Symbol] = &rules.Holding{Quantity: h.Quantity, Cost: cost, Opened: h.Opened}
-		}
-		set, err := rules.ParseSet(def)
+		err := evaluateDef(plan, def, own, in.Strategy.Hash, date, time.Time{},
+			func(sym string) bool { return !in.Day.Excluded(sym) },
+			func(sym string, active bool) ([]rules.Bar, error) { return barsFor(in.Bars[sym], sym, ds, active) },
+			func(sym string, kind Kind) string { return Key(def.Name, sym, kind.Side(), kind, date) },
+			excluded)
 		if err != nil {
 			return nil, err
 		}
-		symbols := slices.Compact(slices.Sorted(slices.Values(def.Stocks)))
-		inputs := make([]rules.Input, len(symbols))
-		active := make([]bool, len(symbols))
-		for i, sym := range symbols {
-			active[i] = !in.Day.Excluded(sym)
-			if !active[i] {
-				excluded[sym] = true
-			}
-			bars, err := barsFor(in.Bars[sym], sym, ds, active[i])
-			if err != nil {
-				return nil, err
-			}
-			inputs[i] = rules.Input{Symbol: sym, Bars: bars, Holding: held[sym]}
-		}
-		verdicts, err := set.Combine(inputs, func(i int) bool { return active[i] })
+	}
+	plan.Excluded = slices.Sorted(maps.Keys(excluded))
+	return plan, nil
+}
+
+// evaluateDef runs one strategy's rules over its stocks and adds its
+// signals and suggestions to plan. active says which stocks have usable
+// prices, bars gives each stock's bars, and key each signal's key; a stock
+// that is not active is added to excluded.
+func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, hash string, date, at time.Time,
+	active func(string) bool, bars func(string, bool) ([]rules.Bar, error), key func(string, Kind) string,
+	excluded map[string]bool) error {
+	held := make(map[string]*rules.Holding, len(own))
+	for _, h := range own {
+		cost, err := h.CostPrice()
 		if err != nil {
-			return nil, fmt.Errorf("signals: strategy %q: %w", def.Name, err)
+			return fmt.Errorf("%w: holding %s: %w", ErrInput, h.Symbol, err)
 		}
-		for _, v := range verdicts {
-			_, isHeld := held[v.Symbol]
-			if kind, ok := kindOf(v.Action, isHeld); ok {
-				plan.Signals = append(plan.Signals, Signal{
-					Key:      Key(def.Name, v.Symbol, kind.Side(), kind, date),
-					Strategy: def.Name, Symbol: v.Symbol, Date: date,
-					Side: kind.Side(), Kind: kind, Rule: v.Rule, Reason: v.Reason,
-					StrategyHash: in.Strategy.Hash,
-				})
-			}
-			if isHeld {
-				plan.Suggestions = append(plan.Suggestions, HoldingSuggestion{
-					Strategy: def.Name, Symbol: v.Symbol, Date: date,
-					Suggestion: suggestionOf(v.Action), Reason: v.Reason, Stop: v.Stop,
-					StrategyHash: in.Strategy.Hash,
-				})
-			}
+		held[h.Symbol] = &rules.Holding{Quantity: h.Quantity, Cost: cost, Opened: h.Opened}
+	}
+	set, err := rules.ParseSet(def)
+	if err != nil {
+		return err
+	}
+	symbols := slices.Compact(slices.Sorted(slices.Values(def.Stocks)))
+	inputs := make([]rules.Input, len(symbols))
+	on := make([]bool, len(symbols))
+	for i, sym := range symbols {
+		on[i] = active(sym)
+		if !on[i] {
+			excluded[sym] = true
 		}
+		b, err := bars(sym, on[i])
+		if err != nil {
+			return err
+		}
+		inputs[i] = rules.Input{Symbol: sym, Bars: b, Holding: held[sym], At: at}
+	}
+	verdicts, err := set.Combine(inputs, func(i int) bool { return on[i] })
+	if err != nil {
+		return fmt.Errorf("signals: strategy %q: %w", def.Name, err)
+	}
+	for _, v := range verdicts {
+		_, isHeld := held[v.Symbol]
+		if kind, ok := kindOf(v.Action, isHeld); ok {
+			plan.Signals = append(plan.Signals, Signal{
+				Key:      key(v.Symbol, kind),
+				Strategy: def.Name, Symbol: v.Symbol, Date: date,
+				Side: kind.Side(), Kind: kind, Rule: v.Rule, Reason: v.Reason,
+				StrategyHash: hash,
+			})
+		}
+		if isHeld {
+			plan.Suggestions = append(plan.Suggestions, HoldingSuggestion{
+				Strategy: def.Name, Symbol: v.Symbol, Date: date,
+				Suggestion: suggestionOf(v.Action), Reason: v.Reason, Stop: v.Stop,
+				StrategyHash: hash,
+			})
+		}
+	}
+	return nil
+}
+
+// RunInputs is everything one scheduled run of one strategy reads.
+type RunInputs struct {
+	// Strategy is the loaded strategy file, with the watchlist in force
+	// applied; only the strategy named Name runs.
+	Strategy *config.Strategy
+	Name     string
+	// Date is the run's trading date and At the instant it was due.
+	Date time.Time
+	At   time.Time
+	// Prices is the run's cross-checked current prices: each agreed price
+	// is the latest point of its stock's bars.
+	Prices *prices.RunPrices
+	// Bars are each stock's stored daily bars from the primary source,
+	// oldest first. Only those before Date are read.
+	Bars map[string][]prices.Bar
+	// Holdings are the strategy's book's holdings.
+	Holdings []holdings.Holding
+}
+
+// EvaluateRun runs one strategy's rules at one of its scheduled runs. The
+// rules still read daily bars: each stock's stored bars before the run's
+// trading date, then the run's checked price as the latest point, dated
+// the trading date. A stock without an agreed current price gets no
+// signals. Each signal's key carries the run (RunKey). It reads nothing but
+// its inputs, so the same inputs always give the same plan.
+func EvaluateRun(in RunInputs) (*Plan, error) {
+	if in.Strategy == nil {
+		return nil, fmt.Errorf("%w: no strategy file", ErrInput)
+	}
+	if !hexHash.MatchString(in.Strategy.Hash) {
+		return nil, fmt.Errorf("%w: the strategy file's hash %q is not a hex SHA-256", ErrInput, in.Strategy.Hash)
+	}
+	if in.Prices == nil || in.At.IsZero() {
+		return nil, fmt.Errorf("%w: a run needs its checked prices and its time", ErrInput)
+	}
+	if err := rules.Validate(in.Strategy); err != nil {
+		return nil, err
+	}
+	i := slices.IndexFunc(in.Strategy.Strategies, func(d config.StrategyDef) bool { return d.Name == in.Name })
+	if i < 0 {
+		return nil, fmt.Errorf("%w: no strategy named %q", ErrInput, in.Name)
+	}
+	def := in.Strategy.Strategies[i]
+	date := clock.DateOf(in.Date)
+	ds := date.Format(clock.DateLayout)
+	agreed := in.Prices.Agreed()
+	plan := &Plan{Date: date}
+	excluded := map[string]bool{}
+	err := evaluateDef(plan, def, in.Holdings, in.Strategy.Hash, date, in.At,
+		func(sym string) bool { _, ok := agreed[sym]; return ok },
+		func(sym string, active bool) ([]rules.Bar, error) {
+			out := make([]rules.Bar, 0, len(in.Bars[sym])+1)
+			for _, b := range in.Bars[sym] {
+				if b.DateString() >= ds {
+					continue
+				}
+				if b.Symbol != sym {
+					return nil, fmt.Errorf("%w: a bar for %s is filed under %s", ErrInput, b.Symbol, sym)
+				}
+				out = append(out, rules.Bar{Date: b.Date, High: b.High, Low: b.Low, Close: b.Close})
+			}
+			if active {
+				p := agreed[sym]
+				out = append(out, rules.Bar{Date: date, High: p, Low: p, Close: p})
+			}
+			return out, nil
+		},
+		func(sym string, kind Kind) string { return RunKey(def.Name, sym, kind.Side(), kind, date, in.At) },
+		excluded)
+	if err != nil {
+		return nil, err
 	}
 	plan.Excluded = slices.Sorted(maps.Keys(excluded))
 	return plan, nil

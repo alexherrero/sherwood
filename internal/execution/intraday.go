@@ -47,7 +47,7 @@ func (e *Executor) CheckOpenOrders(ctx context.Context) (*Reconciled, error) {
 	if err != nil {
 		return res, fmt.Errorf("execution: %w", err)
 	}
-	diffs, err := compareOpen(ctx, tx, open)
+	diffs, err := compareOpen(ctx, tx, open, e.onPaper)
 	_ = tx.Rollback()
 	if err != nil {
 		return res, err

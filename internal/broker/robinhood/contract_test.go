@@ -216,6 +216,27 @@ func TestContractEveryOpAgainstTheRealHelper(t *testing.T) {
 		t.Errorf("cancel of a filled order = %+v, %v", r, err)
 	}
 
+	// The crypto ops: the fake broker's crypto orders are found by the same
+	// keys; an open one is called off, a finished one answers its status.
+	// A coin the fake broker lists no US dollar pair for is refused with
+	// nothing sent.
+	if r, err := a.LookupCrypto(ctx, key2); err != nil || r.Status != broker.StatusPartiallyFilled ||
+		r.Filled.String() != "0.2" || r.FillPrice == nil || r.FillPrice.String() != "130.12" {
+		t.Errorf("crypto lookup = %+v, %v", r, err)
+	}
+	if r, err := a.CancelCrypto(ctx, key3); err != nil || r.Status != broker.StatusCancelled {
+		t.Errorf("crypto cancel of a finished order = %+v, %v", r, err)
+	}
+	if _, err := a.LookupCrypto(ctx, strings.Repeat("f", 64)); !errors.As(err, &he) || he.Code != "order_not_found" {
+		t.Errorf("crypto lookup of an unknown order: err = %v, want order_not_found", err)
+	}
+	coin := money.MustParsePrice("51234.56")
+	r, err = a.PlaceCrypto(ctx, broker.Order{Ref: strings.Repeat("e", 64), Symbol: "CRYPTO:BTC", Side: broker.Buy,
+		Type: broker.DayLimitBuy, Quantity: money.MustParseQuantity("0.0001"), Price: &coin, Session: time.Now()})
+	if err != nil || r.Status != broker.StatusRejected || r.Detail == "" {
+		t.Errorf("crypto place of a coin the fake broker does not list = %+v, %v", r, err)
+	}
+
 	if n := len(h.alerts.Sent()); n != 0 {
 		t.Errorf("%d alerts sent while logged in", n)
 	}

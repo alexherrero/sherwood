@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
@@ -25,11 +26,16 @@ const (
 	Stop Type = "stop"
 	// SellAtOpen is a sell made at the next open.
 	SellAtOpen Type = "sell_at_open"
+	// LimitSell is a scheduled strategy's trim or exit, a sell with a limit
+	// price sent at one of its runs: outside the regular session the broker
+	// takes limit orders only.
+	LimitSell Type = "limit_sell"
 )
 
-// TypeFor is the order type a signal kind is sent as: buys and adds are day
-// limit buys, protective sells are stops, trims and ordinary exits sell at
-// the open. The schema holds the same rule.
+// TypeFor is the order type a signal kind is sent as at the default 09:35
+// send: buys and adds are day limit buys, protective sells are stops, trims
+// and ordinary exits sell at the open. The schema holds the same rule. At a
+// strategy's run a trim or exit is a LimitSell instead (New.Type).
 func TypeFor(k signals.Kind) Type {
 	switch k {
 	case signals.KindBuy, signals.KindAdd:
@@ -103,7 +109,14 @@ type Order struct {
 	StrategyHash string
 	Created      time.Time
 	Updated      time.Time
+	// SendAt is the run of its strategy's schedule the order goes out at,
+	// or nil for an order of the default schedule, sent at 09:35 ET.
+	SendAt *time.Time
 }
+
+// Scheduled reports whether the order goes out at one of its strategy's
+// runs rather than the default 09:35 send.
+func (o Order) Scheduled() bool { return o.SendAt != nil }
 
 // Protective reports whether the order is a protective sell.
 func (o Order) Protective() bool { return o.Kind == signals.KindStopSell }
@@ -121,11 +134,32 @@ type New struct {
 	Price        *money.Price
 	Reason       string
 	StrategyHash string
+	// SendAt is the run the order goes out at, for a strategy that sets its
+	// own runs; nil for the default 09:35 send.
+	SendAt *time.Time
+	// Run is the run that made a scheduled order; its key carries it (see
+	// signals.RunKey). It is set exactly when SendAt is.
+	Run *time.Time
 }
 
-// Key is the order's idempotency key.
+// Key is the order's idempotency key: its signal's key.
 func (n New) Key() string {
+	if n.Run != nil {
+		return signals.RunKey(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date, *n.Run)
+	}
 	return signals.Key(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date)
+}
+
+// Type is how the order is sent: TypeFor its kind, except that a trim or
+// exit sent at a run is a LimitSell, and so is a coin's protective sell: a
+// coin has no resting stop at the broker, so its stop rules are checked at
+// each run and a stop that is hit sells at once with a limit.
+func (n New) Type() Type {
+	t := TypeFor(n.Kind)
+	if (t == SellAtOpen && n.SendAt != nil) || (t == Stop && coins.IsSymbol(n.Symbol)) {
+		return LimitSell
+	}
+	return t
 }
 
 var (
@@ -137,6 +171,17 @@ func (n New) check() error {
 	switch {
 	case n.Strategy == "":
 		return fmt.Errorf("%w: no strategy", ErrInvalid)
+	case coins.IsSymbol(n.Symbol):
+		c, ok := coins.Of(n.Symbol)
+		switch {
+		case !ok:
+			return fmt.Errorf("%w: %s is not on the allowed coin list", ErrInvalid, n.Symbol)
+		case n.SendAt == nil:
+			return fmt.Errorf("%w: a coin's order goes out at one of its strategy's runs", ErrInvalid)
+		}
+		if err := c.Policy().Check(n.Quantity); err != nil {
+			return fmt.Errorf("%w: %w", ErrInvalid, err)
+		}
 	case len(n.Symbol) > 10 || !symbolText.MatchString(n.Symbol):
 		return fmt.Errorf("%w: %q is not a stock symbol", ErrInvalid, n.Symbol)
 	case n.Date.IsZero():
@@ -150,9 +195,12 @@ func (n New) check() error {
 	case !hashText.MatchString(n.StrategyHash):
 		return fmt.Errorf("%w: strategy hash %q is not hex SHA-256", ErrInvalid, n.StrategyHash)
 	}
-	needsPrice := TypeFor(n.Kind) != SellAtOpen
+	if (n.SendAt == nil) != (n.Run == nil) {
+		return fmt.Errorf("%w: a scheduled order needs both the run that made it and the run it goes out at", ErrInvalid)
+	}
+	needsPrice := n.Type() != SellAtOpen
 	if needsPrice && n.Price == nil {
-		return fmt.Errorf("%w: a %s order needs a price", ErrInvalid, TypeFor(n.Kind))
+		return fmt.Errorf("%w: a %s order needs a price", ErrInvalid, n.Type())
 	}
 	if !needsPrice && n.Price != nil {
 		return fmt.Errorf("%w: a %s order takes no price", ErrInvalid, SellAtOpen)
@@ -227,6 +275,9 @@ type Fill struct {
 	// the book held them just before; nil for a buy, and for a sell
 	// recorded before costs were (task 009).
 	Cost *money.Money
+	// Fee is what the fill was charged, whole cents: a crypto fill's fee
+	// from the fee table (package coins); nil for a fill with none.
+	Fee *money.Money
 }
 
 // NewFill is what RecordFill needs.
@@ -245,6 +296,8 @@ type NewFill struct {
 	// Cost is a sell's average cost per share (Fill.Cost), from
 	// holdings.Books.SellCost; nil for a buy.
 	Cost *money.Money
+	// Fee is what the fill was charged (Fill.Fee); nil for none.
+	Fee *money.Money
 }
 
 // Querier is what the readers need: a *sql.DB (such as store.Reader()) or a
@@ -292,19 +345,22 @@ func Create(ctx context.Context, tx *sql.Tx, n New, actor Actor, at time.Time) (
 		return Order{}, false, fmt.Errorf("%w: no creation time", ErrInvalid)
 	}
 	key := n.Key()
-	var price any
+	var price, sendAt any
 	if n.Price != nil {
 		price = *n.Price
+	}
+	if n.SendAt != nil {
+		sendAt = store.FormatTime(*n.SendAt)
 	}
 	now := store.FormatTime(at)
 	res, err := tx.ExecContext(ctx, `INSERT INTO orders
 		(idempotency_key, strategy, symbol, trading_date, side, kind, order_type, quantity, price,
-		 state, reason, strategy_hash, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 state, reason, strategy_hash, created_at, updated_at, send_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
 		key, n.Strategy, n.Symbol, clock.DateOf(n.Date).Format(clock.DateLayout),
-		string(n.Kind.Side()), string(n.Kind), string(TypeFor(n.Kind)), n.Quantity, price,
-		string(Proposed), n.Reason, n.StrategyHash, now, now)
+		string(n.Kind.Side()), string(n.Kind), string(n.Type()), n.Quantity, price,
+		string(Proposed), n.Reason, n.StrategyHash, now, now, sendAt)
 	if err != nil {
 		return Order{}, false, fmt.Errorf("orders: creating %s %s: %w", n.Kind, n.Symbol, err)
 	}
@@ -443,15 +499,22 @@ func RecordFill(ctx context.Context, tx *sql.Tx, id int64, f NewFill) (Order, Fi
 		Reason:   f.Reason,
 		At:       f.At.UTC(),
 		Cost:     f.Cost,
+		Fee:      f.Fee,
 	}
-	var cost any
+	var cost, fee any
 	if f.Cost != nil {
 		cost = f.Cost.String()
 	}
+	if f.Fee != nil {
+		if !f.Fee.IsCents() || f.Fee.IsNegative() {
+			return Order{}, Fill{}, fmt.Errorf("%w: a fee of %s is not whole cents of zero or more", ErrInvalid, f.Fee)
+		}
+		fee = f.Fee.String()
+	}
 	res, err := tx.ExecContext(ctx, `INSERT INTO fills
-		(order_id, trading_date, quantity, price, value, reason, filled_at, cost) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		(order_id, trading_date, quantity, price, value, reason, filled_at, cost, fee) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		id, fill.Date.Format(clock.DateLayout), fill.Quantity, fill.Price, fill.Value, fill.Reason,
-		store.FormatTime(fill.At), cost)
+		store.FormatTime(fill.At), cost, fee)
 	if err != nil {
 		return Order{}, Fill{}, fmt.Errorf("orders: recording a fill of order %d: %w", id, err)
 	}

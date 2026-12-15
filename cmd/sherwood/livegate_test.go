@@ -34,6 +34,8 @@ type gateCase struct {
 	mode       config.Mode
 	confirmed  bool
 	paperWeeks int
+	// strategy is the strategy file; nil is acStrategy.
+	strategy *config.Strategy
 }
 
 type gateHarness struct {
@@ -58,7 +60,10 @@ func startWithGate(t *testing.T, c gateCase) *gateHarness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = s.Close() })
-	strategy := acStrategy(t)
+	strategy := c.strategy
+	if strategy == nil {
+		strategy = acStrategy(t)
+	}
 	paperFrom := now.Add(-time.Duration(c.paperWeeks) * 7 * 24 * time.Hour)
 	if _, _, err := holdings.Record(ctx, s, holdings.Snapshot{Source: holdings.SourceImport, AsOf: paperFrom,
 		Cash: money.MustParseMoney("1000.00")}); err != nil {
@@ -219,5 +224,66 @@ func TestTheLiveAdapterIsTheRobinhoodAdapterOverTheSupervisor(t *testing.T) {
 	}
 	if liveCallTimeout < 120*time.Second {
 		t.Errorf("the executor's call limit %s would cut the adapter's 120s holdings call short", liveCallTimeout)
+	}
+}
+
+// In live mode a crypto strategy must be paper_only; one that is runs on a
+// paper broker of its own beside the live adapter.
+func TestLiveModeKeepsCryptoOnPaper(t *testing.T) {
+	ctx := context.Background()
+	head, _, _ := strings.Cut(readRepoFile(t, "strategy.example.yaml"), "\nwatchlist:\n")
+	coin := func(paperOnly string) *config.Strategy {
+		s, err := config.ParseStrategy([]byte(head + `
+watchlist:
+  - AAA
+sectors:
+  AAA: sector-a
+strategies:
+  - name: test-coin
+    capital: "500.00"
+    stocks: [CRYPTO:BTC]
+    runs: ["09:25", "15:55"]
+` + paperOnly + `    limits:
+      max_holdings: 5
+    rules:
+      - type: overnight_hold
+        settings:
+          buy_at: "15:55"
+          sell_at: "09:25"
+      - type: size_fixed_amount
+        settings:
+          amount: "100.00"
+`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	s, err := store.Open(ctx, filepath.Join(t.TempDir(), "sherwood.db"), at(t, "2026-11-24", 9, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	log, _ := loggingtest.New(t)
+	clk := clock.NewFake(at(t, "2026-11-24", 9, 0))
+	sw, err := halt.New(halt.Config{Store: s, Clock: clk, Notifier: &notifytest.Fake{}, Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sched, err := scheduler.New(scheduler.Config{Store: s, Clock: clk, Calendar: clock.NYSE(), Logger: log})
+	if err != nil {
+		t.Fatal(err)
+	}
+	built := false
+	_, err = registerTrading(ctx, env{clock: clk}, sched, config.ModeLive, coin(""), s, sw, log,
+		func() (liveAdapter, error) { built = true; return &brokertest.Fake{}, nil })
+	if err == nil || !strings.Contains(err.Error(), `strategy "test-coin" holds crypto, so it must set paper_only: true`) || built {
+		t.Errorf("live start with a crypto strategy not paper_only: %v (adapter built: %v)", err, built)
+	}
+
+	h := startWithGate(t, gateCase{mode: config.ModeLive, confirmed: true, paperWeeks: 5, strategy: coin("    paper_only: true\n")})
+	if h.built != 1 || h.tr.exec == nil || h.tr.paper == nil || !h.tr.live {
+		t.Fatalf("built the adapter %d times; trading = %+v", h.built, h.tr)
 	}
 }

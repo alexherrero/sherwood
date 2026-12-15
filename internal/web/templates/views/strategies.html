@@ -46,7 +46,7 @@
 <section class="card strategy-card" aria-labelledby="strategy-{{.Name}}">
 <a class="strategy-link" href="{{.Href}}">
 <div class="summary-top">
-<p class="summary-total"><span class="strategy-name" id="strategy-{{.Name}}">{{.Name}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span>{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</p>
+<p class="summary-total"><span class="strategy-name" id="strategy-{{.Name}}">{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span>{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</p>
 {{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.RangeWords}}</span></span>{{end}}
 </div>
 </a>

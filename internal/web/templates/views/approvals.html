@@ -30,6 +30,7 @@
 {{- end}}
 <li class="row"><span class="row-label">Strategy</span><span class="row-value">{{.Strategy}}</span></li>
 <li class="row"><span class="row-label">Trading day<span class="row-meta">Approve by {{.Deadline}}.</span></span><span class="row-value">{{.Session}}</span></li>
+<li class="row"><span class="row-label">When it goes out</span><span class="row-value">{{.GoesOut}}</span></li>
 <li class="row"><span class="row-label">Why the rule proposed it<span class="row-meta">{{.Reason}}</span></span></li>
 </ul>
 {{with .Explanation -}}
@@ -62,7 +63,11 @@
 {{if .Late -}}
 <div class="notice notice--warning">
 <p class="notice-title"><strong>Too late to approve.</strong></p>
+{{if .Scheduled -}}
+<p>Its strategy's run at {{.Deadline}} has passed, so approving it now would send nothing. It is declined at that run. You can decline it now.</p>
+{{- else -}}
 <p>The 9:35 am ET send on {{.Session}} has passed, so approving it now would send nothing. It is declined at that evening's after-close. You can decline it now.</p>
+{{- end}}
 </div>
 {{- else if not .NowPassed -}}
 <div class="notice notice--warning">

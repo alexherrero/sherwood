@@ -2,8 +2,10 @@
 
 Every value here is made up. The shapes follow the unofficial library's
 documented records (positions, instruments, accounts, portfolios, orders, the
-login reply); none was captured from a real account. The symbols (ZZA, ZZB,
-...) are not real tickers, and the ids are counting numbers dressed as UUIDs.
+login reply, and the crypto account, currency pair and crypto order records);
+none was captured from a real account. The symbols (ZZA, ZZB, ...) are not
+real tickers, the coin codes (ZZX, ZZY, ...) are not real coins, and the ids
+are counting numbers dressed as UUIDs.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ REFRESH_TOKEN = "fake-refresh-token-for-tests"
 NOW = datetime(2026, 11, 17, 21, 5, 0, tzinfo=timezone.utc)
 
 API = "https://api.robinhood.com/"
+NUMMUS = "https://nummus.robinhood.com/"
 
 
 def instrument_url(n: int) -> str:
@@ -224,6 +227,137 @@ ORDERS = [
 # The instrument list the broker gives for one symbol.
 SYMBOL_INSTRUMENTS = {"ZZA": [instrument(2, "ZZA")], "ZZB": [instrument(1, "ZZB")]}
 
+# --- Crypto -------------------------------------------------------------------
+
+KEY_4 = "4" * 64
+
+CRYPTO_ACCOUNT_ID = "0000000a-0000-4000-8000-000000000001"
+
+
+def crypto_account(account_id: str = CRYPTO_ACCOUNT_ID) -> dict:
+    """A crypto account record (the fields load_crypto_profile documents)."""
+    return {
+        "id": account_id,
+        "user_id": "0000000b-0000-4000-8000-000000000001",
+        "status": "approved",
+        "status_reason_code": "",
+        "apex_account_number": None,
+        "rhs_account_number": ACCOUNT,
+        "created_at": "2021-01-02T15:00:00.000000Z",
+        "updated_at": "2026-11-16T15:00:00.000000Z",
+    }
+
+
+def pair_id(n: int) -> str:
+    return f"0000000c-0000-4000-8000-{n:012d}"
+
+
+def currency_pair(
+    n: int,
+    code: str,
+    quote: str = "USD",
+    tradability: str = "tradable",
+    display_only: bool = False,
+    quantity_increment: str = "0.000001000000000000",
+    price_increment: str = "0.010000000000000000",
+    min_size: str = "0.000010000000000000",
+    max_size: str | None = "50.0000000000000000",
+) -> dict:
+    """A currency pair record (the fields get_crypto_currency_pairs documents)."""
+    return {
+        "asset_currency": {
+            "brand_color": "000000",
+            "code": code,
+            "id": f"0000000e-0000-4000-8000-{n:012d}",
+            "increment": "0.000000010000000000",
+            "name": f"Example Coin {n}",
+            "type": "cryptocurrency",
+        },
+        "display_only": display_only,
+        "id": pair_id(n),
+        "max_order_size": max_size,
+        "min_order_size": min_size,
+        "min_order_price_increment": price_increment,
+        "min_order_quantity_increment": quantity_increment,
+        "name": f"Example Coin {n} to {quote}",
+        "quote_currency": {
+            "brand_color": "000000",
+            "code": quote,
+            "id": f"0000000f-0000-4000-8000-{n:012d}",
+            "increment": "0.010000000000000000",
+            "name": f"Example {quote}",
+            "type": "fiat",
+        },
+        "symbol": f"{code}-{quote}",
+        "tradability": tradability,
+    }
+
+
+CURRENCY_PAIRS = [
+    currency_pair(1, "ZZX"),
+    # A coin the broker lists but will not trade.
+    currency_pair(2, "ZZY", tradability="untradable"),
+    # A coin quoted only in another currency.
+    currency_pair(3, "ZZW", quote="ZZQ"),
+]
+
+
+def crypto_order_id(n: int) -> str:
+    return f"0000000d-0000-4000-8000-{n:012d}"
+
+
+def crypto_order(
+    n: int,
+    state: str = "confirmed",
+    ref: str | None = None,
+    side: str = "buy",
+    quantity: str = "0.001000000000000000",
+    price: str = "123.450000000000000000",
+    filled: str = "0.000000000000000000",
+    average_price: str | None = None,
+    pair_n: int = 1,
+    account_id: str = CRYPTO_ACCOUNT_ID,
+) -> dict:
+    """A crypto order record in the crypto API's shape. ``ref`` is a client reference."""
+    oid = crypto_order_id(n)
+    still_open = state in ("queued", "unconfirmed", "confirmed", "partially_filled")
+    return {
+        "account_id": account_id,
+        "average_price": average_price,
+        "cancel_url": f"{NUMMUS}orders/{oid}/cancel/" if still_open else None,
+        "created_at": "2026-11-17T14:31:00.000000Z",
+        "cumulative_quantity": filled,
+        "currency_pair_id": pair_id(pair_n),
+        "entered_price": price,
+        "executions": [],
+        "id": oid,
+        "initiator_id": None,
+        "initiator_type": None,
+        "last_transaction_at": None,
+        "price": price,
+        "quantity": quantity,
+        "ref_id": ref,
+        "rounded_executed_notional": "0.00",
+        "side": side,
+        "state": state,
+        "time_in_force": "gtc",
+        "type": "limit",
+        "updated_at": "2026-11-17T14:31:01.000000Z",
+    }
+
+
+CRYPTO_ORDERS = [
+    # An open limit buy sherwood sent.
+    crypto_order(1, "confirmed", client_ref(KEY_1)),
+    # A partly filled limit sell sherwood sent.
+    crypto_order(2, "partially_filled", client_ref(KEY_2), side="sell", quantity="0.500000000000000000",
+                 filled="0.200000000000000000", average_price="130.120000000000000000"),
+    # A finished order sherwood sent, cancelled with the crypto API's spelling.
+    crypto_order(3, "canceled", client_ref(KEY_3)),
+    # An order placed in the broker's own app.
+    crypto_order(4, "queued", "99999999-9999-4999-8999-999999999998"),
+]
+
 LOGIN_REPLY = {
     "access_token": ACCESS_TOKEN,
     "expires_in": 86400,
@@ -248,6 +382,11 @@ class FakeLibrary:
         self.portfolio_data = portfolio()
         # What place_order answers; None builds a fresh record from the payload.
         self.place_reply = None
+        self.crypto_accounts_data = [crypto_account()]
+        self.currency_pairs_data = copy.deepcopy(CURRENCY_PAIRS)
+        self.crypto_orders_data = copy.deepcopy(CRYPTO_ORDERS)
+        # What place_crypto_order answers; None builds a fresh record.
+        self.crypto_place_reply = None
         self.fail: dict[str, BaseException] = {}
         self.calls: list[tuple] = []
 
@@ -333,6 +472,52 @@ class FakeLibrary:
     def cancel_order(self, session, order_id):
         self.calls.append(("cancel_order", order_id))
         self._maybe_fail("cancel_order")
+        self._check(session)
+
+    def crypto_accounts(self, session):
+        self.calls.append(("crypto_accounts",))
+        self._maybe_fail("crypto_accounts")
+        self._check(session)
+        return copy.deepcopy(self.crypto_accounts_data)
+
+    def currency_pairs(self, session):
+        self.calls.append(("currency_pairs",))
+        self._maybe_fail("currency_pairs")
+        self._check(session)
+        return copy.deepcopy(self.currency_pairs_data)
+
+    def crypto_order_by_ref(self, session, ref):
+        self.calls.append(("crypto_order_by_ref", ref))
+        self._maybe_fail("crypto_order_by_ref")
+        self._check(session)
+        for record in self.crypto_orders_data:
+            if record.get("ref_id") == ref:
+                return copy.deepcopy(record)
+        return None
+
+    def place_crypto_order(self, session, payload):
+        self.calls.append(("place_crypto_order", copy.deepcopy(payload)))
+        self._maybe_fail("place_crypto_order")
+        self._check(session)
+        if self.crypto_place_reply is not None:
+            return copy.deepcopy(self.crypto_place_reply)
+        pair_n = int(payload["currency_pair_id"].rsplit("-", 1)[1])
+        record = crypto_order(
+            100 + len(self.crypto_orders_data),
+            "unconfirmed",
+            payload["ref_id"],
+            side=payload["side"],
+            quantity=payload["quantity"],
+            price=payload["price"],
+            pair_n=pair_n,
+            account_id=payload["account_id"],
+        )
+        self.crypto_orders_data.append(record)
+        return copy.deepcopy(record)
+
+    def cancel_crypto_order(self, session, order_id):
+        self.calls.append(("cancel_crypto_order", order_id))
+        self._maybe_fail("cancel_crypto_order")
         self._check(session)
 
 

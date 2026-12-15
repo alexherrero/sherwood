@@ -107,3 +107,63 @@ func Bar(symbol, date, open, high, low, closing string, volume int64) prices.Bar
 		Volume: volume,
 	}
 }
+
+// Quoter is a fake prices.Quoter holding quotes set by the test. It is safe
+// for concurrent use.
+type Quoter struct {
+	name string
+
+	mu     sync.Mutex
+	quotes map[string]prices.Quote
+	fails  map[string]error
+	asked  []string
+}
+
+// NewQuoter returns an empty fake quoter with the given name.
+func NewQuoter(name string) *Quoter {
+	return &Quoter{name: name, quotes: map[string]prices.Quote{}, fails: map[string]error{}}
+}
+
+// Name returns the name given to NewQuoter.
+func (q *Quoter) Name() string { return q.name }
+
+// Set gives symbol a current price of price as of at; price is decimal
+// text, and it panics on bad input.
+func (q *Quoter) Set(symbol, price string, at time.Time) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.quotes[symbol] = prices.Quote{Symbol: symbol, Price: money.MustParsePrice(price), At: at}
+	delete(q.fails, symbol)
+}
+
+// Fail makes every quote for symbol return err.
+func (q *Quoter) Fail(symbol string, err error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.fails[symbol] = err
+}
+
+// Asked returns the symbols asked for so far, in order.
+func (q *Quoter) Asked() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return slices.Clone(q.asked)
+}
+
+// Quote returns symbol's quote, or prices.ErrNoData when none was set.
+func (q *Quoter) Quote(ctx context.Context, symbol string) (prices.Quote, error) {
+	if err := ctx.Err(); err != nil {
+		return prices.Quote{}, err
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	q.asked = append(q.asked, symbol)
+	if err := q.fails[symbol]; err != nil {
+		return prices.Quote{}, err
+	}
+	p, ok := q.quotes[symbol]
+	if !ok {
+		return prices.Quote{}, fmt.Errorf("%w: fake %s has no quote for %s", prices.ErrNoData, q.name, symbol)
+	}
+	return p, nil
+}

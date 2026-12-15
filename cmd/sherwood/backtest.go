@@ -24,7 +24,7 @@ func runBacktest(e env, args []string) error {
 	fs.SetOutput(e.stderr)
 	strategyPath := fs.String("strategy", orDefault(e.getenv(envStrategy), defaultStrategy),
 		"path to the strategy file (env "+envStrategy+")")
-	barsDir := fs.String("bars", "", "folder of bars files, one <SYMBOL>.csv per stock with the header Date,Open,High,Low,Close (required)")
+	barsDir := fs.String("bars", "", "folder of bars files, one <SYMBOL>.csv per stock with the header Date,Open,High,Low,Close, or for a coin's intraday bars Time,Open,High,Low,Close (required)")
 	capitalText := fs.String("capital", "", "starting capital in dollars for every strategy, such as 10000.00 (default: each strategy's own capital)")
 	fromText := fs.String("from", "", "first trading date to replay, YYYY-MM-DD (default: the first bar)")
 	toText := fs.String("to", "", "last trading date to replay, YYYY-MM-DD (default: the last bar)")
@@ -71,11 +71,12 @@ func runBacktest(e env, args []string) error {
 	for _, def := range strategy.Strategies {
 		symbols = append(symbols, def.Stocks...)
 	}
-	bars, err := backtest.LoadCSVDir(*barsDir, symbols)
+	bars, intraday, err := backtest.LoadBarsDir(*barsDir, symbols)
 	if err != nil {
 		return fmt.Errorf("backtest: %w", err)
 	}
-	rep, err := backtest.Run(backtest.Config{Strategy: strategy, Bars: bars, Capital: capital, From: from, To: to})
+	rep, err := backtest.Run(backtest.Config{Strategy: strategy, Bars: bars, Intraday: intraday, Capital: capital,
+		From: from, To: to})
 	if err != nil {
 		return fmt.Errorf("backtest: %w", err)
 	}

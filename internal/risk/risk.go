@@ -54,11 +54,16 @@ type Order struct {
 	Quantity money.Quantity
 	// Price is a buy's limit price or a protective sell's stop price. An
 	// ordinary sell goes at the open and is valued at the stock's last
-	// close, so it leaves Price zero.
+	// close, so it leaves Price zero; one sent at a scheduled run is a limit
+	// sell, and Price is its limit.
 	Price money.Price
 	// Session is the trading date the order is for: any time on that
 	// Eastern date.
 	Session time.Time
+	// SendAt is the scheduled run the order goes out at, or nil for an
+	// order sent at 09:35 ET. A scheduled order's market-open rule reads the
+	// market hours table at the moment it is sent, extended hours included.
+	SendAt *time.Time
 }
 
 // DayOrder is one of the session's other orders that count against today's

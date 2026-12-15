@@ -1,0 +1,16 @@
+{
+  "meta": {
+    "symbol": "BTC/USD",
+    "interval": "1day",
+    "currency_base": "Bitcoin",
+    "currency_quote": "US Dollar",
+    "exchange": "Coinbase Pro",
+    "exchange_timezone": "UTC",
+    "type": "Digital Currency"
+  },
+  "values": [
+    {"datetime": "2031-01-03", "open": "50110.00000", "high": "51190.00000", "low": "49960.00000", "close": "50990.00000"},
+    {"datetime": "2031-01-04", "open": "50995.00000", "high": "51490.00000", "low": "50510.00000", "close": "51230.00000"}
+  ],
+  "status": "ok"
+}

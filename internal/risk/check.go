@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/money"
 )
@@ -46,10 +47,15 @@ func Check(o Order, s Snapshot) Verdict {
 			c.orderCount(),
 			c.dailyLoss(),
 			c.sharesHeld(),
+		}
+		if !o.Price.IsZero() {
+			rs = append(rs, c.limitPrice())
+		}
+		rs = append(rs,
 			c.sameDay(),
 			c.switchAndBroker(),
 			c.marketOpen(),
-		}
+		)
 	case ProtectiveSell:
 		rs = []Result{
 			c.sharesHeld(),
@@ -71,14 +77,25 @@ func details(o Order, s Snapshot) []string {
 	default:
 		p = append(p, fmt.Sprintf("The order's kind (%s) is not a buy, a sell or a protective sell.", o.Kind))
 	}
-	if o.Quantity.IsZero() {
+	switch {
+	case o.Quantity.IsZero():
 		p = append(p, "The order is for zero shares.")
-	} else if err := money.PolicyFor(s.Limits.FractionalShares).Check(o.Quantity); err != nil {
-		p = append(p, fmt.Sprintf("The order is for %s shares, but fractional shares are off.", o.Quantity))
+	case coins.IsSymbol(o.Symbol):
+		// A coin trades in fractions to its own increment, whatever the
+		// fractional-shares setting says.
+		if err := coins.Policy(o.Symbol, true).Check(o.Quantity); err != nil {
+			p = append(p, fmt.Sprintf("The order is for %s of %s, finer than the coin's increment or for a coin not on the allowed list.", o.Quantity, o.Symbol))
+		}
+	default:
+		if err := money.PolicyFor(s.Limits.FractionalShares).Check(o.Quantity); err != nil {
+			p = append(p, fmt.Sprintf("The order is for %s shares, but fractional shares are off.", o.Quantity))
+		}
 	}
 	switch {
 	case o.Kind == Buy && o.Price.IsZero():
 		p = append(p, "The buy has no limit price.")
+	case o.Kind == ProtectiveSell && o.Price.IsZero() && coins.IsSymbol(o.Symbol):
+		p = append(p, "The protective sell has no limit price.")
 	case o.Kind == ProtectiveSell && o.Price.IsZero():
 		p = append(p, "The protective sell has no stop price.")
 	}
@@ -112,9 +129,9 @@ func pass(check, detail string) Result   { return Result{Check: check, Passed: t
 func refuse(check, detail string) Result { return Result{Check: check, Passed: false, Detail: detail} }
 
 // orderValue is shares times the limit or stop price, or times the last close
-// for an ordinary sell. The second result explains why it could not be found.
+// for a sell at the open. The second result explains why it could not be found.
 func (c checker) orderValue() (money.Money, string) {
-	if c.o.Kind != Sell {
+	if c.o.Kind != Sell || !c.o.Price.IsZero() {
 		return c.o.Price.Mul(c.o.Quantity), ""
 	}
 	closePrice, ok := c.close(c.o.Symbol)
@@ -425,8 +442,9 @@ func (c checker) watchlist() Result {
 	}
 }
 
-// limitPrice: the buy's limit price is within the configured distance of the
-// last close. Applies to buys.
+// limitPrice: the limit price is within the configured distance of the last
+// close, which for an order made at a scheduled run is that run's checked
+// price. Applies to buys and limit sells.
 func (c checker) limitPrice() Result {
 	const name = CheckLimitPrice
 	limit, ok := ratio(c.s.Limits.MaxLimitDistance)
@@ -503,11 +521,20 @@ func (c checker) switchAndBroker() Result {
 }
 
 // marketOpen: the market is open for the order's session, or the order is a
-// resting stop. At preview the session only has to be still ahead.
+// resting stop. At preview the session only has to be still ahead. An order
+// sent at a scheduled run reads the market hours table instead: the market
+// must be open, extended hours included, at the moment it is sent.
 func (c checker) marketOpen() Result {
 	const name = CheckMarketOpen
+	if coins.IsSymbol(c.o.Symbol) {
+		// A coin trades around the clock, every day.
+		return pass(name, "The crypto market is always open.")
+	}
 	if c.o.Kind == ProtectiveSell {
 		return pass(name, "A protective sell rests at the broker as a stop order, so it may be placed at any hour.")
+	}
+	if c.o.SendAt != nil {
+		return c.runOpen()
 	}
 	date := c.o.Session.In(clock.Eastern).Format(clock.DateLayout)
 	sess, err := c.s.Calendar.Session(c.o.Session)
@@ -530,6 +557,36 @@ func (c checker) marketOpen() Result {
 		return refuse(name, fmt.Sprintf("The market opens at %s ET on %s; it is not open yet.", sess.Open.Format("3:04 PM"), date))
 	}
 	return pass(name, fmt.Sprintf("The market is open until %s.", closes))
+}
+
+// runOpen is marketOpen for a stock's order sent at a scheduled run; a
+// coin's is passed by marketOpen, the crypto market being always open.
+func (c checker) runOpen() Result {
+	const name = CheckMarketOpen
+	send := c.o.SendAt.In(clock.Eastern).Format("2006-01-02 15:04") + " ET"
+	if c.s.Preview {
+		if !c.s.Now.Before(*c.o.SendAt) {
+			return refuse(name, fmt.Sprintf("The order was to go out at its strategy's run at %s, which has passed.", send))
+		}
+		return pass(name, fmt.Sprintf("The order goes out at its strategy's run at %s; the market hours are checked again then.", send))
+	}
+	open, why, err := c.s.Calendar.IsOpen(clock.Stocks, c.s.Now)
+	switch {
+	case errors.Is(err, clock.ErrNotCovered):
+		return refuse(name, "The run is outside the exchange calendar, so sherwood cannot tell whether the market is open.")
+	case err != nil:
+		return refuse(name, fmt.Sprintf("The market hours could not be read: %v.", err))
+	case !open:
+		return refuse(name, fmt.Sprintf("The market is closed at %s: %s.", c.s.Now.In(clock.Eastern).Format("15:04")+" ET", strings.TrimSuffix(why, ".")))
+	}
+	regular, err := c.s.Calendar.InRegularSession(c.s.Now)
+	if err != nil {
+		return refuse(name, fmt.Sprintf("The market hours could not be read: %v.", err))
+	}
+	if regular {
+		return pass(name, "The market is open: the regular session.")
+	}
+	return pass(name, "The market is open: extended hours, which take limit orders only.")
 }
 
 // ratio reads a share from the strategy file exactly. It is false when the

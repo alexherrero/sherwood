@@ -124,7 +124,7 @@
 <ul class="stock-rows">
 {{- range .Holdings}}
 <li><a class="stock-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Tag}} <span class="tag tag--{{.Tag}}">{{.Tag}}</span>{{end}}</span><span class="row-meta">{{.Quantity}} sh · {{.AverageCost}}</span></span>
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}{{if .Tag}} <span class="tag tag--{{.Tag}}">{{.Tag}}</span>{{end}}</span><span class="row-meta">{{.Quantity}} sh · {{.AverageCost}}</span></span>
 {{if .Priced -}}
 {{with .Spark}}{{template "spark" .}}{{else}}<span class="spark"></span>{{end}}
 <span class="stock-row-value">{{.Value}}<span class="stock-row-pct {{.PctClass}}">{{.GainPct}}</span></span>
@@ -152,7 +152,7 @@
 <ul class="stock-rows">
 {{- range .Watchlist}}
 <li><a class="stock-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}} {{if .Waiting}}<span class="tag tag--waiting">Buy waiting</span>{{else}}<span class="tag">Watching</span>{{end}}</span>{{if not .HasPrice}}<span class="row-meta">Prices come with the next evening's run.</span>{{else if not .Checked}}<span class="row-meta">Latest close not cross-checked yet.</span>{{end}}</span>
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}} {{if .Waiting}}<span class="tag tag--waiting">Buy waiting</span>{{else}}<span class="tag">Watching</span>{{end}}</span>{{if not .HasPrice}}<span class="row-meta">Prices come with the next evening's run.</span>{{else if not .Checked}}<span class="row-meta">Latest close not cross-checked yet.</span>{{end}}</span>
 {{if .HasPrice -}}
 {{with .Spark}}{{template "spark" .}}{{else}}<span class="spark"></span>{{end}}
 <span class="stock-row-value">{{.Close}}{{if .DayPct}}<span class="stock-row-pct {{.DayClass}}">{{.DayPct}} today</span>{{end}}</span>

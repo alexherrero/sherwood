@@ -85,10 +85,15 @@ type approvalCard struct {
 	// Amount is the value alone, for Home's short rows; "" when unknown.
 	Amount string
 	// Session is the order's trading day, and Deadline when an approval has
-	// to land by. Late is true once that time has passed.
+	// to land by: when it goes out. Late is true once that time has passed.
 	Session  string
 	Deadline string
 	Late     bool
+	// GoesOut says when the order goes out, such as "Goes out at 16:00 ET".
+	// Scheduled is true for an order sent at its strategy's next run rather
+	// than at 09:35.
+	GoesOut   string
+	Scheduled bool
 	// Reason is the rule's reason.
 	Reason string
 	// Explanation is the research feed's explanation of the order's signal,
@@ -161,7 +166,7 @@ func loadApprovals(s *Server, r *http.Request) (any, error) {
 }
 
 func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (approvalCard, error) {
-	deadline := sendDeadline(o.Date)
+	deadline := sendTime(o)
 	snap, err := s.snapshot(ctx, tx, o, now)
 	if err != nil {
 		return approvalCard{}, err
@@ -181,6 +186,8 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		Session:     day(o.Date),
 		Deadline:    when(deadline),
 		Late:        !now.Before(deadline),
+		GoesOut:     goesOut(deadline, now),
+		Scheduled:   o.Scheduled(),
 		Reason:      o.Reason,
 		Explanation: freshItem(explained, now),
 		Stored:      storedVerdict(o.Verdict),
@@ -189,6 +196,10 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 	switch {
 	case o.Type == orders.DayLimitBuy && o.Price != nil:
 		c.Price = "Day limit " + dollars(o.Price.Money())
+		c.Amount = cents(o.Price.Mul(o.Quantity))
+		c.Value = c.Amount + " at the limit"
+	case o.Type == orders.LimitSell && o.Price != nil:
+		c.Price = "Limit sell at " + dollars(o.Price.Money())
 		c.Amount = cents(o.Price.Mul(o.Quantity))
 		c.Value = c.Amount + " at the limit"
 	case o.Type == orders.Stop && o.Price != nil:
@@ -235,6 +246,26 @@ func sendDeadline(date time.Time) time.Time {
 	return time.Date(d.Year(), d.Month(), d.Day(), sendHour, sendMinute, 0, 0, clock.Eastern)
 }
 
+// sendTime is when an order goes out: its strategy's next run for an order
+// made at a scheduled run, otherwise 09:35 ET on its trading day.
+func sendTime(o orders.Order) time.Time {
+	if o.SendAt != nil {
+		return *o.SendAt
+	}
+	return sendDeadline(o.Date)
+}
+
+// goesOut words a send time: "Goes out at 16:00 ET" on now's date, with the
+// day added on another.
+func goesOut(at, now time.Time) string {
+	t := at.In(clock.Eastern)
+	out := "Goes out at " + t.Format("15:04") + " ET"
+	if t.Format(clock.DateLayout) != now.In(clock.Eastern).Format(clock.DateLayout) {
+		out += " on " + t.Format("Mon 2 Jan")
+	}
+	return out
+}
+
 func backToApprovals(w http.ResponseWriter, r *http.Request, result string) {
 	http.Redirect(w, r, approvalsPath+"?result="+result, http.StatusSeeOther)
 }
@@ -249,7 +280,7 @@ var errStop = errors.New("web: nothing to change")
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	device, _ := callerAddr(r) // the device check already passed, so this is set
 	s.act(w, r, func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
-		if !now.Before(sendDeadline(o.Date)) {
+		if !now.Before(sendTime(o)) {
 			return "late", nil, nil
 		}
 		snap, err := s.snapshot(ctx, tx, o, now)
@@ -357,7 +388,7 @@ func notWaiting(ctx context.Context, tx *sql.Tx, o orders.Order) (string, error)
 // riskOrder is o as the risk check sees it.
 func riskOrder(o orders.Order) risk.Order {
 	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Type), Quantity: o.Quantity,
-		Session: o.Date}
+		Session: o.Date, SendAt: o.SendAt}
 	if o.Price != nil {
 		ro.Price = *o.Price
 	}
@@ -396,6 +427,17 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	closes, err := prices.LatestCloses(ctx, tx, prev)
 	if err != nil {
 		return risk.Snapshot{}, err
+	}
+	if o.Scheduled() {
+		// An order made at a run is measured against its strategy's latest
+		// checked run prices.
+		run, err := prices.LatestRunPrices(ctx, tx, o.Strategy, now)
+		if err != nil {
+			return risk.Snapshot{}, err
+		}
+		for sym, p := range run {
+			closes[sym] = p
+		}
 	}
 	before, err := s.calendar.PreviousTradingDay(prev)
 	if err != nil {

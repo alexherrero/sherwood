@@ -11,13 +11,15 @@ the library's HTTP session (its headers) and two of its URL builders, and makes
 each request itself, because the library's own helpers swallow HTTP errors,
 can return a partial list without saying so, and send prices as floats. Here
 every request has a timeout, no redirect is followed, the session is sent only
-to the broker's own API host, and nothing is ever retried.
+to the broker's own two API hosts (stocks and crypto), and nothing is ever
+retried.
 
-Two requests change something at the broker: sending an order (a POST to the
-order list) and calling one off (a POST to that order's cancel link). They go
-through ``_post``, which refuses any other address, and the order routes are
-written out below rather than borrowed, so a test can pin exactly where a POST
-may go. Nothing here sends a DELETE, a PUT or a PATCH, and nothing moves money.
+Two kinds of request change something at the broker: sending an order (a POST
+to the stock or the crypto order list) and calling one off (a POST to that
+order's cancel link). They go through ``_post``, which refuses any other
+address, and the order routes are written out below rather than borrowed, so a
+test can pin exactly where a POST may go. Nothing here sends a DELETE, a PUT or
+a PATCH, and nothing moves money.
 
 Errors raised from here carry only text the wrapper wrote itself, never text
 from the library, an exception or the broker, so no secret can ride along.
@@ -33,8 +35,11 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Callable, Protocol
 
-# The only host the session token is ever sent to.
+# The only hosts the session token is ever sent to: the stock API, and the
+# crypto API ("nummus"), which the pinned library reaches with the same session.
 API_ROOT = "https://api.robinhood.com/"
+NUMMUS_ROOT = "https://nummus.robinhood.com/"
+API_ROOTS = (API_ROOT, NUMMUS_ROOT)
 
 # Seconds to wait for each HTTP request.
 REQUEST_TIMEOUT = 10.0
@@ -47,8 +52,18 @@ MAX_PAGES = 50
 ORDERS_URL = API_ROOT + "orders/"
 INSTRUMENTS_URL = API_ROOT + "instruments/"
 
+# The crypto routes, as robin-stocks 3.4.0's urls.py writes them
+# (crypto_account_url, crypto_currency_pairs_url, order_crypto_url /
+# crypto_orders_url and crypto_cancel_url), reviewed in that version's source.
+# The crypto order list and one crypto order's cancel link are the only other
+# addresses that may receive a POST.
+CRYPTO_ACCOUNTS_URL = NUMMUS_ROOT + "accounts/"
+CURRENCY_PAIRS_URL = NUMMUS_ROOT + "currency_pairs/"
+CRYPTO_ORDERS_URL = NUMMUS_ROOT + "orders/"
+
 _ORDER_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _CANCEL_URL = re.compile(re.escape(ORDERS_URL) + _ORDER_ID.pattern + "/cancel/")
+_CRYPTO_CANCEL_URL = re.compile(re.escape(CRYPTO_ORDERS_URL) + _ORDER_ID.pattern + "/cancel/")
 
 # HTTP answers a POST may succeed with. The broker answers 200 or 201 when it
 # takes an order; anything else is a failed call.
@@ -85,6 +100,13 @@ def order_url(order_id: str) -> str:
 def cancel_url(order_id: str) -> str:
     """The address that calls off one order, by the broker's own id."""
     return order_url(order_id) + "cancel/"
+
+
+def crypto_cancel_url(order_id: str) -> str:
+    """The address that calls off one crypto order, by the broker's own id."""
+    if not isinstance(order_id, str) or not _ORDER_ID.fullmatch(order_id):
+        raise BrokerCallError("the broker's order id is not a UUID")
+    return f"{CRYPTO_ORDERS_URL}{order_id}/cancel/"
 
 
 def account_url(account_number: str) -> str:
@@ -201,6 +223,29 @@ class Library(Protocol):
         """Ask the broker, exactly once, to call off one order by its id."""
         ...
 
+    def crypto_accounts(self, session: Session) -> list[dict[str, Any]]:
+        """The crypto account records, every page, as the broker sends them."""
+        ...
+
+    def currency_pairs(self, session: Session) -> list[dict[str, Any]]:
+        """The crypto currency pairs the broker lists, every page."""
+        ...
+
+    def crypto_order_by_ref(self, session: Session, ref: str) -> dict[str, Any] | None:
+        """The crypto order record whose client reference is ``ref``, or None.
+
+        Reads the crypto order list page by page and stops at the first match.
+        """
+        ...
+
+    def place_crypto_order(self, session: Session, payload: dict[str, Any]) -> dict[str, Any]:
+        """Send one crypto order, exactly once, and return the broker's record."""
+        ...
+
+    def cancel_crypto_order(self, session: Session, order_id: str) -> None:
+        """Ask the broker, exactly once, to call off one crypto order by its id."""
+        ...
+
 
 def _load_robin_stocks() -> SimpleNamespace:
     """Import the real library. Only RobinStocks calls this, and only on use."""
@@ -253,7 +298,7 @@ class RobinStocks:
         return reply
 
     def _get(self, session: Session, url: str, params: dict[str, str] | None = None) -> dict[str, Any]:
-        if not isinstance(url, str) or not url.startswith(API_ROOT):
+        if not isinstance(url, str) or not url.startswith(API_ROOTS):
             raise BrokerCallError("the broker linked to a host other than its API; not followed")
         rh = self._lib()
         try:
@@ -274,10 +319,15 @@ class RobinStocks:
 
         The same rules as ``_get``: the session goes only to the API host, with
         a timeout, no redirect is followed, and the request is never repeated.
-        On top of that, the address must be the order list or one order's
-        cancel link, and the body is JSON with every decimal as a string.
+        On top of that, the address must be the stock or crypto order list or
+        one order's cancel link on the same host, and the body is JSON with
+        every decimal as a string.
         """
-        if not isinstance(url, str) or not (url == ORDERS_URL or _CANCEL_URL.fullmatch(url)):
+        if not isinstance(url, str) or not (
+            url in (ORDERS_URL, CRYPTO_ORDERS_URL)
+            or _CANCEL_URL.fullmatch(url)
+            or _CRYPTO_CANCEL_URL.fullmatch(url)
+        ):
             raise BrokerCallError("an order may be sent only to the broker's order routes; not sent")
         rh = self._lib()
         headers = {"Authorization": session.header()}
@@ -350,6 +400,28 @@ class RobinStocks:
         # The broker's answer to a cancel carries nothing the helper needs;
         # only its HTTP status counts.
         self._post(session, cancel_url(order_id), None)
+
+    def crypto_accounts(self, session: Session) -> list[dict[str, Any]]:
+        return self._pages(session, CRYPTO_ACCOUNTS_URL, None)
+
+    def currency_pairs(self, session: Session) -> list[dict[str, Any]]:
+        return self._pages(session, CURRENCY_PAIRS_URL, None)
+
+    def crypto_order_by_ref(self, session: Session, ref: str) -> dict[str, Any] | None:
+        # The crypto order list takes no account filter in the pinned library
+        # (get_all_crypto_orders reads crypto_orders_url() bare).
+        for page in self._page_iter(session, CRYPTO_ORDERS_URL, None):
+            for record in page:
+                if isinstance(record, dict) and record.get("ref_id") == ref:
+                    return record
+        return None
+
+    def place_crypto_order(self, session: Session, payload: dict[str, Any]) -> dict[str, Any]:
+        return _json_object(self._post(session, CRYPTO_ORDERS_URL, payload))
+
+    def cancel_crypto_order(self, session: Session, order_id: str) -> None:
+        # As for a stock cancel, only the HTTP status of the answer counts.
+        self._post(session, crypto_cancel_url(order_id), None)
 
 
 def _check_status(res: Any, ok: tuple[int, ...]) -> None:

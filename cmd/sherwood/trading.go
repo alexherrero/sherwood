@@ -11,6 +11,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/broker/paper"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
@@ -88,14 +89,43 @@ func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mod
 	tr := trading{healthy: paperBrokerHealthy}
 	var adapter broker.Adapter
 	timeout := time.Duration(0) // the execution layer's default
+	fees := map[string]coins.FeeModel{}
+	paperOnly := map[string]bool{}
+	for _, def := range strategy.Strategies {
+		if def.HoldsCrypto() {
+			fees[def.Name] = def.CryptoFees
+		}
+		if def.PaperOnly {
+			paperOnly[def.Name] = true
+		}
+	}
+	newPaper := func(only func(string) bool) (*paper.Broker, error) {
+		return paper.New(paper.Config{Store: db, Clock: e.clock, Calendar: cal,
+			Policy: money.PolicyFor(strategy.Limits.FractionalShares), CryptoFees: fees, Only: only})
+	}
 	if mode == config.ModePaper {
-		pb, err := paper.New(paper.Config{Store: db, Clock: e.clock, Calendar: cal,
-			Policy: money.PolicyFor(strategy.Limits.FractionalShares)})
+		pb, err := newPaper(nil)
 		if err != nil {
 			return trading{}, err
 		}
 		tr.paper, adapter = pb, pb
 	} else {
+		// Crypto trades on paper only: the live adapter's crypto calls are
+		// tested against fakes alone, never the broker.
+		for _, def := range strategy.Strategies {
+			if def.HoldsCrypto() && !def.PaperOnly {
+				return trading{}, fmt.Errorf("live mode: strategy %q holds crypto, so it must set paper_only: true; crypto is traded on paper only", def.Name)
+			}
+		}
+		if len(paperOnly) > 0 {
+			// The paper_only strategies stay on the paper broker, which
+			// settles only their orders.
+			pb, err := newPaper(func(name string) bool { return paperOnly[name] })
+			if err != nil {
+				return trading{}, err
+			}
+			tr.paper = pb
+		}
 		g, err := limits.ReadGate(ctx, db.Reader(), strategy, mode, e.clock.Now())
 		if err != nil {
 			return trading{}, err
@@ -118,8 +148,12 @@ func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mod
 		tr.live = true
 		tr.healthy = func(context.Context) bool { return la.Healthy() }
 	}
-	ex, err := execution.New(execution.Config{Store: db, Clock: e.clock, Calendar: cal, Adapter: adapter,
-		Checker: risk.Standard{}, Switch: halts, Strategy: strategy, Logger: logger, CallTimeout: timeout})
+	cfg := execution.Config{Store: db, Clock: e.clock, Calendar: cal, Adapter: adapter,
+		Checker: risk.Standard{}, Switch: halts, Strategy: strategy, Logger: logger, CallTimeout: timeout, Live: tr.live}
+	if tr.live && tr.paper != nil {
+		cfg.Paper = tr.paper
+	}
+	ex, err := execution.New(cfg)
 	if err != nil {
 		return trading{}, err
 	}

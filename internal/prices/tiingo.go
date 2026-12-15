@@ -10,7 +10,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/secret"
 )
 
@@ -30,6 +33,8 @@ type Tiingo struct {
 	BaseURL string
 	// Client defaults to a client with DefaultTimeout.
 	Client *http.Client
+	// Clock dates a coin's current-price request; nil means clock.Real.
+	Clock clock.Clock
 }
 
 // Name returns "tiingo".
@@ -51,6 +56,9 @@ type tiingoBar struct {
 func (t *Tiingo) DailyBars(ctx context.Context, symbol string, from, to time.Time) ([]Bar, error) {
 	if err := CheckSymbol(symbol); err != nil {
 		return nil, err
+	}
+	if c, ok := coins.Of(symbol); ok {
+		return t.cryptoDaily(ctx, c, from, to)
 	}
 	if t.Token.IsZero() || t.Token.Reveal() == "" {
 		return nil, fmt.Errorf("tiingo: no API token configured (prices.tiingo_token)")
@@ -138,4 +146,104 @@ func ParseTiingo(symbol string, body []byte) ([]Bar, error) {
 		raw[i] = rb
 	}
 	return splitAdjust(symbol, raw)
+}
+
+// tiingoQuote is one element of Tiingo's 24x5 consolidated snapshot. Numbers
+// are kept as their JSON text; tngoLast may be null when the feed has not
+// published it.
+type tiingoQuote struct {
+	Ticker    string       `json:"ticker"`
+	Timestamp string       `json:"timestamp"`
+	TngoLast  *json.Number `json:"tngoLast"`
+}
+
+// Quote fetches the stock's current price from Tiingo's 24x5 consolidated
+// real-time snapshot (/tiingo/equity/intraday/<ticker>), which its free plan
+// includes: Sunday 8:00 p.m. through Friday 8:00 p.m. ET, the overnight and
+// extended hours with the regular session. The price is tngoLast, Tiingo's
+// last trade or mid price, rounded to the cent.
+func (t *Tiingo) Quote(ctx context.Context, symbol string) (Quote, error) {
+	if err := CheckSymbol(symbol); err != nil {
+		return Quote{}, err
+	}
+	if c, ok := coins.Of(symbol); ok {
+		return t.cryptoQuote(ctx, c)
+	}
+	if t.Token.IsZero() || t.Token.Reveal() == "" {
+		return Quote{}, fmt.Errorf("tiingo: no API token configured (prices.tiingo_token)")
+	}
+	base := t.BaseURL
+	if base == "" {
+		base = TiingoBaseURL
+	}
+	u := strings.TrimRight(base, "/") + "/tiingo/equity/intraday/" + url.PathEscape(sourceTicker(symbol))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return Quote{}, fmt.Errorf("tiingo: building request: %s", redactedError(err))
+	}
+	req.Header.Set("Authorization", "Token "+t.Token.Reveal())
+	req.Header.Set("Accept", "application/json")
+	status, body, err := get(defaultClient(t.Client), req, "tiingo")
+	if err != nil {
+		return Quote{}, err
+	}
+	switch {
+	case status == http.StatusNotFound:
+		return Quote{}, fmt.Errorf("%w: tiingo does not know %s", ErrNoData, symbol)
+	case status != http.StatusOK:
+		return Quote{}, fmt.Errorf("tiingo: HTTP status %d for %s", status, symbol)
+	}
+	return ParseTiingoQuote(symbol, body)
+}
+
+// ParseTiingoQuote reads a Tiingo snapshot answer: a JSON array holding one
+// object for the ticker asked (a bare object is read the same way), with
+// its timestamp and tngoLast.
+func ParseTiingoQuote(symbol string, body []byte) (Quote, error) {
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(body)))
+	dec.UseNumber()
+	var rows []tiingoQuote
+	if trimmed := bytes.TrimSpace(body); len(trimmed) > 0 && trimmed[0] == '{' {
+		var one tiingoQuote
+		if err := dec.Decode(&one); err != nil {
+			return Quote{}, fmt.Errorf("%w: tiingo: not a JSON snapshot", ErrBadResponse)
+		}
+		rows = []tiingoQuote{one}
+	} else if err := dec.Decode(&rows); err != nil {
+		return Quote{}, fmt.Errorf("%w: tiingo: not a JSON snapshot", ErrBadResponse)
+	}
+	if dec.More() {
+		return Quote{}, fmt.Errorf("%w: tiingo: trailing data after the snapshot", ErrBadResponse)
+	}
+	var found *tiingoQuote
+	for i := range rows {
+		if strings.EqualFold(rows[i].Ticker, sourceTicker(symbol)) {
+			if found != nil {
+				return Quote{}, fmt.Errorf("%w: tiingo lists %s twice", ErrBadResponse, symbol)
+			}
+			found = &rows[i]
+		}
+	}
+	if found == nil {
+		return Quote{}, fmt.Errorf("%w: tiingo has no current price for %s", ErrNoData, symbol)
+	}
+	if found.TngoLast == nil {
+		return Quote{}, fmt.Errorf("%w: tiingo has published no current price for %s yet", ErrNoData, symbol)
+	}
+	d, err := parseNumber("tngoLast", found.TngoLast.String())
+	if err != nil {
+		return Quote{}, err
+	}
+	if !d.IsPositive() {
+		return Quote{}, fmt.Errorf("%w: tiingo: tngoLast for %s is zero", ErrBadResponse, symbol)
+	}
+	p, err := toPrice("tngoLast", d, decimal.NewFromInt(1))
+	if err != nil {
+		return Quote{}, err
+	}
+	at, err := time.Parse(time.RFC3339Nano, found.Timestamp)
+	if err != nil {
+		return Quote{}, fmt.Errorf("%w: tiingo: timestamp %q for %s is not a time", ErrBadResponse, found.Timestamp, symbol)
+	}
+	return Quote{Symbol: symbol, Price: p, At: at}, nil
 }

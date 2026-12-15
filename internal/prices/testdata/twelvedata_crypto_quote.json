@@ -1,0 +1,17 @@
+{
+  "symbol": "BTC/USD",
+  "name": "Bitcoin US Dollar",
+  "exchange": "Coinbase Pro",
+  "datetime": "2031-01-04 20:54:00",
+  "timestamp": 1925326440,
+  "last_quote_at": 1925326440,
+  "open": "51205.50000",
+  "high": "51220.00000",
+  "low": "51200.00000",
+  "close": "51210.10000",
+  "volume": "0",
+  "previous_close": "51000.00000",
+  "change": "210.10000",
+  "percent_change": "0.41196",
+  "is_market_open": true
+}

@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/fill"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -23,8 +24,13 @@ const divPlaces = 12
 type Config struct {
 	// Strategy is a strategy file that has passed rules.Validate.
 	Strategy *config.Strategy
-	// Bars are each stock's daily bars, oldest first, keyed by symbol.
+	// Bars are each stock's daily bars, oldest first, keyed by symbol. A
+	// coin's daily bars are by UTC day, every day of the week.
 	Bars map[string][]prices.Bar
+	// Intraday are coins' intraday bars, oldest first, keyed by symbol. A
+	// strategy whose stocks are all coins with intraday bars is replayed at
+	// its runs: times of day instead of daily closes (see runIntraday).
+	Intraday map[string][]prices.IntradayBar
 	// Capital, when above zero, is every strategy's starting capital in place
 	// of its own capital in the strategy file. Zero gives each strategy its
 	// own.
@@ -55,8 +61,12 @@ type Trade struct {
 	Quantity money.Quantity
 	Price    money.Price
 	Value    money.Money
-	// Profit is the sale's value less the average cost of the shares sold.
-	// It is zero for a buy.
+	// Fee is what a coin's fill was charged under the fee table (package
+	// coins); zero for a stock.
+	Fee money.Money
+	// Profit is the sale's value, less its fee, less the average cost of
+	// the shares sold (a buy's fee is part of its cost). It is zero for a
+	// buy.
 	Profit money.Money
 	// Why is the rule's reason for the order, then the fill's reason.
 	Why string
@@ -82,7 +92,12 @@ type Result struct {
 	Unfilled, BlockedCash, BlockedHoldings int
 	NoSizing                               int
 	HeldAtEnd                              int
-	Trades                                 []Trade
+	// Fees is every fee charged, from the fee table, for coins.
+	Fees   money.Money
+	Trades []Trade
+	// Runs, for a replay at a strategy's run times, is how many runs were
+	// replayed; zero for a replay on daily closes.
+	Runs int
 }
 
 // Report is a back-test of every strategy in a strategy file.
@@ -178,9 +193,98 @@ type sim struct {
 	res     *Result
 
 	peak, sumValue money.Money
+	// fills are the strategy's own fills so far, for a coin fee's tier
+	// (its trailing 30-day volume).
+	fills []filled
+}
+
+// filled is one fill's time and value.
+type filled struct {
+	at    time.Time
+	value money.Money
+}
+
+// policyFor is the quantity rule for sym: a coin's own increment, or the
+// fractional-shares setting for a stock.
+func (s *sim) policyFor(sym string) money.QuantityPolicy {
+	if coins.IsSymbol(sym) {
+		return coins.Policy(sym, true)
+	}
+	return s.policy
+}
+
+// volume is the strategy's own traded value in the 30 days before at.
+func (s *sim) volume(at time.Time) money.Money {
+	var v money.Money
+	since := at.AddDate(0, 0, -30)
+	for _, f := range s.fills {
+		if !f.at.Before(since) && f.at.Before(at) {
+			v = v.Add(f.value)
+		}
+	}
+	return v
+}
+
+// fee is what a fill of value in sym at at is charged: the fee table's
+// rate for the strategy's fee model, at the tier of its trailing volume.
+// A stock pays none.
+func (s *sim) fee(sym string, value money.Money, at time.Time) (money.Money, string, error) {
+	if !coins.IsSymbol(sym) {
+		return money.Money{}, "", nil
+	}
+	return coins.Fee(s.def.CryptoFees, value, s.volume(at))
 }
 
 func runStrategy(cfg Config, def config.StrategyDef) (*Result, error) {
+	if intraday, err := isIntraday(cfg, def); err != nil {
+		return nil, err
+	} else if intraday {
+		return runIntraday(cfg, def)
+	}
+	s, err := newSim(cfg, def)
+	if err != nil {
+		return nil, err
+	}
+	var dates []int
+	for _, sym := range s.symbols {
+		bars, ok := cfg.Bars[sym]
+		if !ok || len(bars) == 0 {
+			return nil, fmt.Errorf("%w: no bars for %s", ErrConfig, sym)
+		}
+		if err := s.addSeries(sym, bars); err != nil {
+			return nil, err
+		}
+		for _, b := range bars {
+			dates = append(dates, dayKey(b.Date))
+		}
+	}
+	slices.Sort(dates)
+	dates = slices.Compact(dates)
+
+	from, to := 0, 99991231
+	if !cfg.From.IsZero() {
+		from = dayKey(cfg.From)
+	}
+	if !cfg.To.IsZero() {
+		to = dayKey(cfg.To)
+	}
+	for _, d := range dates {
+		if d < from || d > to {
+			continue
+		}
+		if err := s.day(d); err != nil {
+			return nil, err
+		}
+	}
+	if s.res.Days == 0 {
+		return nil, fmt.Errorf("%w: no trading dates in the range", ErrConfig)
+	}
+	s.finish()
+	return s.res, nil
+}
+
+// newSim sets up one strategy's replay, with no bars yet.
+func newSim(cfg Config, def config.StrategyDef) (*sim, error) {
 	sr, err := rules.ParseSet(def)
 	if err != nil {
 		return nil, err
@@ -210,51 +314,25 @@ func runStrategy(cfg Config, def config.StrategyDef) (*Result, error) {
 		res:     &Result{Name: def.Name, Capital: capital},
 	}
 	s.symbols = slices.Compact(s.symbols)
+	return s, nil
+}
 
-	var dates []int
-	for _, sym := range s.symbols {
-		bars, ok := cfg.Bars[sym]
-		if !ok || len(bars) == 0 {
-			return nil, fmt.Errorf("%w: no bars for %s", ErrConfig, sym)
+// addSeries checks sym's daily bars and adds them to the replay.
+func (s *sim) addSeries(sym string, bars []prices.Bar) error {
+	se := &series{bars: bars, at: map[int]int{}}
+	for i, b := range bars {
+		k := dayKey(b.Date)
+		if i > 0 && k <= dayKey(bars[i-1].Date) {
+			return fmt.Errorf("%w: %s bars are not in date order at %s", ErrConfig, sym, b.DateString())
 		}
-		se := &series{bars: bars, at: map[int]int{}}
-		for i, b := range bars {
-			k := dayKey(b.Date)
-			if i > 0 && k <= dayKey(bars[i-1].Date) {
-				return nil, fmt.Errorf("%w: %s bars are not in date order at %s", ErrConfig, sym, b.DateString())
-			}
-			if err := b.Check(); err != nil {
-				return nil, fmt.Errorf("%w: %w", ErrConfig, err)
-			}
-			se.at[k] = i
-			se.rules = append(se.rules, rules.Bar{Date: b.Date, High: b.High, Low: b.Low, Close: b.Close})
-			dates = append(dates, k)
+		if err := b.Check(); err != nil {
+			return fmt.Errorf("%w: %w", ErrConfig, err)
 		}
-		s.series[sym] = se
+		se.at[k] = i
+		se.rules = append(se.rules, rules.Bar{Date: b.Date, High: b.High, Low: b.Low, Close: b.Close})
 	}
-	slices.Sort(dates)
-	dates = slices.Compact(dates)
-
-	from, to := 0, 99991231
-	if !cfg.From.IsZero() {
-		from = dayKey(cfg.From)
-	}
-	if !cfg.To.IsZero() {
-		to = dayKey(cfg.To)
-	}
-	for _, d := range dates {
-		if d < from || d > to {
-			continue
-		}
-		if err := s.day(d); err != nil {
-			return nil, err
-		}
-	}
-	if s.res.Days == 0 {
-		return nil, fmt.Errorf("%w: no trading dates in the range", ErrConfig)
-	}
-	s.finish()
-	return s.res, nil
+	s.series[sym] = se
+	return nil
 }
 
 // barOn returns sym's bar on date d.
@@ -319,7 +397,9 @@ func (s *sim) work(d int) error {
 	}
 	for _, sym := range s.symbols {
 		p, ok := s.held[sym]
-		if !ok || p.stop == nil {
+		if !ok || p.stop == nil || coins.IsSymbol(sym) {
+			// A coin has no resting stop: its stop rules are checked at
+			// each close, and a stop sell goes at the next open.
 			continue
 		}
 		b, _, ok := s.barOn(sym, d)
@@ -350,6 +430,12 @@ func (s *sim) work(d int) error {
 
 // apply works one order against a bar and books the fill.
 func (s *sim) apply(o order, b prices.Bar) error {
+	return s.applyAt(o, fill.Day{Open: b.Open, High: b.High, Low: b.Low}, b.Date, b.DateString())
+}
+
+// applyAt works one order against day's prices and books the fill as made
+// at at; where names it in errors.
+func (s *sim) applyAt(o order, day fill.Day, at time.Time, where string) error {
 	p := s.held[o.symbol]
 	if o.kind != fill.BuyLimit {
 		if p == nil {
@@ -359,10 +445,9 @@ func (s *sim) apply(o order, b prices.Bar) error {
 			o.qty = p.qty
 		}
 	}
-	f, ok, err := fill.Apply(fill.Order{Kind: o.kind, Quantity: o.qty, Price: o.limit},
-		fill.Day{Open: b.Open, High: b.High, Low: b.Low}, s.policy)
+	f, ok, err := fill.Apply(fill.Order{Kind: o.kind, Quantity: o.qty, Price: o.limit}, day, s.policyFor(o.symbol))
 	if err != nil {
-		return fmt.Errorf("%s on %s: %w", o.symbol, b.DateString(), err)
+		return fmt.Errorf("%s on %s: %w", o.symbol, where, err)
 	}
 	if !ok {
 		if o.kind == fill.BuyLimit {
@@ -370,19 +455,31 @@ func (s *sim) apply(o order, b prices.Bar) error {
 		}
 		return nil
 	}
-	t := Trade{Date: b.Date, Symbol: o.symbol, Quantity: f.Quantity, Price: f.Price, Value: f.Value,
+	fee, feeWhy, err := s.fee(o.symbol, f.Value, at)
+	if err != nil {
+		return fmt.Errorf("%s on %s: %w", o.symbol, where, err)
+	}
+	t := Trade{Date: at, Symbol: o.symbol, Quantity: f.Quantity, Price: f.Price, Value: f.Value, Fee: fee,
 		Why: o.why + "; " + f.Reason}
+	if feeWhy != "" {
+		t.Why += "; " + feeWhy
+	}
+	s.fills = append(s.fills, filled{at: at, value: f.Value})
+	s.res.Fees = s.res.Fees.Add(fee)
 	if o.kind == fill.BuyLimit {
-		if f.Value.Cmp(s.cash) > 0 {
-			return fmt.Errorf("%s on %s: a buy of %s is more than the cash of %s", o.symbol, b.DateString(), f.Value, s.cash)
+		if f.Value.Add(fee).Cmp(s.cash) > 0 {
+			// The fee's tier can rise between the order and its fill, as
+			// old volume leaves the 30 days.
+			s.res.BlockedCash++
+			return nil
 		}
-		s.cash = s.cash.Sub(f.Value)
+		s.cash = s.cash.Sub(f.Value).Sub(fee)
 		if p == nil {
-			p = &position{opened: b.Date}
+			p = &position{opened: at}
 			s.held[o.symbol] = p
 		}
 		p.qty = p.qty.Add(f.Quantity)
-		p.basis = p.basis.Add(f.Value)
+		p.basis = p.basis.Add(f.Value).Add(fee)
 		t.Side = Bought
 		s.res.Buys++
 		s.res.BoughtValue = s.res.BoughtValue.Add(f.Value)
@@ -395,7 +492,7 @@ func (s *sim) apply(o order, b prices.Bar) error {
 		if err != nil {
 			return err
 		}
-		s.cash = s.cash.Add(f.Value)
+		s.cash = s.cash.Add(f.Value).Sub(fee)
 		if left.IsZero() {
 			delete(s.held, o.symbol)
 		} else {
@@ -403,7 +500,7 @@ func (s *sim) apply(o order, b prices.Bar) error {
 			p.basis = p.basis.Sub(basis)
 		}
 		t.Side = Sold
-		t.Profit = f.Value.Sub(basis)
+		t.Profit = f.Value.Sub(fee).Sub(basis)
 		s.res.Sells++
 		if o.stop {
 			s.res.StopSells++
@@ -419,7 +516,11 @@ func (s *sim) apply(o order, b prices.Bar) error {
 
 // value books the day's value: cash plus each holding at its latest close.
 func (s *sim) value(d int) {
-	v := s.holdingsValue(d).Add(s.cash)
+	s.book(s.holdingsValue(d).Add(s.cash))
+}
+
+// book books one day's value v.
+func (s *sim) book(v money.Money) {
 	s.sumValue = s.sumValue.Add(v)
 	if v.Cmp(s.peak) > 0 {
 		s.peak = v
@@ -487,7 +588,7 @@ func (s *sim) decide(d int) error {
 			s.pending = append(s.pending, order{symbol: sym, kind: fill.SellAtOpen, qty: s.held[sym].qty,
 				stop: v.Action == rules.ActionStopSell, why: v.Reason})
 		case rules.ActionTrim:
-			half, err := s.policy.Round(s.held[sym].qty.Decimal().DivRound(decimal.NewFromInt(2), divPlaces))
+			half, err := s.policyFor(sym).Round(s.held[sym].qty.Decimal().DivRound(decimal.NewFromInt(2), divPlaces))
 			if err != nil {
 				return err
 			}
@@ -498,13 +599,23 @@ func (s *sim) decide(d int) error {
 			buys = append(buys, v)
 		}
 	}
-	return s.placeBuys(d, buys, inputs)
+	return s.placeBuys(buys, inputs, func(sym string) money.Price {
+		b, _, _ := s.barOn(sym, d)
+		return b.Close
+	}, s.anyBar(d).Date, fill.BuyLimit, nil)
 }
 
 // placeBuys sizes each buy and admits it if the cash and the holdings limit
 // allow, in symbol order.
-func (s *sim) placeBuys(d int, buys []rules.Verdict, inputs []rules.Input) error {
+func (s *sim) placeBuys(buys []rules.Verdict, inputs []rules.Input, price func(string) money.Price, at time.Time,
+	kind fill.Kind, sent []order) error {
+	// Buys already made and not yet worked hold their cash too.
 	promised := money.Money{}
+	for _, o := range slices.Concat(s.pending, sent) {
+		if o.kind == fill.BuyLimit {
+			promised = promised.Add(o.limit.Mul(o.qty))
+		}
+	}
 	count := len(s.held)
 	for _, v := range buys {
 		sym := v.Symbol
@@ -512,8 +623,7 @@ func (s *sim) placeBuys(d int, buys []rules.Verdict, inputs []rules.Input) error
 			s.res.NoSizing++
 			continue
 		}
-		b, _, _ := s.barOn(sym, d)
-		limit, err := money.RoundPrice(b.Close.Decimal().Mul(decimal.NewFromInt(1).Add(s.margin)))
+		limit, err := roundFor(sym, price(sym).Decimal().Mul(decimal.NewFromInt(1).Add(s.margin)))
 		if err != nil {
 			return err
 		}
@@ -522,7 +632,7 @@ func (s *sim) placeBuys(d int, buys []rules.Verdict, inputs []rules.Input) error
 			return err
 		}
 		size, err := s.rules.Sizing.Size(rules.SizeInput{Symbol: sym, Price: limit, Stop: stop,
-			Capital: s.res.Capital, Policy: s.policy})
+			Capital: s.res.Capital, Policy: s.policyFor(sym)})
 		if err != nil {
 			return err
 		}
@@ -535,6 +645,11 @@ func (s *sim) placeBuys(d int, buys []rules.Verdict, inputs []rules.Input) error
 			continue
 		}
 		cost := limit.Mul(size.Quantity)
+		fee, _, err := s.fee(sym, cost, at)
+		if err != nil {
+			return err
+		}
+		cost = cost.Add(fee)
 		if promised.Add(cost).Cmp(s.cash) > 0 {
 			s.res.BlockedCash++
 			continue
@@ -543,7 +658,7 @@ func (s *sim) placeBuys(d int, buys []rules.Verdict, inputs []rules.Input) error
 		if !held {
 			count++
 		}
-		s.pending = append(s.pending, order{symbol: sym, kind: fill.BuyLimit, qty: size.Quantity, limit: limit,
+		s.pending = append(s.pending, order{symbol: sym, kind: kind, qty: size.Quantity, limit: limit,
 			why: v.Reason + "; " + size.Reason})
 	}
 	return nil
@@ -558,4 +673,13 @@ func (s *sim) finish() {
 	r.AverageValue = money.FromDecimal(ratio(s.sumValue.Decimal(), decimal.NewFromInt(int64(r.Days))))
 	traded := r.BoughtValue.Add(r.SoldValue).Decimal().DivRound(decimal.NewFromInt(2), divPlaces)
 	r.Turnover = ratio(traded, r.AverageValue.Decimal())
+}
+
+// roundFor rounds a limit price for sym: to a coin's own price increment,
+// or to the cent for a stock.
+func roundFor(sym string, d decimal.Decimal) (money.Price, error) {
+	if coins.IsSymbol(sym) {
+		return coins.RoundPrice(sym, d)
+	}
+	return money.RoundPrice(d)
 }

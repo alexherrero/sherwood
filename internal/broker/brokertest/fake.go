@@ -23,6 +23,10 @@ const (
 	OpenOrders Method = "open_orders"
 	Holdings   Method = "holdings"
 	Account    Method = "account"
+	// The crypto calls.
+	PlaceCrypto  Method = "place_crypto"
+	CancelCrypto Method = "cancel_crypto"
+	LookupCrypto Method = "lookup_crypto"
 )
 
 // Call is one call the fake received.
@@ -147,10 +151,30 @@ func (f *Fake) next(c Call) (answer, bool) {
 // Place records the order and answers from the script, or accepts a
 // well-formed order and refuses a malformed one.
 func (f *Fake) Place(_ context.Context, o broker.Order) (broker.Report, error) {
-	if a, ok := f.next(Call{Method: Place, Order: o, Ref: o.Ref}); ok {
+	return f.place(Place, o, o.Check)
+}
+
+// PlaceCrypto records a coin's order and answers from the script, or
+// accepts one Order.CheckCrypto finds well formed and refuses any other.
+func (f *Fake) PlaceCrypto(_ context.Context, o broker.Order) (broker.Report, error) {
+	return f.place(PlaceCrypto, o, o.CheckCrypto)
+}
+
+// CancelCrypto is Cancel for a coin's order, recorded as its own call.
+func (f *Fake) CancelCrypto(_ context.Context, ref string) (broker.Report, error) {
+	return f.cancel(CancelCrypto, ref)
+}
+
+// LookupCrypto is Lookup for a coin's order, recorded as its own call.
+func (f *Fake) LookupCrypto(_ context.Context, ref string) (broker.Report, error) {
+	return f.lookup(LookupCrypto, ref)
+}
+
+func (f *Fake) place(m Method, o broker.Order, check func() error) (broker.Report, error) {
+	if a, ok := f.next(Call{Method: m, Order: o, Ref: o.Ref}); ok {
 		return a.report, a.err
 	}
-	if err := o.Check(); err != nil {
+	if err := check(); err != nil {
 		return broker.Report{Ref: o.Ref, Status: broker.StatusRejected, Detail: err.Error()}, nil
 	}
 	f.mu.Lock()
@@ -166,7 +190,11 @@ func (f *Fake) Place(_ context.Context, o broker.Order) (broker.Report, error) {
 
 // Cancel records the call and answers from the script, or cancels.
 func (f *Fake) Cancel(_ context.Context, ref string) (broker.Report, error) {
-	if a, ok := f.next(Call{Method: Cancel, Ref: ref}); ok {
+	return f.cancel(Cancel, ref)
+}
+
+func (f *Fake) cancel(m Method, ref string) (broker.Report, error) {
+	if a, ok := f.next(Call{Method: m, Ref: ref}); ok {
 		return a.report, a.err
 	}
 	f.mu.Lock()
@@ -188,7 +216,11 @@ func (f *Fake) Cancel(_ context.Context, ref string) (broker.Report, error) {
 // Lookup records the call and answers from the script, or reports the order
 // accepted (a tracking fake reports its book).
 func (f *Fake) Lookup(_ context.Context, ref string) (broker.Report, error) {
-	if a, ok := f.next(Call{Method: Lookup, Ref: ref}); ok {
+	return f.lookup(Lookup, ref)
+}
+
+func (f *Fake) lookup(m Method, ref string) (broker.Report, error) {
+	if a, ok := f.next(Call{Method: m, Ref: ref}); ok {
 		return a.report, a.err
 	}
 	f.mu.Lock()

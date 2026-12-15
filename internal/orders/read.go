@@ -15,7 +15,7 @@ import (
 )
 
 const orderColumns = `id, idempotency_key, strategy, symbol, trading_date, side, kind, order_type,
-	quantity, price, state, reason, risk_verdict, strategy_hash, created_at, updated_at`
+	quantity, price, state, reason, risk_verdict, strategy_hash, created_at, updated_at, send_at`
 
 // Get reads one order by id, or ErrNotFound.
 func Get(ctx context.Context, q Querier, id int64) (Order, error) {
@@ -39,6 +39,30 @@ func ByKey(ctx context.Context, q Querier, key string) (Order, error) {
 func ForDate(ctx context.Context, q Querier, date time.Time) ([]Order, error) {
 	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE trading_date = ? ORDER BY id`,
 		clock.DateOf(date).Format(clock.DateLayout))
+}
+
+// SentAt lists strategy's orders that go out at the run at, oldest first.
+func SentAt(ctx context.Context, q Querier, strategy string, at time.Time) ([]Order, error) {
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE strategy = ? AND send_at = ? ORDER BY id`,
+		strategy, store.FormatTime(at))
+}
+
+// ScheduledThrough lists strategy's orders that go out at one of its runs
+// up to and including through, in any of the given states, oldest first.
+func ScheduledThrough(ctx context.Context, q Querier, strategy string, through time.Time, states ...State) ([]Order, error) {
+	args := []any{strategy, store.FormatTime(through)}
+	for _, st := range states {
+		if !st.Valid() {
+			return nil, fmt.Errorf("%w: unknown state %q", ErrInvalid, st)
+		}
+		args = append(args, string(st))
+	}
+	if len(states) == 0 {
+		return nil, nil
+	}
+	marks := strings.Repeat(", ?", len(states))[2:]
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE strategy = ? AND send_at IS NOT NULL AND send_at <= ?
+		AND state IN (`+marks+`) ORDER BY id`, args...)
 }
 
 // RecentFor lists strategy's newest n orders, newest first.
@@ -90,11 +114,11 @@ func scanOrder(r scanner) (Order, error) {
 	var (
 		o                         Order
 		date, side, kind, typ, st string
-		price, verdict            sql.NullString
+		price, verdict, sendAt    sql.NullString
 		created, updated          string
 	)
 	err := r.Scan(&o.ID, &o.Key, &o.Strategy, &o.Symbol, &date, &side, &kind, &typ,
-		&o.Quantity, &price, &st, &o.Reason, &verdict, &o.StrategyHash, &created, &updated)
+		&o.Quantity, &price, &st, &o.Reason, &verdict, &o.StrategyHash, &created, &updated, &sendAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Order{}, err
 	}
@@ -118,6 +142,13 @@ func scanOrder(r scanner) (Order, error) {
 	}
 	if o.Updated, err = store.ParseTime(updated); err != nil {
 		return Order{}, fmt.Errorf("orders: reading order %d: %w", o.ID, err)
+	}
+	if sendAt.Valid {
+		at, err := store.ParseTime(sendAt.String)
+		if err != nil {
+			return Order{}, fmt.Errorf("orders: reading order %d: %w", o.ID, err)
+		}
+		o.SendAt = &at
 	}
 	return o, nil
 }
@@ -154,7 +185,7 @@ func History(ctx context.Context, q Querier, id int64) ([]Event, error) {
 
 // Fills lists an order's fills, oldest first.
 func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
-	rows, err := q.QueryContext(ctx, `SELECT id, order_id, trading_date, quantity, price, value, reason, filled_at, cost
+	rows, err := q.QueryContext(ctx, `SELECT id, order_id, trading_date, quantity, price, value, reason, filled_at, cost, fee
 		FROM fills WHERE order_id = ? ORDER BY id`, id)
 	if err != nil {
 		return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
@@ -166,8 +197,9 @@ func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
 			f        Fill
 			date, at string
 			cost     sql.NullString
+			fee      sql.NullString
 		)
-		if err := rows.Scan(&f.ID, &f.OrderID, &date, &f.Quantity, &f.Price, &f.Value, &f.Reason, &at, &cost); err != nil {
+		if err := rows.Scan(&f.ID, &f.OrderID, &date, &f.Quantity, &f.Price, &f.Value, &f.Reason, &at, &cost, &fee); err != nil {
 			return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
 		}
 		if f.Date, err = parseDate(date); err != nil {
@@ -183,6 +215,13 @@ func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
 			}
 			f.Cost = &c
 		}
+		if fee.Valid {
+			c, err := money.ParseMoney(fee.String)
+			if err != nil {
+				return nil, fmt.Errorf("orders: reading order %d's fills: %w", id, err)
+			}
+			f.Fee = &c
+		}
 		out = append(out, f)
 	}
 	if err := rows.Err(); err != nil {
@@ -194,4 +233,29 @@ func Fills(ctx context.Context, q Querier, id int64) ([]Fill, error) {
 // parseDate reads a stored trading date as midnight Eastern.
 func parseDate(s string) (time.Time, error) {
 	return time.ParseInLocation(clock.DateLayout, s, clock.Eastern)
+}
+
+// CryptoVolume is the value of strategy's coin fills from 30 days before at
+// up to at: its trailing 30-day volume, which sets its tier in the crypto
+// fee table (coins.Fee).
+func CryptoVolume(ctx context.Context, q Querier, strategy string, at time.Time) (money.Money, error) {
+	rows, err := q.QueryContext(ctx, `SELECT f.value FROM fills AS f JOIN orders AS o ON o.id = f.order_id
+		WHERE o.strategy = ? AND o.symbol GLOB 'CRYPTO:*' AND f.filled_at >= ? AND f.filled_at < ?`,
+		strategy, store.FormatTime(at.AddDate(0, 0, -30)), store.FormatTime(at))
+	if err != nil {
+		return money.Money{}, fmt.Errorf("orders: reading %s's crypto volume: %w", strategy, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var total money.Money
+	for rows.Next() {
+		var v money.Money
+		if err := rows.Scan(&v); err != nil {
+			return money.Money{}, fmt.Errorf("orders: reading %s's crypto volume: %w", strategy, err)
+		}
+		total = total.Add(v)
+	}
+	if err := rows.Err(); err != nil {
+		return money.Money{}, fmt.Errorf("orders: reading %s's crypto volume: %w", strategy, err)
+	}
+	return total, nil
 }

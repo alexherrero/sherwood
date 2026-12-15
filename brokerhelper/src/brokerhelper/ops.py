@@ -5,11 +5,13 @@ Each operation takes the request's ``args`` object and returns the reply's
 exactly once per request: the helper never retries one, whatever goes wrong.
 
 The helper offers ``ping``; the reads ``holdings``, ``cash``, ``account``,
-``lookup`` and ``open_orders``; and the two calls that change something at the
-broker, ``place`` and ``cancel``. A test holds the list to exactly these
-eight. Every order the Go side sends here has already passed its risk check;
-the helper checks only that the request is well formed, and sends each order
-or cancellation to the broker exactly once. A failure is answered with its
+``lookup``, ``open_orders`` and ``crypto_lookup``; and the calls that change
+something at the broker, ``place`` and ``cancel`` for stocks and
+``crypto_place`` and ``crypto_cancel`` for coins. A test holds the list to
+exactly these eleven. Every order the Go side sends here has already passed
+its risk check; the helper checks only that the request is well formed (and,
+for a coin, that it fits the broker's currency pair), and sends each order or
+cancellation to the broker exactly once. A failure is answered with its
 code and never retried: the Go side treats every error as a broker error and
 halts trading.
 
@@ -26,7 +28,7 @@ import re
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator
 from zoneinfo import ZoneInfo
@@ -299,11 +301,27 @@ def _the_account(records: Any, account_number: str) -> dict[str, Any]:
 #   sell when the price reaches the stop.
 # - sell_at_open: a market sell, good for the day; sent before the open, it
 #   is filled at the open.
+# - limit_sell: a limit sell, good for the day: a scheduled strategy's trim
+#   or exit, sent at one of its runs.
 ORDER_TYPES: dict[str, tuple[str, str, str, str, str | None]] = {
     "day_limit_buy": ("buy", "limit", "immediate", "gfd", "price"),
     "stop": ("sell", "market", "stop", "gtc", "stop_price"),
     "sell_at_open": ("sell", "market", "immediate", "gfd", None),
+    "limit_sell": ("sell", "limit", "immediate", "gfd", "price"),
 }
+
+# The order types that may be sent for extended hours: outside the regular
+# session the broker takes limit orders only.
+EXTENDED_TYPES = ("day_limit_buy", "limit_sell")
+
+# How the pinned client library (robin-stocks 3.4.0, robinhood/orders.py,
+# order()) names the sessions an order may work in: its market_hours field
+# takes "regular_hours", "extended_hours" or "all_day_hours", with the
+# extended_hours flag beside it. An order sent outside the regular session
+# goes to the 24 Hour Market ("all_day_hours"), which covers the
+# pre-market, after-hours and overnight sessions.
+REGULAR_HOURS = "regular_hours"
+ALL_DAY_HOURS = "all_day_hours"
 
 # The broker's order states, and the status sherwood's adapter knows each by.
 # A state not listed here is a malformed reply: the helper will not guess.
@@ -391,11 +409,12 @@ def _detail(record: dict[str, Any], status: str) -> str:
     return ""
 
 
-def _report(record: Any, ref: str | None) -> dict[str, Any]:
+def _report(record: Any, ref: str | None, states: dict[str, str] = STATES) -> dict[str, Any]:
     """The adapter's view of one broker order record.
 
     ``ref`` is sherwood's key when the caller knows it; an order found only in
-    the broker's list carries just its client reference.
+    the broker's list carries just its client reference. ``states`` is the
+    state table for the kind of order (stock or crypto).
     """
     if not isinstance(record, dict):
         raise BadReply("an order is not an object")
@@ -406,9 +425,9 @@ def _report(record: Any, ref: str | None) -> dict[str, Any]:
     if reference is not None and not isinstance(reference, str):
         raise BadReply("ref_id is not a string")
     state = _string(record, "state")
-    if state not in STATES:
+    if state not in states:
         raise BadReply("state is not one the helper knows")
-    status = STATES[state]
+    status = states[state]
     filled = _decimal(record, "cumulative_quantity")
     if filled < 0:
         raise BadReply("cumulative_quantity is negative")
@@ -459,8 +478,11 @@ def place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
          "type": "day_limit_buy", "quantity": "10", "price": "12.34"}
 
     ``type`` is ``day_limit_buy`` (a buy; ``price`` is its limit), ``stop`` (a
-    sell; ``price`` is its stop) or ``sell_at_open`` (a sell; no ``price``).
-    Quantity and price are decimal strings.
+    sell; ``price`` is its stop), ``sell_at_open`` (a sell; no ``price``) or
+    ``limit_sell`` (a sell; ``price`` is its limit). Quantity and price are
+    decimal strings. ``extended_hours``, optional and only ``true`` for a
+    ``day_limit_buy`` or ``limit_sell``, sends the order to the 24 Hour
+    Market, for an order sent outside the regular session.
 
     The broker's client reference is ``client_ref(ref)``, so a second send of
     the same key carries the same reference as the first.
@@ -475,15 +497,20 @@ def place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
     an error with its code; a failure after the order went out leaves its
     outcome unknown, and reconciliation's ``lookup`` settles it.
     """
-    _only("place", args, ("ref", "symbol", "side", "type", "quantity"), ("price",))
+    _only("place", args, ("ref", "symbol", "side", "type", "quantity"), ("price", "extended_hours"))
     ref = _ref_arg("place", args)
     symbol = args["symbol"]
     if not isinstance(symbol, str) or not _SYMBOL.match(symbol):
         raise _bad("place: symbol must be an upper-case ticker symbol")
     kind = args["type"]
     if kind not in ORDER_TYPES:
-        raise _bad("place: type must be day_limit_buy, stop or sell_at_open")
+        raise _bad("place: type must be day_limit_buy, stop, sell_at_open or limit_sell")
     side, broker_type, trigger, time_in_force, price_field = ORDER_TYPES[kind]
+    extended = args.get("extended_hours", False)
+    if extended is not True and extended is not False:
+        raise _bad("place: extended_hours must be true or false")
+    if extended and kind not in EXTENDED_TYPES:
+        raise _bad(f"place: a {kind} cannot be sent for extended hours, which take limit orders only")
     if args["side"] != side:
         raise _bad(f"place: a {kind} must be a {side}")
     quantity = _amount_arg("place", args, "quantity")
@@ -522,8 +549,8 @@ def place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
             "type": broker_type,
             "trigger": trigger,
             "time_in_force": time_in_force,
-            "market_hours": "regular_hours",
-            "extended_hours": False,
+            "market_hours": ALL_DAY_HOURS if extended else REGULAR_HOURS,
+            "extended_hours": extended,
             "ref_id": reference,
             "order_form_version": 4,
         }
@@ -619,6 +646,230 @@ def open_orders(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
     return {"as_of": _timestamp(as_of), "orders": reports}
 
 
+# --- Crypto orders --------------------------------------------------------------
+#
+# A coin is traded through the broker's crypto API ("nummus"), with the routes
+# and the order payload of the pinned client library (robin-stocks 3.4.0,
+# robinhood/orders.py order_crypto(), cancel_crypto_order(),
+# get_all_crypto_orders(); robinhood/crypto.py load_crypto_profile() and
+# get_crypto_info()). The helper sends only limit orders, which the library
+# sends good until cancelled; sherwood cancels a working order itself.
+
+# The order types a coin may be sent as, with the side each must have.
+CRYPTO_ORDER_TYPES = {"day_limit_buy": "buy", "limit_sell": "sell"}
+
+# How order_crypto() puts a limit order: type "limit", time in force "gtc".
+CRYPTO_BROKER_TYPE = "limit"
+CRYPTO_TIME_IN_FORCE = "gtc"
+
+# The quote currency every coin is priced in, and the tradability a currency
+# pair must have to take an order.
+QUOTE_CURRENCY = "USD"
+TRADABLE = "tradable"
+
+# The crypto order states: the stock table's, plus "canceled", the spelling
+# the crypto API uses (the library's order_crypto() docstring lists queued,
+# confirmed, filled, failed and canceled).
+CRYPTO_STATES = dict(STATES, canceled="cancelled")
+
+# A coin's code, as the broker's currency pairs name it (asset_currency.code).
+_COIN = re.compile(r"^[A-Z][A-Z0-9]{0,15}$")
+
+
+def _crypto_account_id(records: Any) -> str:
+    """The id of the one crypto account, as order_crypto() sends it."""
+    if not isinstance(records, list) or len(records) != 1 or not isinstance(records[0], dict):
+        raise BadReply("the broker does not list exactly one crypto account")
+    return _string(records[0], "id")
+
+
+def _code(currency: Any) -> Any:
+    return currency.get("code") if isinstance(currency, dict) else None
+
+
+def _the_pair(pairs: Any, coin: str) -> dict[str, Any] | None:
+    """The coin's USD currency pair, or None when the broker lists none."""
+    if not isinstance(pairs, list):
+        raise BadReply("the currency pair list is not a list")
+    matches = [
+        p
+        for p in pairs
+        if isinstance(p, dict)
+        and _code(p.get("asset_currency")) == coin
+        and _code(p.get("quote_currency")) == QUOTE_CURRENCY
+    ]
+    if len(matches) > 1:
+        raise BadReply("the broker lists the coin's USD pair more than once")
+    if not matches:
+        return None
+    pair = matches[0]
+    if not _ORDER_ID.match(_string(pair, "id")):
+        raise BadReply("the currency pair's id is not a UUID")
+    return pair
+
+
+def _step(pair: dict[str, Any], key: str) -> Decimal:
+    value = _decimal(pair, key)
+    if value <= 0:
+        raise BadReply(f"{key} is not more than zero")
+    return value
+
+
+def _on_step(value: Decimal, step: Decimal) -> bool:
+    """Whether value is a whole multiple of step, exactly."""
+    with localcontext() as ctx:
+        ctx.prec = 80
+        try:
+            return value % step == 0
+        except InvalidOperation:
+            return False
+
+
+def _crypto_report(record: Any, ref: str, reference: str, account_id: str | None) -> dict[str, Any]:
+    report = _report(record, ref, CRYPTO_STATES)
+    if report["client_ref"] != reference:
+        raise BadReply("the broker answered about an order with another reference")
+    owner = record.get("account_id")
+    if account_id is not None and owner is not None and owner != account_id:
+        raise BadReply("an order belongs to another account")
+    return report
+
+
+def crypto_place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
+    """Send one limit order for a coin to the broker, exactly once.
+
+    Args::
+
+        {"ref": "<idempotency key>", "symbol": "BTC", "side": "buy",
+         "type": "day_limit_buy", "quantity": "0.0005", "price": "43210.5"}
+
+    ``symbol`` is the coin's code (no ``CRYPTO:`` prefix). ``type`` is
+    ``day_limit_buy`` (a buy) or ``limit_sell`` (a sell); ``price`` is the
+    limit, in US dollars. Nothing else is taken: no stop, no market order, no
+    ``extended_hours``.
+
+    The order is looked for by its client reference first: if the broker
+    already holds it, nothing is sent and the answer is its report, so a
+    retried place never sends twice. Otherwise the coin's USD currency pair
+    is read, and the order is answered ``rejected`` with a null ``broker_id``,
+    without sending, when the broker lists no such pair, says it cannot be
+    traded, or the quantity or price is off the pair's increments, below its
+    smallest order or above its largest. Then the order goes out once, as the
+    pinned library's order_crypto() builds it, with ``ref_id`` set to
+    ``client_ref(ref)``.
+
+    Result: an order report, as ``place`` gives.
+    """
+    op = "crypto_place"
+    _only(op, args, ("ref", "symbol", "side", "type", "quantity", "price"))
+    ref = _ref_arg(op, args)
+    coin = args["symbol"]
+    if not isinstance(coin, str) or not _COIN.match(coin):
+        raise _bad(f"{op}: symbol must be an upper-case coin code, such as BTC")
+    kind = args["type"]
+    if kind not in CRYPTO_ORDER_TYPES:
+        raise _bad(f"{op}: type must be day_limit_buy or limit_sell; a coin takes limit orders only")
+    side = CRYPTO_ORDER_TYPES[kind]
+    if args["side"] != side:
+        raise _bad(f"{op}: a {kind} must be a {side}")
+    quantity = _amount_arg(op, args, "quantity")
+    price = _amount_arg(op, args, "price")
+
+    reference = client_ref(ref)
+    session, _ = broker.session()
+    lib = broker.library
+    with _broker_call(op):
+        account_id = _crypto_account_id(lib.crypto_accounts(session))
+        pair = _the_pair(lib.currency_pairs(session), coin)
+        existing = lib.crypto_order_by_ref(session, reference)
+        if existing is not None:
+            report = _crypto_report(existing, ref, reference, account_id)
+            if existing.get("side") != side or (
+                pair is not None and existing.get("currency_pair_id") != pair["id"]
+            ):
+                raise HelperError(
+                    ErrorCode.BAD_REQUEST,
+                    f"{op}: the broker already holds a different order with this ref; nothing sent",
+                )
+            return report
+        if pair is None:
+            return _refused_here(ref, reference, "the broker lists no USD pair for this coin")
+        if pair.get("tradability") != TRADABLE or pair.get("display_only") is True:
+            return _refused_here(ref, reference, "the broker says this coin cannot be traded")
+        if not _on_step(quantity, _step(pair, "min_order_quantity_increment")):
+            return _refused_here(ref, reference, "the quantity is not on the coin's quantity increment")
+        if not _on_step(price, _step(pair, "min_order_price_increment")):
+            return _refused_here(ref, reference, "the price is not on the coin's price increment")
+        if quantity < _step(pair, "min_order_size"):
+            return _refused_here(ref, reference, "the quantity is below the coin's smallest order")
+        if pair.get("max_order_size") is not None and quantity > _step(pair, "max_order_size"):
+            return _refused_here(ref, reference, "the quantity is above the coin's largest order")
+        payload: dict[str, Any] = {
+            "account_id": account_id,
+            "currency_pair_id": pair["id"],
+            "price": decimal_text(price),
+            "quantity": decimal_text(quantity),
+            "ref_id": reference,
+            "side": side,
+            "time_in_force": CRYPTO_TIME_IN_FORCE,
+            "type": CRYPTO_BROKER_TYPE,
+        }
+        record = lib.place_crypto_order(session, payload)
+        return _crypto_report(record, ref, reference, account_id)
+
+
+def _find_crypto(broker: Broker, op: str, session: Session, ref: str) -> tuple[dict[str, Any], str]:
+    reference = client_ref(ref)
+    record = broker.library.crypto_order_by_ref(session, reference)
+    if record is None:
+        raise HelperError(ErrorCode.ORDER_NOT_FOUND, f"{op}: the broker lists no order with this reference")
+    if not isinstance(record, dict) or record.get("ref_id") != reference:
+        raise BadReply("the broker answered about an order with another reference")
+    return record, reference
+
+
+def crypto_lookup(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
+    """Read one crypto order's status by sherwood's key.
+
+    Args: ``{"ref": "<idempotency key>"}``. Result: an order report. An order
+    the broker does not list is the error ``order_not_found``.
+    """
+    _only("crypto_lookup", args, ("ref",))
+    ref = _ref_arg("crypto_lookup", args)
+    session, _ = broker.session()
+    with _broker_call("crypto_lookup"):
+        record, reference = _find_crypto(broker, "crypto_lookup", session, ref)
+        return _crypto_report(record, ref, reference, None)
+
+
+def crypto_cancel(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
+    """Call off one open crypto order by sherwood's key, asking the broker once.
+
+    Args: ``{"ref": "<idempotency key>"}``.
+
+    The order is found by its client reference. The broker is asked to cancel
+    it only while it is open and its record still carries a ``cancel_url``;
+    that request's acceptance is answered as ``cancelled``, with the amount
+    filled before it. Otherwise nothing is sent and the answer is the order's
+    status as the broker gives it.
+    """
+    _only("crypto_cancel", args, ("ref",))
+    ref = _ref_arg("crypto_cancel", args)
+    session, _ = broker.session()
+    with _broker_call("crypto_cancel"):
+        record, reference = _find_crypto(broker, "crypto_cancel", session, ref)
+        report = _crypto_report(record, ref, reference, None)
+        link = _field(record, "cancel_url")
+        if link is not None and not isinstance(link, str):
+            raise BadReply("cancel_url is not a string")
+        if report["status"] not in OPEN_STATUSES or link is None:
+            return report
+        broker.library.cancel_crypto_order(session, report["broker_id"])
+    report["status"] = "cancelled"
+    report["detail"] = ""
+    return report
+
+
 # The operations that need no broker. The serving process adds the broker
 # operations with broker_ops.
 OPS: dict[str, Handler] = {"ping": ping}
@@ -635,6 +886,9 @@ def broker_ops(broker: Broker) -> dict[str, Handler]:
         "cancel": lambda args: cancel(broker, args),
         "lookup": lambda args: lookup(broker, args),
         "open_orders": lambda args: open_orders(broker, args),
+        "crypto_place": lambda args: crypto_place(broker, args),
+        "crypto_cancel": lambda args: crypto_cancel(broker, args),
+        "crypto_lookup": lambda args: crypto_lookup(broker, args),
     }
 
 

@@ -422,3 +422,21 @@ func TestEachStrategyStartsWithItsOwnCapital(t *testing.T) {
 		}
 	}
 }
+
+// A bond ETF trades exactly as a stock: same prices, same sessions, same
+// orders. A strategy holding a stock and a bond ETF with the same made-up
+// path buys and sells each on the same days at the same prices.
+func TestABondETFTradesAsAStock(t *testing.T) {
+	s := strategyFile(t, 20, breakoutStrategy("AAA, BBND", fixedAmount))
+	s.AssetClasses = map[string]config.AssetClass{"BBND": config.ClassBondETF}
+	r := run(t, Config{
+		Strategy: s,
+		Bars:     map[string][]prices.Bar{"AAA": bars(t, "AAA", path...), "BBND": bars(t, "BBND", path...)},
+	})
+	wantTrades(t, r,
+		"2025-03-08 buy AAA 9 at 10.40",
+		"2025-03-08 buy BBND 9 at 10.40",
+		"2025-03-11 sell AAA 9 at 9.95",
+		"2025-03-11 sell BBND 9 at 9.95",
+	)
+}

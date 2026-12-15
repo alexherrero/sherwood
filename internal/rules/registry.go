@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 )
 
@@ -78,6 +79,13 @@ var definitions = []Definition{
 		Summary:  "Sizes each buy so that a fall from its price to its stop loses at most a share of the strategy's capital, rounded down to the share policy.",
 		Settings: sizeByRiskSettings,
 		build:    newSizeByRisk,
+	},
+	{
+		Type:     config.RuleOvernightHold,
+		Kind:     KindSignal,
+		Summary:  "Holds a stock or coin between two of its strategy's runs: buys at the buy_at run when it is not held and sells at the sell_at run when it is, such as a coin bought near the US close and sold before the next US open.",
+		Settings: overnightHoldSettings,
+		build:    newOvernightHold,
 	},
 }
 
@@ -160,6 +168,14 @@ func Validate(s *config.Strategy) error {
 				}
 			case KindStop:
 				hasStop = true
+			case KindSignal:
+				if o, ok := rule.(OvernightHold); ok {
+					for _, at := range []clock.TimeOfDay{o.BuyAt, o.SellAt} {
+						if !slices.Contains(def.Runs, at) {
+							problems = append(problems, fmt.Sprintf("%s: %s is not one of the strategy's runs; add it to runs", where, at))
+						}
+					}
+				}
 			case KindRanking:
 				if m, ok := rule.(MomentumRanking); ok && m.Top >= len(def.Stocks) {
 					problems = append(problems, fmt.Sprintf("%s: top is %d, but the strategy has %d stocks; it must be fewer",
