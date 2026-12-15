@@ -135,7 +135,8 @@ func (e *Executor) Send(ctx context.Context, session time.Time) (*Result, error)
 	if now := e.clock.Now(); now.Before(sess.Open) || !now.Before(sess.Close) {
 		return nil, fmt.Errorf("%w: %s", ErrNotOpen, session.Format(clock.DateLayout))
 	}
-	r, err := e.load(ctx, session)
+	r, err := e.load(ctx, session, sendScope{label: "the 09:35 send",
+		takes: func(o orders.Order) bool { return !o.Scheduled() }})
 	if err != nil {
 		return nil, err
 	}
@@ -147,11 +148,28 @@ func (e *Executor) Send(ctx context.Context, session time.Time) (*Result, error)
 	return res, nil
 }
 
+// sendScope says which approved orders a send works.
+type sendScope struct {
+	// label names the send in evidence, such as "the 09:35 send".
+	label string
+	// takes says whether an approved order of the session is the send's.
+	takes func(orders.Order) bool
+	// strategy, when set, is the one strategy whose books are restopped
+	// (a scheduled run's send); otherwise every book is.
+	strategy string
+	// run is the scheduled run a send is for, or nil for the 09:35 send.
+	run *time.Time
+	// prices, for a run, are its checked prices: the risk check's last
+	// closes.
+	prices map[string]money.Price
+}
+
 // run is one Send's working state.
 type run struct {
 	e       *Executor
 	session time.Time
 	prev    time.Time
+	scope   sendScope
 	res     *Result
 	snap    risk.Snapshot
 	closes  map[string]money.Price
@@ -210,13 +228,13 @@ func covers(stops []orders.Order) money.Quantity {
 }
 
 // load reads everything the run needs.
-func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
+func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope) (*run, error) {
 	q := e.store.Reader()
 	prev, err := e.calendar.PreviousTradingDay(session)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
-	r := &run{e: e, session: session, prev: prev, held: map[string]money.Quantity{},
+	r := &run{e: e, session: session, prev: prev, scope: scope, held: map[string]money.Quantity{},
 		owned: map[book]money.Quantity{}, resting: map[book][]orders.Order{}, suggested: map[book]money.Price{},
 		leftover: map[string]money.Price{}}
 
@@ -267,6 +285,11 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
+	if scope.run != nil {
+		// At a run the last closes are the run's checked prices, and the
+		// daily loss is measured from the previous trading day's closes.
+		prior, r.closes = r.closes, scope.prices
+	}
 
 	day, err := orders.ForDate(ctx, q, session)
 	if err != nil {
@@ -274,9 +297,9 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	}
 	var dayOrders []risk.DayOrder
 	for _, o := range day {
-		if o.State == orders.Approved {
+		if o.State == orders.Approved && scope.takes(o) {
 			switch o.Type {
-			case orders.SellAtOpen:
+			case orders.SellAtOpen, orders.LimitSell:
 				r.sells = append(r.sells, o)
 			case orders.Stop:
 				r.stops = append(r.stops, o)
@@ -334,7 +357,7 @@ func (e *Executor) load(ctx context.Context, session time.Time) (*run, error) {
 	// The account is read so a broker that is not answering halts trading
 	// before anything is sent; its value is not measured against.
 	if _, err := call(ctx, e.timeout, e.adapter.Account); err != nil {
-		return nil, e.brokerFailed(ctx, "Reading the account before the 09:35 send failed: "+err.Error(), err)
+		return nil, e.brokerFailed(ctx, "Reading the account before "+scope.label+" failed: "+err.Error(), err)
 	}
 	healthy := true
 	if h, ok := e.adapter.(broker.Health); ok {
@@ -469,7 +492,8 @@ func (r *run) switchOn(ctx context.Context) (bool, error) {
 
 // check runs the risk check on o now.
 func (r *run) check(o orders.Order, qty money.Quantity) risk.Verdict {
-	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Quantity: qty, Session: o.Date}
+	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Quantity: qty, Session: o.Date,
+		SendAt: o.SendAt}
 	if o.Price != nil {
 		ro.Price = *o.Price
 	}
@@ -590,12 +614,14 @@ func (r *run) protect(ctx context.Context) error {
 		}
 	}
 	for b, q := range r.owned {
-		if !q.IsZero() {
+		if !q.IsZero() && r.mine(b) {
 			add(b)
 		}
 	}
 	for b := range r.resting {
-		add(b)
+		if r.mine(b) {
+			add(b)
+		}
 	}
 	for _, o := range r.stops {
 		add(bookOf(o))
@@ -624,6 +650,10 @@ func (r *run) protect(ctx context.Context) error {
 	}
 	return nil
 }
+
+// mine reports whether the send restops b: every book at the 09:35 send,
+// only its strategy's at a scheduled run.
+func (r *run) mine(b book) bool { return r.scope.strategy == "" || b.strategy == r.scope.strategy }
 
 // restop makes the book's resting stop cover exactly the shares it owns
 // now, at the highest stop known, with one stop order. Other books' stops on
@@ -765,11 +795,16 @@ func (r *run) carrier(ctx context.Context, b book, held money.Quantity, target m
 	var created bool
 	err := orders.Update(ctx, r.e.store, func(tx *sql.Tx) error {
 		now := r.e.clock.Now()
-		o, ok, err := orders.Create(ctx, tx, orders.New{
+		n := orders.New{
 			Strategy: b.strategy, Symbol: b.symbol, Date: r.session, Kind: signals.KindStopSell,
 			Quantity: held, Price: &target, StrategyHash: r.e.strategy.Hash,
 			Reason: fmt.Sprintf("Resting stop for all %s shares in %s book, at %s.", held, whose, target),
-		}, orders.Execution, now)
+		}
+		if run := r.scope.run; run != nil {
+			// At a run the key names the run, so each run may make one.
+			n.Run, n.SendAt = run, run
+		}
+		o, ok, err := orders.Create(ctx, tx, n, orders.Execution, now)
 		if err != nil || !ok {
 			made, created = o, ok
 			return err
@@ -892,13 +927,23 @@ func describe(o orders.Order) string {
 // send moves an approved order to submitted, calls the broker exactly once,
 // and records the answer.
 func (e *Executor) send(ctx context.Context, o orders.Order, v risk.Verdict) (orders.Order, error) {
+	extended := false
+	if o.Scheduled() && o.Type != orders.Stop {
+		// Outside the regular session a limit order goes as an
+		// extended-hours order.
+		regular, err := e.calendar.InRegularSession(e.clock.Now())
+		if err != nil {
+			return orders.Order{}, fmt.Errorf("execution: %w", err)
+		}
+		extended = !regular
+	}
 	o, err := e.move(ctx, o, orders.Change{To: orders.Submitted, Actor: orders.Execution,
 		Reason: "Passed the risk check and sent to the broker.", Verdict: v.String()})
 	if err != nil {
 		return orders.Order{}, err
 	}
 	bo := broker.Order{Ref: o.Key, Symbol: o.Symbol, Side: broker.Side(o.Side), Type: broker.Type(o.Type),
-		Quantity: o.Quantity, Price: o.Price, Session: o.Date}
+		Quantity: o.Quantity, Price: o.Price, Session: o.Date, ExtendedHours: extended}
 	rep, err := call(ctx, e.timeout, func(ctx context.Context) (broker.Report, error) { return e.adapter.Place(ctx, bo) })
 	switch {
 	case err != nil:

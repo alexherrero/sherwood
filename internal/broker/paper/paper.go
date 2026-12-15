@@ -338,13 +338,14 @@ func (b *Broker) Settle(ctx context.Context, date time.Time, bars []prices.Bar) 
 	now := b.clock.Now()
 	err = orders.Update(ctx, b.store, func(tx *sql.Tx) error {
 		*res = Settlement{Date: date}
-		open, err := orders.InState(ctx, tx, orders.Accepted, orders.PartiallyFilled)
+		open, err := openOrders(ctx, tx, func(o orders.Order) bool {
+			// A buy or sell sent at a scheduled run fills at the next run
+			// (SettleRun); resting stops are worked here either way.
+			return !o.Scheduled() || o.Type == orders.Stop
+		})
 		if err != nil {
 			return err
 		}
-		slices.SortStableFunc(open, func(x, y orders.Order) int {
-			return cmp.Or(cmp.Compare(workOrder(x.Type), workOrder(y.Type)), cmp.Compare(x.ID, y.ID))
-		})
 		book, err := holdings.ReadBook(ctx, tx)
 		if err != nil {
 			return err
@@ -366,6 +367,19 @@ func (b *Broker) Settle(ctx context.Context, date time.Time, bars []prices.Bar) 
 		return nil, err
 	}
 	return res, nil
+}
+
+// openOrders lists the open orders keep takes, in the order they are worked.
+func openOrders(ctx context.Context, tx *sql.Tx, keep func(orders.Order) bool) ([]orders.Order, error) {
+	all, err := orders.InState(ctx, tx, orders.Accepted, orders.PartiallyFilled)
+	if err != nil {
+		return nil, err
+	}
+	open := slices.DeleteFunc(all, func(o orders.Order) bool { return !keep(o) })
+	slices.SortStableFunc(open, func(x, y orders.Order) int {
+		return cmp.Or(cmp.Compare(workOrder(x.Type), workOrder(y.Type)), cmp.Compare(x.ID, y.ID))
+	})
+	return open, nil
 }
 
 // expire moves each day order for the date or earlier that is still open
@@ -420,6 +434,13 @@ func (b *Broker) work(ctx context.Context, tx *sql.Tx, o orders.Order, date time
 	if err != nil || left.IsZero() {
 		return fmt.Errorf("%w: order %d is open with nothing left to fill", ErrSettle, o.ID)
 	}
+	return b.apply(ctx, tx, o, left, fill.Day{Open: bar.Open, High: bar.High, Low: bar.Low}, date, book, res, now)
+}
+
+// apply works one open order's left shares against a day, or a run's one
+// price, and records a fill.
+func (b *Broker) apply(ctx context.Context, tx *sql.Tx, o orders.Order, left money.Quantity, day fill.Day,
+	date time.Time, book *holdings.Book, res *Settlement, now time.Time) error {
 	fo := fill.Order{Quantity: left}
 	if o.Price != nil {
 		fo.Price = *o.Price
@@ -429,10 +450,12 @@ func (b *Broker) work(ctx context.Context, tx *sql.Tx, o orders.Order, date time
 		fo.Kind = fill.BuyLimit
 	case orders.Stop:
 		fo.Kind = fill.SellStop
+	case orders.LimitSell:
+		fo.Kind = fill.SellLimit
 	default:
 		fo.Kind = fill.SellAtOpen
 	}
-	f, filled, err := fill.Apply(fo, fill.Day{Open: bar.Open, High: bar.High, Low: bar.Low}, b.policy)
+	f, filled, err := fill.Apply(fo, day, b.policy)
 	if err != nil {
 		return fmt.Errorf("%w: order %d: %w", ErrSettle, o.ID, err)
 	}
