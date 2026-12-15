@@ -158,3 +158,37 @@ func TestApplyRefuses(t *testing.T) {
 		}
 	}
 }
+
+// A sell limit mirrors the buy, and a run's one checked price works every
+// kind the same way a day does. Every price here is made up.
+func TestSellLimitAndRunPrices(t *testing.T) {
+	ten := money.MustParseQuantity("10")
+	limit := money.MustParsePrice("10.00")
+	for _, tc := range []struct {
+		name   string
+		order  Order
+		day    Day
+		filled bool
+		price  string
+	}{
+		{"sell limit: open above fills at the open", Order{Kind: SellLimit, Quantity: ten, Price: limit}, day("10.10", "10.20", "9.90"), true, "10.10"},
+		{"sell limit: traded through fills at the limit", Order{Kind: SellLimit, Quantity: ten, Price: limit}, day("9.80", "10.05", "9.70"), true, "10.00"},
+		{"sell limit: a touch is not a fill", Order{Kind: SellLimit, Quantity: ten, Price: limit}, day("9.80", "10.00", "9.70"), false, ""},
+		{"run price at the buy limit fills", Order{Kind: BuyLimit, Quantity: ten, Price: limit}, At(limit), true, "10.00"},
+		{"run price above the buy limit misses", Order{Kind: BuyLimit, Quantity: ten, Price: limit}, At(money.MustParsePrice("10.01")), false, ""},
+		{"run price below the stop fills there", Order{Kind: SellStop, Quantity: ten, Price: limit}, At(money.MustParsePrice("9.50")), true, "9.50"},
+		{"run price above the sell limit fills", Order{Kind: SellLimit, Quantity: ten, Price: limit}, At(money.MustParsePrice("10.30")), true, "10.30"},
+		{"run price below the sell limit misses", Order{Kind: SellLimit, Quantity: ten, Price: limit}, At(money.MustParsePrice("9.99")), false, ""},
+	} {
+		f, filled, err := Apply(tc.order, tc.day, money.WholeShares)
+		if err != nil {
+			t.Fatalf("%s: %v", tc.name, err)
+		}
+		if filled != tc.filled || (filled && f.Price.String() != tc.price) || f.Reason == "" {
+			t.Errorf("%s: filled %v at %s (%q); want %v at %s", tc.name, filled, f.Price, f.Reason, tc.filled, tc.price)
+		}
+	}
+	if _, _, err := Apply(Order{Kind: SellLimit, Quantity: ten}, At(limit), money.WholeShares); !errors.Is(err, ErrOrder) {
+		t.Errorf("a sell limit with no price: %v", err)
+	}
+}

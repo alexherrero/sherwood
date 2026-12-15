@@ -299,11 +299,27 @@ def _the_account(records: Any, account_number: str) -> dict[str, Any]:
 #   sell when the price reaches the stop.
 # - sell_at_open: a market sell, good for the day; sent before the open, it
 #   is filled at the open.
+# - limit_sell: a limit sell, good for the day: a scheduled strategy's trim
+#   or exit, sent at one of its runs.
 ORDER_TYPES: dict[str, tuple[str, str, str, str, str | None]] = {
     "day_limit_buy": ("buy", "limit", "immediate", "gfd", "price"),
     "stop": ("sell", "market", "stop", "gtc", "stop_price"),
     "sell_at_open": ("sell", "market", "immediate", "gfd", None),
+    "limit_sell": ("sell", "limit", "immediate", "gfd", "price"),
 }
+
+# The order types that may be sent for extended hours: outside the regular
+# session the broker takes limit orders only.
+EXTENDED_TYPES = ("day_limit_buy", "limit_sell")
+
+# How the pinned client library (robin-stocks 3.4.0, robinhood/orders.py,
+# order()) names the sessions an order may work in: its market_hours field
+# takes "regular_hours", "extended_hours" or "all_day_hours", with the
+# extended_hours flag beside it. An order sent outside the regular session
+# goes to the 24 Hour Market ("all_day_hours"), which covers the
+# pre-market, after-hours and overnight sessions.
+REGULAR_HOURS = "regular_hours"
+ALL_DAY_HOURS = "all_day_hours"
 
 # The broker's order states, and the status sherwood's adapter knows each by.
 # A state not listed here is a malformed reply: the helper will not guess.
@@ -459,8 +475,11 @@ def place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
          "type": "day_limit_buy", "quantity": "10", "price": "12.34"}
 
     ``type`` is ``day_limit_buy`` (a buy; ``price`` is its limit), ``stop`` (a
-    sell; ``price`` is its stop) or ``sell_at_open`` (a sell; no ``price``).
-    Quantity and price are decimal strings.
+    sell; ``price`` is its stop), ``sell_at_open`` (a sell; no ``price``) or
+    ``limit_sell`` (a sell; ``price`` is its limit). Quantity and price are
+    decimal strings. ``extended_hours``, optional and only ``true`` for a
+    ``day_limit_buy`` or ``limit_sell``, sends the order to the 24 Hour
+    Market, for an order sent outside the regular session.
 
     The broker's client reference is ``client_ref(ref)``, so a second send of
     the same key carries the same reference as the first.
@@ -475,15 +494,20 @@ def place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
     an error with its code; a failure after the order went out leaves its
     outcome unknown, and reconciliation's ``lookup`` settles it.
     """
-    _only("place", args, ("ref", "symbol", "side", "type", "quantity"), ("price",))
+    _only("place", args, ("ref", "symbol", "side", "type", "quantity"), ("price", "extended_hours"))
     ref = _ref_arg("place", args)
     symbol = args["symbol"]
     if not isinstance(symbol, str) or not _SYMBOL.match(symbol):
         raise _bad("place: symbol must be an upper-case ticker symbol")
     kind = args["type"]
     if kind not in ORDER_TYPES:
-        raise _bad("place: type must be day_limit_buy, stop or sell_at_open")
+        raise _bad("place: type must be day_limit_buy, stop, sell_at_open or limit_sell")
     side, broker_type, trigger, time_in_force, price_field = ORDER_TYPES[kind]
+    extended = args.get("extended_hours", False)
+    if extended is not True and extended is not False:
+        raise _bad("place: extended_hours must be true or false")
+    if extended and kind not in EXTENDED_TYPES:
+        raise _bad(f"place: a {kind} cannot be sent for extended hours, which take limit orders only")
     if args["side"] != side:
         raise _bad(f"place: a {kind} must be a {side}")
     quantity = _amount_arg("place", args, "quantity")
@@ -522,8 +546,8 @@ def place(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
             "type": broker_type,
             "trigger": trigger,
             "time_in_force": time_in_force,
-            "market_hours": "regular_hours",
-            "extended_hours": False,
+            "market_hours": ALL_DAY_HOURS if extended else REGULAR_HOURS,
+            "extended_hours": extended,
             "ref_id": reference,
             "order_form_version": 4,
         }

@@ -25,11 +25,16 @@ const (
 	Stop Type = "stop"
 	// SellAtOpen is a sell made at the next open.
 	SellAtOpen Type = "sell_at_open"
+	// LimitSell is a scheduled strategy's trim or exit, a sell with a limit
+	// price sent at one of its runs: outside the regular session the broker
+	// takes limit orders only.
+	LimitSell Type = "limit_sell"
 )
 
-// TypeFor is the order type a signal kind is sent as: buys and adds are day
-// limit buys, protective sells are stops, trims and ordinary exits sell at
-// the open. The schema holds the same rule.
+// TypeFor is the order type a signal kind is sent as at the default 09:35
+// send: buys and adds are day limit buys, protective sells are stops, trims
+// and ordinary exits sell at the open. The schema holds the same rule. At a
+// strategy's run a trim or exit is a LimitSell instead (New.Type).
 func TypeFor(k signals.Kind) Type {
 	switch k {
 	case signals.KindBuy, signals.KindAdd:
@@ -103,7 +108,14 @@ type Order struct {
 	StrategyHash string
 	Created      time.Time
 	Updated      time.Time
+	// SendAt is the run of its strategy's schedule the order goes out at,
+	// or nil for an order of the default schedule, sent at 09:35 ET.
+	SendAt *time.Time
 }
+
+// Scheduled reports whether the order goes out at one of its strategy's
+// runs rather than the default 09:35 send.
+func (o Order) Scheduled() bool { return o.SendAt != nil }
 
 // Protective reports whether the order is a protective sell.
 func (o Order) Protective() bool { return o.Kind == signals.KindStopSell }
@@ -121,11 +133,30 @@ type New struct {
 	Price        *money.Price
 	Reason       string
 	StrategyHash string
+	// SendAt is the run the order goes out at, for a strategy that sets its
+	// own runs; nil for the default 09:35 send.
+	SendAt *time.Time
+	// Run is the run that made a scheduled order; its key carries it (see
+	// signals.RunKey). It is set exactly when SendAt is.
+	Run *time.Time
 }
 
-// Key is the order's idempotency key.
+// Key is the order's idempotency key: its signal's key.
 func (n New) Key() string {
+	if n.Run != nil {
+		return signals.RunKey(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date, *n.Run)
+	}
 	return signals.Key(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date)
+}
+
+// Type is how the order is sent: TypeFor its kind, except that a trim or
+// exit sent at a run is a LimitSell.
+func (n New) Type() Type {
+	t := TypeFor(n.Kind)
+	if t == SellAtOpen && n.SendAt != nil {
+		return LimitSell
+	}
+	return t
 }
 
 var (
@@ -150,9 +181,12 @@ func (n New) check() error {
 	case !hashText.MatchString(n.StrategyHash):
 		return fmt.Errorf("%w: strategy hash %q is not hex SHA-256", ErrInvalid, n.StrategyHash)
 	}
-	needsPrice := TypeFor(n.Kind) != SellAtOpen
+	if (n.SendAt == nil) != (n.Run == nil) {
+		return fmt.Errorf("%w: a scheduled order needs both the run that made it and the run it goes out at", ErrInvalid)
+	}
+	needsPrice := n.Type() != SellAtOpen
 	if needsPrice && n.Price == nil {
-		return fmt.Errorf("%w: a %s order needs a price", ErrInvalid, TypeFor(n.Kind))
+		return fmt.Errorf("%w: a %s order needs a price", ErrInvalid, n.Type())
 	}
 	if !needsPrice && n.Price != nil {
 		return fmt.Errorf("%w: a %s order takes no price", ErrInvalid, SellAtOpen)
@@ -292,19 +326,22 @@ func Create(ctx context.Context, tx *sql.Tx, n New, actor Actor, at time.Time) (
 		return Order{}, false, fmt.Errorf("%w: no creation time", ErrInvalid)
 	}
 	key := n.Key()
-	var price any
+	var price, sendAt any
 	if n.Price != nil {
 		price = *n.Price
+	}
+	if n.SendAt != nil {
+		sendAt = store.FormatTime(*n.SendAt)
 	}
 	now := store.FormatTime(at)
 	res, err := tx.ExecContext(ctx, `INSERT INTO orders
 		(idempotency_key, strategy, symbol, trading_date, side, kind, order_type, quantity, price,
-		 state, reason, strategy_hash, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 state, reason, strategy_hash, created_at, updated_at, send_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (idempotency_key) DO NOTHING`,
 		key, n.Strategy, n.Symbol, clock.DateOf(n.Date).Format(clock.DateLayout),
-		string(n.Kind.Side()), string(n.Kind), string(TypeFor(n.Kind)), n.Quantity, price,
-		string(Proposed), n.Reason, n.StrategyHash, now, now)
+		string(n.Kind.Side()), string(n.Kind), string(n.Type()), n.Quantity, price,
+		string(Proposed), n.Reason, n.StrategyHash, now, now, sendAt)
 	if err != nil {
 		return Order{}, false, fmt.Errorf("orders: creating %s %s: %w", n.Kind, n.Symbol, err)
 	}

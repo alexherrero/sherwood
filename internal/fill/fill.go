@@ -14,6 +14,14 @@
 //     at the open instead, because the first trade was already past it.
 //   - A sell at the open fills at the day's open. It is the model for a rule's
 //     ordinary exit, which is sent before the session opens.
+//   - A sell limit order, a scheduled strategy's trim or exit, mirrors the
+//     buy: it fills at the open if the open is at or above its limit, else at
+//     the limit if the day's high traded through it (above it); a touch is
+//     not a fill.
+//
+// A scheduled run's paper fill works an order against the next run's one
+// checked price as a day whose open, high and low are all that price, so
+// the same rules decide it.
 //
 // Every price is an exact money.Price and every share count a money.Quantity
 // checked against the caller's share policy. Nothing here rounds.
@@ -37,14 +45,16 @@ const (
 	SellStop Kind = "sell_stop"
 	// SellAtOpen is a sell made at the day's open.
 	SellAtOpen Kind = "sell_at_open"
+	// SellLimit is a sell order with a limit price.
+	SellLimit Kind = "limit_sell"
 )
 
 // Order is an order waiting to be worked against a day's prices.
 type Order struct {
 	Kind     Kind
 	Quantity money.Quantity
-	// Price is the limit of a BuyLimit or the stop of a SellStop. A
-	// SellAtOpen ignores it.
+	// Price is the limit of a BuyLimit or SellLimit, or the stop of a
+	// SellStop. A SellAtOpen ignores it.
 	Price money.Price
 }
 
@@ -87,7 +97,7 @@ func Apply(o Order, d Day, policy money.QuantityPolicy) (Fill, bool, error) {
 	if d.Low.Cmp(d.Open) > 0 || d.High.Cmp(d.Open) < 0 || d.Low.Cmp(d.High) > 0 {
 		return Fill{}, false, fmt.Errorf("%w: open %s, high %s, low %s", ErrDay, d.Open, d.High, d.Low)
 	}
-	if (o.Kind == BuyLimit || o.Kind == SellStop) && o.Price.IsZero() {
+	if (o.Kind == BuyLimit || o.Kind == SellStop || o.Kind == SellLimit) && o.Price.IsZero() {
 		return Fill{}, false, fmt.Errorf("%w: %s has no price", ErrOrder, o.Kind)
 	}
 	var (
@@ -102,6 +112,8 @@ func Apply(o Order, d Day, policy money.QuantityPolicy) (Fill, bool, error) {
 		price, reason, filled = sellStop(o.Price, d)
 	case SellAtOpen:
 		price, reason, filled = d.Open, fmt.Sprintf("sold at the open of %s", d.Open), true
+	case SellLimit:
+		price, reason, filled = sellLimit(o.Price, d)
 	default:
 		return Fill{}, false, fmt.Errorf("%w: unknown kind %q", ErrOrder, o.Kind)
 	}
@@ -123,6 +135,23 @@ func buyLimit(limit money.Price, d Day) (money.Price, string, bool) {
 		return money.Price{}, fmt.Sprintf("never traded below its limit of %s (low %s)", limit, d.Low), false
 	}
 }
+
+// sellLimit fills at the open when the open is at or above the limit, else
+// at the limit when the high went above it.
+func sellLimit(limit money.Price, d Day) (money.Price, string, bool) {
+	switch {
+	case d.Open.Cmp(limit) >= 0:
+		return d.Open, fmt.Sprintf("opened at %s, at or above its limit of %s", d.Open, limit), true
+	case d.High.Cmp(limit) > 0:
+		return limit, fmt.Sprintf("traded up to %s, through its limit of %s", d.High, limit), true
+	default:
+		return money.Price{}, fmt.Sprintf("never traded above its limit of %s (high %s)", limit, d.High), false
+	}
+}
+
+// At is a day of one price: a scheduled run's checked price, against which
+// the orders sent at the run before are worked.
+func At(p money.Price) Day { return Day{Open: p, High: p, Low: p} }
 
 // sellStop fills at the open when the stock opened at or below the stop, else
 // at the stop when the low reached it.

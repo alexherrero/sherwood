@@ -17,6 +17,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/rules"
+	"github.com/alexherrero/sherwood/internal/store"
 )
 
 // ErrInput is wrapped by Evaluate's errors about its inputs.
@@ -103,6 +104,20 @@ func Key(strategy, symbol string, side Side, kind Kind, date time.Time) string {
 		clock.DateOf(date).Format(clock.DateLayout)})
 	if err != nil {
 		panic("signals: encoding a key: " + err.Error()) // a slice of strings always encodes
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// RunKey is the key of a signal made at a scheduled run of its strategy,
+// and of the order made from it: Key's fields and the run's time, so two
+// runs on one trading date make two keys, and the same run made again
+// makes the same one.
+func RunKey(strategy, symbol string, side Side, kind Kind, date, run time.Time) string {
+	b, err := json.Marshal([]string{strategy, symbol, string(side), string(kind),
+		clock.DateOf(date).Format(clock.DateLayout), store.FormatTime(run)})
+	if err != nil {
+		panic("signals: encoding a key: " + err.Error())
 	}
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])

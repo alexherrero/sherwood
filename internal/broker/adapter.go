@@ -61,7 +61,7 @@ const (
 // Type is how an order is sent.
 type Type string
 
-// The order types, the same three as the orders table.
+// The order types, the same four as the orders table.
 const (
 	// DayLimitBuy is a buy with a limit price, good for one session.
 	DayLimitBuy Type = "day_limit_buy"
@@ -70,6 +70,9 @@ const (
 	Stop Type = "stop"
 	// SellAtOpen is a sell made at the session's open.
 	SellAtOpen Type = "sell_at_open"
+	// LimitSell is a sell with a limit price, good for one session: a
+	// scheduled strategy's trim or exit, sent at one of its runs.
+	LimitSell Type = "limit_sell"
 )
 
 // Order is an order as the broker is asked to take it.
@@ -82,11 +85,16 @@ type Order struct {
 	Type   Type
 	// Quantity is the shares to buy or sell.
 	Quantity money.Quantity
-	// Price is the limit of a DayLimitBuy or the stop of a Stop; nil for a
-	// SellAtOpen.
+	// Price is the limit of a DayLimitBuy or LimitSell, or the stop of a
+	// Stop; nil for a SellAtOpen.
 	Price *money.Price
 	// Session is the trading date the order is for, midnight Eastern.
 	Session time.Time
+	// ExtendedHours marks a limit order sent outside the regular session,
+	// so the broker works it in the extended and overnight sessions. Only a
+	// DayLimitBuy or LimitSell may carry it: outside the regular session
+	// the broker takes limit orders only.
+	ExtendedHours bool
 }
 
 // ErrBadOrder wraps the reason Order.Check refuses an order.
@@ -111,7 +119,7 @@ func (o Order) Check() error {
 		if o.Side != Buy {
 			return fmt.Errorf("%w: a %s must be a buy", ErrBadOrder, o.Type)
 		}
-	case Stop, SellAtOpen:
+	case Stop, SellAtOpen, LimitSell:
 		if o.Side != Sell {
 			return fmt.Errorf("%w: a %s must be a sell", ErrBadOrder, o.Type)
 		}
@@ -124,6 +132,8 @@ func (o Order) Check() error {
 		return fmt.Errorf("%w: a %s needs a price", ErrBadOrder, o.Type)
 	case !needsPrice && o.Price != nil:
 		return fmt.Errorf("%w: a %s takes no price", ErrBadOrder, o.Type)
+	case o.ExtendedHours && o.Type != DayLimitBuy && o.Type != LimitSell:
+		return fmt.Errorf("%w: a %s cannot be sent for extended hours, which take limit orders only", ErrBadOrder, o.Type)
 	}
 	return nil
 }

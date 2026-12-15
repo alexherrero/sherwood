@@ -15,7 +15,7 @@ import (
 )
 
 const orderColumns = `id, idempotency_key, strategy, symbol, trading_date, side, kind, order_type,
-	quantity, price, state, reason, risk_verdict, strategy_hash, created_at, updated_at`
+	quantity, price, state, reason, risk_verdict, strategy_hash, created_at, updated_at, send_at`
 
 // Get reads one order by id, or ErrNotFound.
 func Get(ctx context.Context, q Querier, id int64) (Order, error) {
@@ -39,6 +39,30 @@ func ByKey(ctx context.Context, q Querier, key string) (Order, error) {
 func ForDate(ctx context.Context, q Querier, date time.Time) ([]Order, error) {
 	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE trading_date = ? ORDER BY id`,
 		clock.DateOf(date).Format(clock.DateLayout))
+}
+
+// SentAt lists strategy's orders that go out at the run at, oldest first.
+func SentAt(ctx context.Context, q Querier, strategy string, at time.Time) ([]Order, error) {
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE strategy = ? AND send_at = ? ORDER BY id`,
+		strategy, store.FormatTime(at))
+}
+
+// ScheduledThrough lists strategy's orders that go out at one of its runs
+// up to and including through, in any of the given states, oldest first.
+func ScheduledThrough(ctx context.Context, q Querier, strategy string, through time.Time, states ...State) ([]Order, error) {
+	args := []any{strategy, store.FormatTime(through)}
+	for _, st := range states {
+		if !st.Valid() {
+			return nil, fmt.Errorf("%w: unknown state %q", ErrInvalid, st)
+		}
+		args = append(args, string(st))
+	}
+	if len(states) == 0 {
+		return nil, nil
+	}
+	marks := strings.Repeat(", ?", len(states))[2:]
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE strategy = ? AND send_at IS NOT NULL AND send_at <= ?
+		AND state IN (`+marks+`) ORDER BY id`, args...)
 }
 
 // RecentFor lists strategy's newest n orders, newest first.
@@ -90,11 +114,11 @@ func scanOrder(r scanner) (Order, error) {
 	var (
 		o                         Order
 		date, side, kind, typ, st string
-		price, verdict            sql.NullString
+		price, verdict, sendAt    sql.NullString
 		created, updated          string
 	)
 	err := r.Scan(&o.ID, &o.Key, &o.Strategy, &o.Symbol, &date, &side, &kind, &typ,
-		&o.Quantity, &price, &st, &o.Reason, &verdict, &o.StrategyHash, &created, &updated)
+		&o.Quantity, &price, &st, &o.Reason, &verdict, &o.StrategyHash, &created, &updated, &sendAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Order{}, err
 	}
@@ -118,6 +142,13 @@ func scanOrder(r scanner) (Order, error) {
 	}
 	if o.Updated, err = store.ParseTime(updated); err != nil {
 		return Order{}, fmt.Errorf("orders: reading order %d: %w", o.ID, err)
+	}
+	if sendAt.Valid {
+		at, err := store.ParseTime(sendAt.String)
+		if err != nil {
+			return Order{}, fmt.Errorf("orders: reading order %d: %w", o.ID, err)
+		}
+		o.SendAt = &at
 	}
 	return o, nil
 }

@@ -173,6 +173,9 @@ type placeArgs struct {
 	Type     string  `json:"type"`
 	Quantity string  `json:"quantity"`
 	Price    *string `json:"price,omitempty"`
+	// ExtendedHours is sent only when set, for a limit order sent outside
+	// the regular session.
+	ExtendedHours bool `json:"extended_hours,omitempty"`
 }
 
 type refArgs struct {
@@ -197,7 +200,8 @@ func (a *Adapter) Place(ctx context.Context, o broker.Order) (broker.Report, err
 		// A refusal is the broker's answer, not a failed call.
 		return broker.Report{Ref: o.Ref, Status: broker.StatusRejected, Detail: err.Error()}, nil //nolint:nilerr // see above
 	}
-	args := placeArgs{Ref: o.Ref, Symbol: o.Symbol, Side: string(o.Side), Type: string(o.Type), Quantity: o.Quantity.String()}
+	args := placeArgs{Ref: o.Ref, Symbol: o.Symbol, Side: string(o.Side), Type: string(o.Type), Quantity: o.Quantity.String(),
+		ExtendedHours: o.ExtendedHours}
 	if o.Price != nil {
 		p := o.Price.String()
 		args.Price = &p

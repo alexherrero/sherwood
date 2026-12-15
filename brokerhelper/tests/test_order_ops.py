@@ -150,6 +150,41 @@ def test_a_sell_at_open_is_a_market_sell_good_for_the_day_with_no_price(lib, dat
     assert "price" not in sent and "stop_price" not in sent
 
 
+LIMIT_SELL = {"ref": fakes.KEY_3, "symbol": "ZZB", "side": "sell", "type": "limit_sell", "quantity": "3", "price": "9.75"}
+
+
+def test_a_limit_sell_is_a_limit_sell_good_for_the_day(lib, data_dir):
+    lib.orders_data = []
+    result_of(call(lib, data_dir, "place", LIMIT_SELL))
+    [sent] = [c[1] for c in lib.calls if c[0] == "place_order"]
+    assert (sent["side"], sent["type"], sent["trigger"], sent["time_in_force"]) == ("sell", "limit", "immediate", "gfd")
+    assert sent["price"] == "9.75"
+    assert (sent["market_hours"], sent["extended_hours"]) == ("regular_hours", False)
+
+
+@pytest.mark.parametrize("order", [BUY, LIMIT_SELL])
+def test_a_limit_order_marked_for_extended_hours_goes_to_the_24_hour_market(lib, data_dir, order):
+    lib.orders_data = []
+    result_of(call(lib, data_dir, "place", dict(order, extended_hours=True)))
+    [sent] = [c[1] for c in lib.calls if c[0] == "place_order"]
+    assert (sent["market_hours"], sent["extended_hours"]) == ("all_day_hours", True)
+    assert sent["type"] == "limit"
+
+
+@pytest.mark.parametrize("order", [STOP, AT_OPEN])
+def test_only_a_limit_order_may_be_sent_for_extended_hours(lib, data_dir, order):
+    code, message = error_of(call(lib, data_dir, "place", dict(order, extended_hours=True)))
+    assert code == "bad_request"
+    assert "limit orders only" in message
+    assert "place_order" not in names(lib)
+
+
+def test_extended_hours_must_be_true_or_false(lib, data_dir):
+    code, _ = error_of(call(lib, data_dir, "place", dict(BUY, extended_hours="yes")))
+    assert code == "bad_request"
+    assert "place_order" not in names(lib)
+
+
 def test_a_price_of_null_is_the_same_as_none_for_sell_at_open(lib, data_dir):
     lib.orders_data = []
     result_of(call(lib, data_dir, "place", dict(AT_OPEN, price=None)))

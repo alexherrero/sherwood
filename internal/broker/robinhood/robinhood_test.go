@@ -151,6 +151,45 @@ func TestPlaceSendsTheHelpersArgumentsOnce(t *testing.T) {
 	}
 }
 
+// A limit sell, and a limit order marked for extended hours, reach the
+// helper with their type and the flag; an order outside the regular session
+// that is not a limit order never does.
+func TestLimitSellsAndExtendedHoursReachTheHelper(t *testing.T) {
+	ctx := context.Background()
+	key := strings.Repeat("b", 64)
+	cases := []struct {
+		typ      broker.Type
+		extended bool
+		want     string
+	}{
+		{broker.LimitSell, false, `{"price":"12.34","quantity":"2","ref":"` + key + `","side":"sell","symbol":"ZZA","type":"limit_sell"}`},
+		{broker.LimitSell, true, `{"extended_hours":true,"price":"12.34","quantity":"2","ref":"` + key + `","side":"sell","symbol":"ZZA","type":"limit_sell"}`},
+		{broker.DayLimitBuy, true, `{"extended_hours":true,"price":"12.34","quantity":"2","ref":"` + key + `","side":"buy","symbol":"ZZA","type":"day_limit_buy"}`},
+	}
+	for _, c := range cases {
+		r := newRig(t)
+		o := order(key, c.typ, "ZZA")
+		o.Quantity = money.MustParseQuantity("2")
+		o.ExtendedHours = c.extended
+		if rep, err := r.a.Place(ctx, o); err != nil || rep.Status != broker.StatusAccepted {
+			t.Fatalf("%s: Place = %+v, %v", c.typ, rep, err)
+		}
+		if got := mustJSON(r.fh.last()["args"]); got != c.want {
+			t.Errorf("args = %s\nwant   %s", got, c.want)
+		}
+	}
+	r := newRig(t)
+	o := order(key, broker.Stop, "ZZA")
+	o.ExtendedHours = true
+	rep, err := r.a.Place(ctx, o)
+	if err != nil || rep.Status != broker.StatusRejected || !strings.Contains(rep.Detail, "limit orders only") {
+		t.Fatalf("an extended-hours stop: Place = %+v, %v; want a refusal", rep, err)
+	}
+	if r.fh.count(opPlace) != 0 {
+		t.Error("an extended-hours stop was sent to the helper")
+	}
+}
+
 func TestAMalformedOrderNeverReachesTheHelper(t *testing.T) {
 	r := newRig(t)
 	o := order("k", broker.SellAtOpen, "ZZA")
