@@ -76,6 +76,16 @@ func TestEveryRuleParsesToItsKind(t *testing.T) {
 		config.RuleSizeFixedAmount:    {"amount", "100.00"},
 		config.RuleSizeByRisk:         {"risk_per_trade", "0.01"},
 		config.RuleOvernightHold:      {"buy_at", "15:55", "sell_at", "09:25"},
+		config.RuleBuyAndHold:         {"rebuy_after_days", "60"},
+		config.RuleDividendHistory:    {"years", "10"},
+		config.RuleDividendNoCut:      {"years", "5"},
+		config.RuleMinDividendYield:   {"min", "0.02"},
+		config.RuleMaxPayoutRatio:     {"max", "0.75"},
+		config.RuleMaxPE:              {"max", "40"},
+		config.RuleMinReturnOnEquity:  {"min", "0.15"},
+		config.RuleMaxDebtToEquity:    {"max", "1.5"},
+		config.RulePositiveFreeCash:   {"years", "5"},
+		config.RuleSizeShareOfCapital: {"share", "0.045"},
 	}
 	for _, def := range Definitions() {
 		kv, ok := valid[def.Type]
@@ -97,6 +107,8 @@ func TestEveryRuleParsesToItsKind(t *testing.T) {
 			_, fits = r.(StopRule)
 		case KindSizing:
 			_, fits = r.(SizingRule)
+		case KindFilter:
+			_, fits = r.(FilterRule)
 		}
 		if !fits {
 			t.Errorf("%s: does not implement the %s interface", def.Type, def.Kind)

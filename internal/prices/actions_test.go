@@ -106,3 +106,26 @@ func TestTheDaysFetchStoresThePrimarysDividendsAndSplits(t *testing.T) {
 		t.Errorf("splits = %v", got)
 	}
 }
+
+// TestParseTiingoActionsKeepsOnlyDividendsAndSplits checks that the long
+// reach returns each ex-date's dividend and split as reported, and nothing
+// for a plain day.
+func TestParseTiingoActionsKeepsOnlyDividendsAndSplits(t *testing.T) {
+	body := `[
+	  {"date":"2001-03-05T00:00:00.000Z","open":10,"high":11,"low":9,"close":10.5,"volume":10,"splitFactor":1.0,"divCash":0.1},
+	  {"date":"2001-03-06T00:00:00.000Z","open":10,"high":11,"low":9,"close":10.5,"volume":10,"splitFactor":1.0,"divCash":0.0},
+	  {"date":"2001-03-07T00:00:00.000Z","open":5,"high":6,"low":4,"close":5.5,"volume":10,"splitFactor":2.0,"divCash":0.0}
+	]`
+	got, err := prices.ParseTiingoActions("AAAA", []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text []string
+	for _, a := range got {
+		text = append(text, a.Date.Format("2006-01-02")+" div="+a.Dividend.String()+" split="+a.Split.String())
+	}
+	want := []string{"2001-03-05 div=0.1 split=0", "2001-03-07 div=0 split=2"}
+	if !slices.Equal(text, want) {
+		t.Errorf("got %v, want %v", text, want)
+	}
+}

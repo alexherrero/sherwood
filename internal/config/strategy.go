@@ -44,6 +44,16 @@ const (
 	RuleSizeFixedAmount    = "size_fixed_amount"
 	RuleSizeByRisk         = "size_by_risk"
 	RuleOvernightHold      = "overnight_hold"
+	RuleBuyAndHold         = "buy_and_hold"
+	RuleDividendHistory    = "dividend_history"
+	RuleDividendNoCut      = "dividend_no_cut"
+	RuleMinDividendYield   = "min_dividend_yield"
+	RuleMaxPayoutRatio     = "max_payout_ratio"
+	RuleMaxPE              = "max_pe"
+	RuleMinReturnOnEquity  = "min_return_on_equity"
+	RuleMaxDebtToEquity    = "max_debt_to_equity"
+	RulePositiveFreeCash   = "positive_free_cash_flow"
+	RuleSizeShareOfCapital = "size_share_of_capital"
 )
 
 var ruleTypes = []string{
@@ -56,6 +66,16 @@ var ruleTypes = []string{
 	RuleSizeFixedAmount,
 	RuleSizeByRisk,
 	RuleOvernightHold,
+	RuleBuyAndHold,
+	RuleDividendHistory,
+	RuleDividendNoCut,
+	RuleMinDividendYield,
+	RuleMaxPayoutRatio,
+	RuleMaxPE,
+	RuleMinReturnOnEquity,
+	RuleMaxDebtToEquity,
+	RulePositiveFreeCash,
+	RuleSizeShareOfCapital,
 }
 
 // RuleTypes returns the known rule type names, in a fixed order.

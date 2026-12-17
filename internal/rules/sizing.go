@@ -100,3 +100,40 @@ func (r SizeByRisk) Size(in SizeInput) (Size, error) {
 	return Size{Quantity: q, Reason: fmt.Sprintf("risking %s (%s of %s) at %s a share (price %s, stop %s) buys %s",
 		risk, percent(r.RiskPerTrade), in.Capital, perShare, in.Price, in.Stop, shares(q))}, nil
 }
+
+// SizeShareOfCapital buys a fixed share of the strategy's capital, rounded
+// down, so a strategy that buys every stock on its list can weight them
+// equally.
+type SizeShareOfCapital struct {
+	Share decimal.Decimal
+}
+
+var sizeShareOfCapitalSettings = []Setting{
+	{Name: "share", Type: Fraction, Doc: "the share of the strategy's capital each buy spends at most"},
+}
+
+func newSizeShareOfCapital(v *values) Rule { return SizeShareOfCapital{Share: v.fraction["share"]} }
+
+// Type returns "size_share_of_capital".
+func (SizeShareOfCapital) Type() string { return config.RuleSizeShareOfCapital }
+
+// Kind returns KindSizing.
+func (SizeShareOfCapital) Kind() Kind { return KindSizing }
+
+// Size gives the most shares Share of the capital buys at the price under
+// the policy. No capital buys no shares.
+func (r SizeShareOfCapital) Size(in SizeInput) (Size, error) {
+	if in.Price.IsZero() {
+		return Size{}, ErrNoPrice
+	}
+	amount := money.FromDecimal(in.Capital.Decimal().Mul(r.Share)).RoundCents()
+	if !amount.IsPositive() {
+		return Size{Reason: fmt.Sprintf("%s of capital %s is nothing, so it buys no shares", percent(r.Share), in.Capital)}, nil
+	}
+	q, err := in.Policy.SharesFor(amount, in.Price)
+	if err != nil {
+		return Size{}, err
+	}
+	return Size{Quantity: q, Reason: fmt.Sprintf("%s (%s of %s) at %s a share buys %s",
+		amount, percent(r.Share), in.Capital, in.Price, shares(q))}, nil
+}

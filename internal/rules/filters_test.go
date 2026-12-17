@@ -1,0 +1,276 @@
+package rules
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/money"
+)
+
+// Every figure in these tests is made up.
+
+// fdate is the trading date the filter tests decide.
+var fdate = time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+
+func dec(s string) decimal.Decimal { return decimal.RequireFromString(s) }
+
+func decPtr(s string) *decimal.Decimal {
+	d := dec(s)
+	return &d
+}
+
+// onClose is one bar on fdate at the close.
+func onClose(c string) []Bar {
+	p := price(c)
+	return []Bar{{Date: fdate, High: p, Low: p, Close: p}}
+}
+
+// quarterly is n dividends 91 days apart, the newest 30 days before fdate,
+// oldest first. amount gives each one's amount by its year back from the
+// newest (0 for the latest four).
+func quarterly(n int, amount func(yearBack int) string) []Dividend {
+	out := make([]Dividend, n)
+	for i := range n {
+		back := n - 1 - i
+		out[i] = Dividend{ExDate: fdate.AddDate(0, 0, -30-91*back), Amount: dec(amount(back / 4))}
+	}
+	return out
+}
+
+func flat(a string) func(int) string { return func(int) string { return a } }
+
+// longRecord is research with a 20-year dividend record.
+func longRecord(divs []Dividend) *Research {
+	return &Research{Dividends: divs, DividendsFrom: fdate.AddDate(-20, 0, 0)}
+}
+
+func pass(t *testing.T, f FilterRule, in Input, wantOK bool, wantWhy string) {
+	t.Helper()
+	ok, why := f.Pass(in)
+	if ok != wantOK || why != wantWhy {
+		t.Errorf("%s: got %v %q\n            want %v %q", f.Type(), ok, why, wantOK, wantWhy)
+	}
+}
+
+func TestDividendHistory(t *testing.T) {
+	f := mustParse(t, config.RuleDividendHistory, "years", "10").(DividendHistory)
+	in := func(r *Research) Input { return Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: r} }
+	pass(t, f, in(longRecord(quarterly(44, flat("0.25")))), true, "has paid dividends for 10 years in a row")
+	pass(t, f, in(longRecord(quarterly(40, flat("0.25")))), false, "has paid dividends for 9 years in a row, fewer than 10")
+	// A break of more than 400 days restarts the count.
+	gap := quarterly(44, flat("0.25"))
+	gap = append(gap[:20:20], gap[25:]...)
+	pass(t, f, in(longRecord(gap)), false, "has paid dividends for 4 years in a row, fewer than 10")
+	// Nothing paid in the last 400 days is not paying.
+	old := quarterly(44, flat("0.25"))[:38]
+	pass(t, f, in(longRecord(old)), false, "pays no dividend now")
+	// Records that do not reach back far enough fail.
+	short := &Research{Dividends: quarterly(44, flat("0.25")), DividendsFrom: fdate.AddDate(-3, 0, 0)}
+	pass(t, f, in(short), false, "its dividend records reach back only to 2023-06-01, less than 10 years")
+	pass(t, f, in(&Research{}), false, "its dividend records have not been fetched")
+	pass(t, f, in(nil), false, "no research data for AAAA")
+}
+
+func TestDividendNoCut(t *testing.T) {
+	f := mustParse(t, config.RuleDividendNoCut, "years", "3").(DividendNoCut)
+	in := func(r *Research) Input { return Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: r} }
+	rising := func(y int) string { return []string{"0.30", "0.28", "0.26", "0.25", "0.25"}[min(y, 4)] }
+	pass(t, f, in(longRecord(quarterly(20, rising))), true, "has not cut its dividend in 3 years")
+	cut := func(y int) string { return []string{"0.30", "0.20", "0.26", "0.25", "0.25"}[min(y, 4)] }
+	pass(t, f, in(longRecord(quarterly(20, cut))), false, "cut its dividend 1 years back: 0.8 a share, down from 1.04")
+	pass(t, f, in(longRecord(quarterly(12, flat("0.25")))), false, "has 3 years of dividends, and 4 are needed to compare")
+	// An extra special payment does not change the count of payments a year.
+	special := append(quarterly(20, flat("0.25")), Dividend{ExDate: fdate.AddDate(0, 0, -5), Amount: dec("2")})
+	if paysPerYear(special, fdate) != 4 {
+		t.Errorf("pays per year with a special = %d", paysPerYear(special, fdate))
+	}
+}
+
+func TestMinDividendYield(t *testing.T) {
+	f := mustParse(t, config.RuleMinDividendYield, "min", "0.02").(MinDividendYield)
+	r := longRecord(quarterly(12, flat("0.25"))) // 1.00 a year
+	pass(t, f, Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: r}, true, "yields 2%")
+	pass(t, f, Input{Symbol: "AAAA", Bars: onClose("50.01"), Research: r}, false, "yields 2%, below 2%")
+	pass(t, f, Input{Symbol: "AAAA", Bars: onClose("40.00"), Research: r}, true, "yields 2.5%")
+	pass(t, f, Input{Symbol: "AAAA", Bars: onClose("40.00"), Research: longRecord(nil)}, false, "pays no dividend now")
+}
+
+func TestMaxPayoutRatio(t *testing.T) {
+	f := mustParse(t, config.RuleMaxPayoutRatio, "max", "0.75").(MaxPayoutRatio)
+	r := func(eps string) *Research {
+		x := longRecord(quarterly(12, flat("0.25")))
+		x.Fundamentals = &Fundamentals{PeriodEnd: fdate.AddDate(0, -2, 0)}
+		if eps != "" {
+			x.Fundamentals.EPS = decPtr(eps)
+		}
+		return x
+	}
+	in := func(x *Research) Input { return Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: x} }
+	pass(t, f, in(r("2.00")), true, "pays out 50% of its earnings")
+	pass(t, f, in(r("1.34")), true, "pays out 75% of its earnings")
+	pass(t, f, in(r("1.00")), false, "pays out 100% of its earnings, above 75%")
+	pass(t, f, in(r("-1.00")), false, "its earnings per share are not above zero")
+	pass(t, f, in(r("")), false, "its filings give no earnings per share")
+}
+
+func TestMaxPE(t *testing.T) {
+	f := mustParse(t, config.RuleMaxPE, "max", "25").(MaxPE)
+	in := func(eps string) Input {
+		return Input{Symbol: "AAAA", Bars: onClose("100.00"), Research: &Research{
+			Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), EPS: decPtr(eps)}}}
+	}
+	pass(t, f, in("4.00"), true, "trades at 25 times earnings")
+	pass(t, f, in("3.99"), false, "trades at 25.1 times earnings, above 25")
+	pass(t, f, in("0"), false, "its earnings per share are not above zero")
+}
+
+func TestMinReturnOnEquity(t *testing.T) {
+	f := mustParse(t, config.RuleMinReturnOnEquity, "min", "0.15").(MinReturnOnEquity)
+	in := func(ni, eq string) Input {
+		return Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{
+			Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), NetIncome: decPtr(ni), Equity: decPtr(eq)}}}
+	}
+	pass(t, f, in("150", "1000"), true, "returns 15% on equity")
+	pass(t, f, in("149", "1000"), false, "returns 14.9% on equity, below 15%")
+	pass(t, f, in("150", "-10"), false, "its shareholders' equity is not above zero")
+}
+
+func TestMaxDebtToEquity(t *testing.T) {
+	f := mustParse(t, config.RuleMaxDebtToEquity, "max", "1.5").(MaxDebtToEquity)
+	in := func(debt string) Input {
+		fu := &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), Equity: decPtr("1000")}
+		if debt != "" {
+			fu.LongTermDebt = decPtr(debt)
+		}
+		return Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{Fundamentals: fu}}
+	}
+	pass(t, f, in("1500"), true, "has 1.5 of debt to equity")
+	pass(t, f, in("1501"), false, "has 1.5 of debt to equity, above 1.5")
+	pass(t, f, in("0"), true, "has 0 of debt to equity")
+	pass(t, f, in(""), false, "its filings give no long-term debt figure")
+}
+
+func TestPositiveFreeCashFlow(t *testing.T) {
+	f := mustParse(t, config.RulePositiveFreeCash, "years", "3").(PositiveFreeCashFlow)
+	year := func(y int, fcf string) FiscalYear {
+		fy := FiscalYear{End: time.Date(y, 12, 31, 0, 0, 0, 0, time.UTC)}
+		if fcf != "" {
+			fy.FreeCashFlow = decPtr(fcf)
+		}
+		return fy
+	}
+	in := func(years ...FiscalYear) Input {
+		return Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{
+			Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), Years: years}}}
+	}
+	pass(t, f, in(year(2022, "-5"), year(2023, "1"), year(2024, "2"), year(2025, "3")), true,
+		"had free cash flow in each of its last 3 fiscal years")
+	pass(t, f, in(year(2023, "1"), year(2024, "0"), year(2025, "3")), false, "had no free cash flow in the year to 2024-12-31")
+	pass(t, f, in(year(2023, "1"), year(2024, ""), year(2025, "3")), false, "its filings give no free cash flow for the year to 2024-12-31")
+	pass(t, f, in(year(2024, "1"), year(2025, "3")), false, "has 2 fiscal years in its filings, fewer than 3")
+}
+
+// TestFundamentalsFiltersFailClosed checks every SEC-figure filter fails
+// without figures, and with figures older than 15 months.
+func TestFundamentalsFiltersFailClosed(t *testing.T) {
+	filters := []FilterRule{
+		mustParse(t, config.RuleMaxPayoutRatio, "max", "0.75").(FilterRule),
+		mustParse(t, config.RuleMaxPE, "max", "25").(FilterRule),
+		mustParse(t, config.RuleMinReturnOnEquity, "min", "0.15").(FilterRule),
+		mustParse(t, config.RuleMaxDebtToEquity, "max", "1").(FilterRule),
+		mustParse(t, config.RulePositiveFreeCash, "years", "1").(FilterRule),
+	}
+	none := Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{NoFundamentals: "no SEC figures: an ETF, a fund or a foreign filer"}}
+	stale := Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{
+		Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -16, 0), EPS: decPtr("1"), NetIncome: decPtr("1"), Equity: decPtr("1")}}}
+	for _, f := range filters {
+		if ok, why := f.Pass(none); ok || !strings.Contains(why, "no SEC figures") {
+			t.Errorf("%s without figures: %v %q", f.Type(), ok, why)
+		}
+		if ok, why := f.Pass(stale); ok || !strings.Contains(why, "more than 15 months ago") {
+			t.Errorf("%s with stale figures: %v %q", f.Type(), ok, why)
+		}
+		if ok, _ := f.Pass(Input{Symbol: "AAAA", Bars: onClose("10.00")}); ok {
+			t.Errorf("%s with no research passed", f.Type())
+		}
+	}
+}
+
+// TestAFailingFilterHoldsBackOnlyEntries checks that a failing filter turns
+// any signal rule's buy into no change with the filter's reason, gives a
+// holding's hold the reason it no longer passes, and never stops a sell or
+// a stop.
+func TestAFailingFilterHoldsBackOnlyEntries(t *testing.T) {
+	def := config.StrategyDef{Name: "s", Stocks: []string{"AAAA"}, Rules: []config.Rule{
+		{Type: config.RuleBuyAndHold, Settings: settings("rebuy_after_days", "5")},
+		{Type: config.RuleMinDividendYield, Settings: settings("min", "0.02")},
+		{Type: config.RuleFixedStop, Settings: settings("distance", "0.10")},
+	}}
+	set, err := ParseSet(def)
+	if err != nil {
+		t.Fatal(err)
+	}
+	poor := longRecord(quarterly(12, flat("0.01")))
+	rich := longRecord(quarterly(12, flat("0.50")))
+	run := func(in Input) Verdict {
+		t.Helper()
+		v, err := set.Combine([]Input{in}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v[0]
+	}
+	v := run(Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: poor})
+	if v.Action != ActionNone || v.Rule != config.RuleMinDividendYield || v.Reason != "min_dividend_yield: yields 0.08%, below 2%" {
+		t.Errorf("held-back buy = %+v", v)
+	}
+	v = run(Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: rich})
+	if v.Action != ActionEntry || v.Outcome != Buy {
+		t.Errorf("passing buy = %+v", v)
+	}
+	v = run(Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: poor, Holding: held("50.00")})
+	if v.Action != ActionNone || v.Reason != "min_dividend_yield: no longer passes: yields 0.08%, below 2%" {
+		t.Errorf("held stock failing = %+v", v)
+	}
+	v = run(Input{Symbol: "AAAA", Bars: onClose("40.00"), Research: poor, Holding: held("50.00")})
+	if v.Action != ActionStopSell {
+		t.Errorf("stop sell was filtered: %+v", v)
+	}
+	v = run(Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: poor, Holding: held("50.00"), Unlisted: true})
+	if v.Action != ActionSell {
+		t.Errorf("leave-the-list sell was filtered: %+v", v)
+	}
+}
+
+func TestSizeShareOfCapital(t *testing.T) {
+	r := mustParse(t, config.RuleSizeShareOfCapital, "share", "0.045").(SizeShareOfCapital)
+	whole, err := r.Size(SizeInput{Symbol: "AAAA", Price: price("10.00"), Capital: money.MustParseMoney("2500.00"), Policy: money.WholeShares})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if whole.Quantity.String() != "11" || whole.Reason != "112.50 (4.5% of 2500.00) at 10.00 a share buys 11 shares" {
+		t.Errorf("size = %s %q", whole.Quantity, whole.Reason)
+	}
+	none, err := r.Size(SizeInput{Symbol: "AAAA", Price: price("10.00"), Policy: money.WholeShares})
+	if err != nil || !none.Quantity.IsZero() {
+		t.Errorf("no capital: %v %v", none, err)
+	}
+	if _, err := r.Size(SizeInput{Symbol: "AAAA", Capital: money.MustParseMoney("100.00"), Policy: money.WholeShares}); err == nil {
+		t.Error("a zero price was accepted")
+	}
+}
+
+func TestNumberSetting(t *testing.T) {
+	for _, bad := range []string{"0", "-1", "1001", "1e3", "abc"} {
+		if _, err := Parse(config.Rule{Type: config.RuleMaxPE, Settings: settings("max", bad)}); err == nil {
+			t.Errorf("max_pe max %q was accepted", bad)
+		}
+	}
+	if _, err := Parse(config.Rule{Type: config.RuleMaxPE, Settings: settings("max", "1000")}); err != nil {
+		t.Error(err)
+	}
+}
