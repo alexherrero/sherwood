@@ -105,6 +105,12 @@ CREATE TABLE research_status (
     -- When the data last stored, or NULL if it never has.
     stored_at  TEXT
         CHECK (stored_at IS NULL OR (length(stored_at) = 30 AND stored_at GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]Z')),
+    -- For dividends: the earliest date the stored record reaches back to,
+    -- once the long reach has stored. NULL otherwise.
+    reach_from TEXT
+        CHECK (reach_from IS NULL OR (length(reach_from) = 10
+               AND reach_from GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]')),
     PRIMARY KEY (symbol, kind),
-    CHECK (outcome <> 'stored' OR (detail = '' AND stored_at = checked_at))
+    CHECK (outcome <> 'stored' OR (detail = '' AND stored_at = checked_at)),
+    CHECK (kind = 'dividends' OR reach_from IS NULL)
 ) STRICT;
