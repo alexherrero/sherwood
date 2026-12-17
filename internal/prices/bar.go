@@ -34,6 +34,13 @@ type Bar struct {
 	Open, High, Low, Close money.Price
 	// Volume is the number of shares traded, split-adjusted like the prices.
 	Volume int64
+	// Dividend is the cash dividend per share that went ex on this date, as
+	// the source reported it on that day's share basis (never
+	// split-adjusted), or zero when none did. Only Tiingo reports it.
+	Dividend decimal.Decimal
+	// Split is the split factor that took effect on this date (4 for a
+	// four-for-one split), or zero when none did. Only Tiingo reports it.
+	Split decimal.Decimal
 }
 
 // DateString is the bar's trading date as YYYY-MM-DD.
@@ -158,6 +165,9 @@ type rawBar struct {
 	// split is the split factor that took effect on this date: 4 for a
 	// four-for-one split, 0.1 for a one-for-ten reverse split, 1 otherwise.
 	split decimal.Decimal
+	// div is the cash dividend per share that went ex on this date, zero
+	// when none did.
+	div decimal.Decimal
 }
 
 // splitAdjust turns raw bars, oldest first, into bars split-adjusted as of the
@@ -184,6 +194,12 @@ func splitAdjust(symbol string, raw []rawBar) ([]Bar, error) {
 		}
 		if b.Volume, err = toVolume(r.volume, factor); err != nil {
 			return nil, err
+		}
+		if r.div.IsPositive() {
+			b.Dividend = r.div
+		}
+		if !r.split.Equal(decimal.NewFromInt(1)) {
+			b.Split = r.split
 		}
 		bars[i] = b
 		// Bars before this one are on the basis before this date's split.

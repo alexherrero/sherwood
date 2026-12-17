@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -54,6 +55,11 @@ func writeDay(ctx context.Context, s *store.Store, d *Day, bars []storedBar, now
 			b.Symbol, b.DateString(), b.source, b.Open, b.High, b.Low, b.Close, b.Volume, at); err != nil {
 			return fmt.Errorf("prices: storing %s %s from %s: %w", b.Symbol, b.DateString(), b.source, err)
 		}
+		if b.source == d.PrimarySource {
+			if err = writeActions(ctx, tx, b, at); err != nil {
+				return err
+			}
+		}
 	}
 	date := d.DateString()
 	if _, err = tx.ExecContext(ctx, `DELETE FROM price_days WHERE trading_date = ?`, date); err != nil {
@@ -74,6 +80,32 @@ func writeDay(ctx context.Context, s *store.Store, d *Day, bars []storedBar, now
 	}
 	if err = tx.Commit(); err != nil {
 		return fmt.Errorf("prices: committing %s: %w", date, err)
+	}
+	return nil
+}
+
+// writeActions records a primary bar's dividend and split, if it has
+// either, as the source reported them, under the source's name. The
+// cross-check source's are never kept; a coin never has either.
+func writeActions(ctx context.Context, tx *sql.Tx, b storedBar, at string) error {
+	if coins.IsSymbol(b.Symbol) {
+		return nil
+	}
+	if b.Dividend.IsPositive() {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (symbol, ex_date, source) DO UPDATE SET amount = excluded.amount, fetched_at = excluded.fetched_at`,
+			b.Symbol, b.DateString(), b.Dividend.String(), b.source, at); err != nil {
+			return fmt.Errorf("prices: storing %s's dividend of %s: %w", b.Symbol, b.DateString(), err)
+		}
+	}
+	if b.Split.IsPositive() {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO splits (symbol, ex_date, factor, source, fetched_at) VALUES (?, ?, ?, ?, ?)
+			 ON CONFLICT (symbol, ex_date, source) DO UPDATE SET factor = excluded.factor, fetched_at = excluded.fetched_at`,
+			b.Symbol, b.DateString(), b.Split.String(), b.source, at); err != nil {
+			return fmt.Errorf("prices: storing %s's split of %s: %w", b.Symbol, b.DateString(), err)
+		}
 	}
 	return nil
 }

@@ -50,6 +50,7 @@ type tiingoBar struct {
 	Close       json.Number `json:"close"`
 	Volume      json.Number `json:"volume"`
 	SplitFactor json.Number `json:"splitFactor"`
+	DivCash     json.Number `json:"divCash"`
 }
 
 // DailyBars fetches the stock's daily bars from Tiingo.
@@ -139,6 +140,12 @@ func ParseTiingo(symbol string, body []byte) ([]Bar, error) {
 		}
 		if !rb.split.IsPositive() {
 			return nil, fmt.Errorf("%w: tiingo: bar %d has split factor 0", ErrBadResponse, i)
+		}
+		// divCash is absent from some responses; absent means none.
+		if r.DivCash != "" {
+			if rb.div, err = parseNumber("divCash", r.DivCash.String()); err != nil {
+				return nil, err
+			}
 		}
 		if i > 0 && !rb.date.After(raw[i-1].date) {
 			return nil, fmt.Errorf("%w: tiingo: bars are not in date order", ErrBadResponse)
