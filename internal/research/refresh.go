@@ -53,7 +53,7 @@ type Refresher struct {
 
 // Summary counts what a refresh did.
 type Summary struct {
-	Reached, ReachFailed, ReachLeft int
+	Reached, ReachFailed, ReachLeft               int
 	SECStored, SECNotCovered, SECFailed, SECFresh int
 	// SECSkipped says why SEC facts were not fetched at all, or is empty.
 	SECSkipped string

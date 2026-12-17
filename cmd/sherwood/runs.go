@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -368,13 +369,22 @@ func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) e
 	bars := map[string][]prices.Bar{}
 	from := r.TradingDate.AddDate(0, 0, -historyDays(r.TradingDate, in.holdings))
 	before := r.TradingDate.AddDate(0, 0, -1)
-	for _, sym := range in.Watched {
+	// The held stocks too: a buy_and_hold strategy sells a holding that
+	// has left its list.
+	for _, sym := range slices.Concat(in.Watched, in.Held) {
+		if _, done := bars[sym]; done {
+			continue
+		}
 		if bars[sym], err = prices.History(ctx, sr.store.Reader(), rp.PrimarySource, sym, from, before); err != nil {
 			return err
 		}
 	}
+	extras, err := signals.LoadExtras(ctx, sr.store.Reader(), in.file, rp.PrimarySource, slices.Sorted(maps.Keys(bars)))
+	if err != nil {
+		return err
+	}
 	plan, err := signals.EvaluateRun(signals.RunInputs{Strategy: in.file, Name: name, Date: r.TradingDate, At: at,
-		Prices: rp, Bars: bars, Holdings: in.holdings})
+		Prices: rp, Bars: bars, Holdings: in.holdings, Extras: extras})
 	if err != nil {
 		return err
 	}
