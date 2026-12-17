@@ -14,7 +14,7 @@ Your phone only ever gets a few fixed words, never a stock, an amount or a reaso
 |---|---|---|
 | Trading halted | The stop switch is on. | [Halts and their reset](#halts-and-their-reset) |
 | A scheduled job failed | A job's run ended in an error. You get one for each job and date, however many times it is retried, and the after-close job and its two retries count as one. | Activity's Jobs list, under the job's run, which says what went wrong |
-| Scheduled jobs ran late | Sherwood was not running when some jobs were due, so it is making them up now. You get one for each start that finds runs to make up, but not on the very first start of a new database. | Activity's Jobs list, to see the made-up runs finish |
+| Scheduled jobs ran late | Sherwood was not running when some jobs were due, so it is making them up now. You get one for each start that finds runs to make up, but not for a job that has never run: a new database's first start, or a strategy run just added to the strategy file. | Activity's Jobs list, to see the made-up runs finish |
 | The nightly backup failed | Last night's backup was not made, or the copy failed its check. You get one per night. | Activity's Jobs list, under the backup job, then [Restoring a backup](#restoring-a-backup) if you need one |
 | Broker login needed | The broker session has expired or the broker refused it. You get one for each stretch of refused calls, not one per call. | [Logging in again](#logging-in-again) |
 

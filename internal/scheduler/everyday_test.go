@@ -203,3 +203,48 @@ func TestMissedRunsAlertOncePerPassButNotOnFirstStart(t *testing.T) {
 	}
 	wantAlerts(t, alerts, "job_missed")
 }
+
+// TestANewJobsEarlierRunsAreNotCalledMissed: a job added to a database that
+// has run other jobs, such as a strategy's run just added to the strategy
+// file, did not exist when its earlier runs fell due. Making them up sends no
+// missed alert; once it has run, a run it misses does.
+func TestANewJobsEarlierRunsAreNotCalledMissed(t *testing.T) {
+	st := openStore(t)
+	alerts := &notifytest.Fake{}
+	rec := &recorder{}
+	ctx := context.Background()
+	old := rec.job("reconcile", 9, 0)
+
+	clk := clock.NewFake(et(2026, 11, 16, 9, 5))
+	if err := newRig(t, st, clk, Config{CatchUpDays: 2, Alerts: alerts}, old).s.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// The next morning a new job is added and sherwood restarts after its
+	// time, with reconcile on time: the new job's run is made up, unannounced.
+	clk.Set(et(2026, 11, 17, 9, 5))
+	added := rec.job("strategy-run:new@08:00", 8, 0)
+	r := newRig(t, st, clk, Config{CatchUpDays: 2, Alerts: alerts}, old, added)
+	if err := r.s.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantAlerts(t, alerts)
+	if strings.Contains(r.out.String(), "running late") {
+		t.Errorf("a new job's runs were called late:\n%s", r.out.String())
+	}
+	if got := rec.got(); !slices.Contains(got, "strategy-run:new@08:00 2026-11-17") {
+		t.Errorf("runs %q, want the new job's run made up", got)
+	}
+
+	// Down all of Wednesday morning: both jobs have run before, so their
+	// missed runs alert once.
+	clk.Set(et(2026, 11, 18, 12, 0))
+	again := newRig(t, st, clk, Config{CatchUpDays: 2, Alerts: alerts}, old, added)
+	if err := again.s.RunDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wantAlerts(t, alerts, "job_missed")
+	if !strings.Contains(again.out.String(), `"missed_runs":2`) {
+		t.Errorf("no missed-runs warning for both jobs:\n%s", again.out.String())
+	}
+}
