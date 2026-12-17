@@ -62,6 +62,7 @@ var jobWords = map[string]string{
 	"send-orders":         "Send approved orders",
 	"backup":              "Nightly backup",
 	"check-orders":        "Check open orders",
+	"research-data":       "Fetch dividend records and SEC figures",
 }
 
 // jobView is one job's last run.

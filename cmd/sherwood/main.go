@@ -21,6 +21,8 @@
 // check-strategy" and "sherwood fetch-bars" serve the setup skill on the Mac
 // (see setup.go), and "sherwood research-export" and "sherwood
 // research-upload" serve the nightly research job there (see research.go).
+// "sherwood fetch-research" runs the research data job by hand (see
+// researchdata.go).
 package main
 
 import (
@@ -175,6 +177,8 @@ func run(ctx context.Context, e env) (err error) {
 			return runResearchExport(ctx, e, e.args[1:])
 		case researchUploadCommand:
 			return runResearchUpload(ctx, e, e.args[1:])
+		case fetchResearchCommand:
+			return runFetchResearch(ctx, e, e.args[1:])
 		case assignCommand:
 			return runAssignHolding(ctx, e, e.args[1:])
 		case fundCommand:
@@ -289,6 +293,9 @@ func run(ctx context.Context, e env) (err error) {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
 	if err := registerAfterClose(e, sched, settings.Prices, strategy, db, stopSwitch, alertsOf(push), tr, logger); err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
+	}
+	if err := registerResearch(e, sched, settings, strategy, db, logger); err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
 
