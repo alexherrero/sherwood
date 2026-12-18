@@ -95,6 +95,12 @@ type stockData struct {
 	// Waiting is how many buys of the stock wait for approval.
 	Waiting int
 
+	// Watched is true when the stock is on the watchlist; a stock not held
+	// and not watched has a page because a strategy lists it.
+	Watched bool
+	// Research is the Dividends and Fundamentals cards, nil for a coin.
+	Research *researchView
+
 	Suggestions []suggestionView
 	// Note is the AI's latest note on a held stock, or its case for a
 	// watched one, when the feed is fresh.
@@ -162,11 +168,12 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if held == nil && !slices.Contains(watch, sym) && !s.tradesCoin(sym) {
+	watched := slices.Contains(watch, sym)
+	if held == nil && !watched && !s.inStrategy(sym) {
 		return nil, errNotFound
 	}
 
-	d := stockData{Symbol: sym, Class: s.strategy.ClassOf(sym).Label(), Held: held != nil}
+	d := stockData{Symbol: sym, Class: s.strategy.ClassOf(sym).Label(), Held: held != nil, Watched: watched}
 	rg := rangeOf(r)
 	for _, sr := range stockRanges {
 		d.Ranges = append(d.Ranges, activityFilter{Name: sr.name, Href: stockHref(sym, sr.key), Current: sr.key == rg.key})
@@ -223,6 +230,16 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 
 	if held != nil {
 		if d.Position, err = positionOf(ctx, tx, *held, set, bar, checked); err != nil {
+			return nil, err
+		}
+	}
+	if !coins.IsSymbol(sym) {
+		source, date := "", clock.DateOf(s.clock.Now())
+		var closing *money.Price
+		if bar != nil {
+			source, date, closing = bar.primary, bar.date, &bar.close
+		}
+		if d.Research, err = researchOf(ctx, tx, sym, source, closing, date); err != nil {
 			return nil, err
 		}
 	}
@@ -406,13 +423,9 @@ func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holding
 	return p, nil
 }
 
-// tradesCoin reports whether sym is a coin one of the strategies trades: a
-// coin has a page while a strategy holds or watches it, as the watchlist
-// takes stocks only.
-func (s *Server) tradesCoin(sym string) bool {
-	if !coins.IsSymbol(sym) {
-		return false
-	}
+// inStrategy reports whether one of the strategies lists sym. Such a stock
+// or coin has a page even when it is neither held nor on the watchlist.
+func (s *Server) inStrategy(sym string) bool {
 	for _, def := range s.strategy.Strategies {
 		if slices.Contains(def.Stocks, sym) {
 			return true
