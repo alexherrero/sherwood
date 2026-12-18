@@ -1041,7 +1041,7 @@ textarea {
 
 /*
  * 13. Stock Detail (.stock-head, .back-link, .stock-quote, .stock-close,
- *     .chart, .chart-ranges, .chart-source, .stat-grid, .suggestion, .tag,
+ *     .chart, .chart-ranges, .chart-source, .stat-grid, .year-table, .suggestion, .tag,
  *     .ai-card, .badge--ai, .visually-hidden)
  *     One page per stock: the close as the largest number with the day's
  *     change, a server-drawn SVG chart whose line, area and marks take their
@@ -1208,6 +1208,35 @@ textarea {
 
 .stat-grid .delta {
   font-size: 1rem;
+}
+
+/* Fundamentals by fiscal year: a small table that scrolls sideways on a
+   narrow phone rather than wrapping its figures. */
+.year-table {
+  display: block;
+  overflow-x: auto;
+  width: 100%;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.year-table th,
+.year-table td {
+  padding: var(--space-1) var(--space-2);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.year-table thead th {
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.year-table tbody th {
+  text-align: left;
+  font-weight: 600;
 }
 
 .suggestion + .suggestion {

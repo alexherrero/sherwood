@@ -16,6 +16,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/research"
 	"github.com/alexherrero/sherwood/internal/rules"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -140,6 +141,18 @@ type Inputs struct {
 	// only its own book's holdings, and shares no strategy owns get no
 	// signals. When nil, every strategy sees Holdings.
 	Books *holdings.Books
+	Extras
+}
+
+// Extras is what only some rules read: the filters' research data and
+// buy_and_hold's last sells.
+type Extras struct {
+	// Research is each stock's stored research data, or nil. A stock with
+	// none gets no Research, and every filter fails it.
+	Research map[string]*research.Data
+	// LastSold is, by strategy and then stock, the trading date the
+	// strategy last sold the stock.
+	LastSold map[string]map[string]time.Time
 }
 
 // Plan is what one rules run decided.
@@ -192,7 +205,7 @@ func Evaluate(in Inputs) (*Plan, error) {
 		if in.Books != nil {
 			own = in.Books.Holdings(def.Name)
 		}
-		err := evaluateDef(plan, def, own, in.Strategy.Hash, date, time.Time{},
+		err := evaluateDef(plan, def, own, in.Extras, in.Strategy.Hash, date, time.Time{},
 			func(sym string) bool { return !in.Day.Excluded(sym) },
 			func(sym string, active bool) ([]rules.Bar, error) { return barsFor(in.Bars[sym], sym, ds, active) },
 			func(sym string, kind Kind) string { return Key(def.Name, sym, kind.Side(), kind, date) },
@@ -209,7 +222,7 @@ func Evaluate(in Inputs) (*Plan, error) {
 // signals and suggestions to plan. active says which stocks have usable
 // prices, bars gives each stock's bars, and key each signal's key; a stock
 // that is not active is added to excluded.
-func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, hash string, date, at time.Time,
+func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, ex Extras, hash string, date, at time.Time,
 	active func(string) bool, bars func(string, bool) ([]rules.Bar, error), key func(string, Kind) string,
 	excluded map[string]bool) error {
 	held := make(map[string]*rules.Holding, len(own))
@@ -224,7 +237,18 @@ func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, has
 	if err != nil {
 		return err
 	}
-	symbols := slices.Compact(slices.Sorted(slices.Values(def.Stocks)))
+	symbols := slices.Clone(def.Stocks)
+	unlisted := map[string]bool{}
+	if set.HoldsList {
+		// buy_and_hold sells a holding that has left the list.
+		for _, h := range own {
+			if !slices.Contains(def.Stocks, h.Symbol) {
+				symbols = append(symbols, h.Symbol)
+				unlisted[h.Symbol] = true
+			}
+		}
+	}
+	symbols = slices.Compact(slices.Sorted(slices.Values(symbols)))
 	inputs := make([]rules.Input, len(symbols))
 	on := make([]bool, len(symbols))
 	for i, sym := range symbols {
@@ -236,7 +260,11 @@ func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, has
 		if err != nil {
 			return err
 		}
-		inputs[i] = rules.Input{Symbol: sym, Bars: b, Holding: held[sym], At: at}
+		inputs[i] = rules.Input{Symbol: sym, Bars: b, Holding: held[sym], At: at, Unlisted: unlisted[sym],
+			LastSold: ex.LastSold[def.Name][sym]}
+		if d := ex.Research[sym]; d != nil {
+			inputs[i].Research = d.View(date)
+		}
 	}
 	verdicts, err := set.Combine(inputs, func(i int) bool { return on[i] })
 	if err != nil {
@@ -280,6 +308,7 @@ type RunInputs struct {
 	Bars map[string][]prices.Bar
 	// Holdings are the strategy's book's holdings.
 	Holdings []holdings.Holding
+	Extras
 }
 
 // EvaluateRun runs one strategy's rules at one of its scheduled runs. The
@@ -311,7 +340,7 @@ func EvaluateRun(in RunInputs) (*Plan, error) {
 	agreed := in.Prices.Agreed()
 	plan := &Plan{Date: date}
 	excluded := map[string]bool{}
-	err := evaluateDef(plan, def, in.Holdings, in.Strategy.Hash, date, in.At,
+	err := evaluateDef(plan, def, in.Holdings, in.Extras, in.Strategy.Hash, date, in.At,
 		func(sym string) bool { _, ok := agreed[sym]; return ok },
 		func(sym string, active bool) ([]rules.Bar, error) {
 			out := make([]rules.Bar, 0, len(in.Bars[sym])+1)

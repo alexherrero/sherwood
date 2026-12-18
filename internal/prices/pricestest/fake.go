@@ -105,6 +105,8 @@ func Bar(symbol, date, open, high, low, closing string, volume int64) prices.Bar
 		Low:    money.MustParsePrice(low),
 		Close:  money.MustParsePrice(closing),
 		Volume: volume,
+		// Like Tiingo, the fake gives each date's dividend and split.
+		Reported: true,
 	}
 }
 

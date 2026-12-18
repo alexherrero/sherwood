@@ -48,6 +48,8 @@ type Settings struct {
 	Notifications Notifications `yaml:"notifications"`
 	// Prices holds the price sources' keys.
 	Prices PriceKeys `yaml:"prices"`
+	// Research holds the research data sources' settings.
+	Research Research `yaml:"research"`
 	// Mode is paper or live.
 	Mode Mode `yaml:"mode"`
 	// DataDir is the application-data folder.
@@ -98,6 +100,22 @@ type PriceKeys struct {
 	// Twelve Data replaced Stooq, so start-up can say what to do instead of
 	// naming an unknown field. Its value is never kept.
 	RetiredStooqKey retiredField `yaml:"stooq_api_key"`
+}
+
+// MaxSECContactLen is the longest research.sec_contact accepted.
+const MaxSECContactLen = 200
+
+// Research holds the settings of the sources research data comes from.
+// Dividends ride on the primary price source's daily prices and need no
+// setting of their own.
+type Research struct {
+	// SECContact is who sherwood says it is to the SEC: a name and an email
+	// address, such as "Your Name you@example.com". The SEC asks every
+	// automated caller of its APIs to name itself this way, so it goes in
+	// the User-Agent of each SEC request, and nowhere else: never in a log.
+	// Without it sherwood fetches no SEC figures, and the filters that need
+	// them hold back every buy.
+	SECContact string `yaml:"sec_contact"`
 }
 
 // retiredField records only that a retired setting is present.
@@ -194,11 +212,35 @@ func ParseSettings(data []byte) (*Settings, error) {
 		p.add("prices.stooq_api_key is no longer used: Twelve Data replaced Stooq as the cross-check; " +
 			"delete that line and set prices.twelvedata_api_key")
 	}
+	if c := s.Research.SECContact; c != "" {
+		if err := CheckSECContact(c); err != nil {
+			p.add("%s", err.Error())
+		}
+	}
 
 	if err := p.err(); err != nil {
 		return nil, err
 	}
 	return &s, nil
+}
+
+// CheckSECContact checks a research.sec_contact: at most MaxSECContactLen
+// printable characters, holding an email address. Its errors never repeat
+// the value.
+func CheckSECContact(c string) error {
+	if len(c) > MaxSECContactLen {
+		return fmt.Errorf("research.sec_contact is longer than %d characters", MaxSECContactLen)
+	}
+	for _, r := range c {
+		if r < 0x20 || r > 0x7e {
+			return errors.New("research.sec_contact must be plain printable text on one line")
+		}
+	}
+	at := strings.IndexByte(c, '@')
+	if at <= 0 || at == len(c)-1 || !strings.Contains(c[at:], ".") {
+		return errors.New("research.sec_contact must hold a name and an email address, such as \"Your Name you@example.com\"")
+	}
+	return nil
 }
 
 // The address ranges Tailscale assigns to tailnet devices: the shared CGNAT

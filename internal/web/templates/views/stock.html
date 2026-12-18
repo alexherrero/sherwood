@@ -63,10 +63,63 @@
 {{- end}}
 <p class="card-foot field-hint">Held since {{.Position.Opened}}.{{if not .Position.Priced}} No checked closing price is stored yet, so it has no value.{{end}}</p>
 {{- else -}}
-<p class="card-body">Not held. {{.Symbol}} is on the watchlist, so the rules check it for a buy each trading evening.</p>
+<p class="card-body">Not held. {{.Symbol}} is {{if .Watched}}on the watchlist{{else}}on a strategy's list{{end}}, so the rules check it for a buy each trading evening.</p>
 {{- end}}
 {{if .Waiting}}<p class="card-foot"><strong>{{.Waiting}} {{if eq .Waiting 1}}order{{else}}orders{{end}} for {{.Symbol}} {{if eq .Waiting 1}}waits{{else}}wait{{end}} for your approval.</strong> <a href="/approvals">Review</a></p>{{end}}
 </section>
+{{with .Research -}}
+<section class="card" aria-labelledby="dividends">
+<div class="card-head">
+<h2 class="card-title" id="dividends">Dividends</h2>
+{{if .Paying}}<span class="card-subtitle">{{if .YearsPaid}}Paid {{.YearsPaid}} {{if eq .YearsPaid 1}}year{{else}}years{{end}} running{{else}}Paying{{end}}</span>{{end}}
+</div>
+{{if .Paying -}}
+<dl class="stat-grid">
+<div><dt>Yield</dt><dd>{{if .Yield}}{{.Yield}}{{else}}Not available{{end}}</dd></div>
+<div><dt>Past year</dt><dd>{{.Trailing}} a share</dd></div>
+</dl>
+{{- else -}}
+<p class="card-body">{{.DividendsNo}}</p>
+{{- end}}
+{{with .Latest -}}
+<ul class="rows" aria-label="Latest dividends">
+{{- range .}}
+<li class="row"><span class="row-label">Ex-date {{.Label}}</span><span>{{.Value}}</span></li>
+{{- end}}
+</ul>
+{{- end}}
+<p class="card-foot field-hint">Per share, adjusted for later splits, from the primary price source.{{if .RecordFrom}} The record reaches back to {{.RecordFrom}}.{{end}}</p>
+</section>
+<section class="card" aria-labelledby="fundamentals">
+<div class="card-head">
+<h2 class="card-title" id="fundamentals">Fundamentals</h2>
+{{if .PeriodEnd}}<span class="card-subtitle">Twelve months to {{.PeriodEnd}}</span>{{end}}
+</div>
+{{with .Figures -}}
+<dl class="stat-grid">
+{{- range .}}
+<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>
+{{- end}}
+</dl>
+{{- end}}
+{{with .Years -}}
+<table class="year-table">
+<caption class="visually-hidden">Figures by fiscal year</caption>
+<thead><tr><th scope="col">Year to</th><th scope="col">Revenue</th><th scope="col">Net income</th><th scope="col">EPS</th><th scope="col">Free cash</th></tr></thead>
+<tbody>
+{{- range .}}
+<tr><th scope="row">{{.End}}</th><td>{{.Revenue}}</td><td>{{.NetIncome}}</td><td>{{.EPS}}</td><td>{{.FreeCash}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{if .FiguresNone -}}
+<p class="card-body">{{.FiguresNone}}</p>
+{{- else -}}
+<p class="card-foot field-hint">From {{if .Company}}{{.Company}}'s{{else}}its{{end}} SEC filings, the latest filed {{.Filed}}.</p>
+{{- end}}
+</section>
+{{- end}}
 <section class="card" aria-labelledby="rules">
 <div class="card-head">
 <h2 class="card-title" id="rules">Rule suggestion</h2>

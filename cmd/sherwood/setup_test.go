@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -525,5 +528,118 @@ strategies:
 	if !strings.Contains(report, "Runs:             30") || !strings.Contains(report, "2025-03-04 10:00 sell") ||
 		!strings.Contains(report, "Crypto fees:") {
 		t.Errorf("report:\n%s", report)
+	}
+}
+
+// TestFetchBarsWritesResearchFilesForTheFilters checks that a strategy with
+// filter rules gets a research file beside each stock's bars, from the
+// price source's dividends and a stand-in for the SEC, and that the
+// back-test reads them: the stock the SEC has figures for is bought once
+// they are filed, the one it lists no company for never is, and the report
+// says why.
+func TestFetchBarsWritesResearchFilesForTheFilters(t *testing.T) {
+	f := writeExamples(t, nil, func(s string) string {
+		return strings.Replace(s, `      - type: moving_average_cross
+        settings:
+          fast_days: 20
+          slow_days: 50
+`, `      - type: buy_and_hold
+        settings:
+          rebuy_after_days: 30
+      - type: min_dividend_yield
+        settings:
+          min: 0.001
+      - type: max_pe
+        settings:
+          max: 1000
+`, 1)
+	})
+	symbols := []string{"AAPL", "KO", "MSFT"}
+	orig := filepath.Join(f.dir, "orig")
+	if err := os.Mkdir(orig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeBars(t, orig, symbols...)
+	loaded, err := backtest.LoadCSVDir(orig, symbols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &actionSource{Source: pricestest.New("tiingo"), by: map[string][]prices.Action{}}
+	for _, sym := range symbols {
+		for _, b := range loaded[sym] {
+			b.Symbol = sym
+			src.Add(b)
+		}
+		for _, d := range []string{"2022-03-01", "2022-06-01", "2022-09-01", "2022-12-01",
+			"2023-03-01", "2023-06-01", "2023-09-01", "2023-12-01"} {
+			day, _ := time.Parse(time.DateOnly, d)
+			src.by[sym] = append(src.by[sym], prices.Action{Date: day, Dividend: decimal.RequireFromString("0.25")})
+		}
+	}
+	facts, err := os.ReadFile(filepath.Join("..", "..", "internal", "research", "testdata", "companyfacts.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const contact = "Example Name someone@example.com"
+	sec := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("User-Agent") != contact {
+			w.WriteHeader(http.StatusForbidden)
+			return
+		}
+		switch r.URL.Path {
+		case "/files/company_tickers.json":
+			_, _ = io.WriteString(w, `{"0":{"cik_str":1111111,"ticker":"AAPL","title":"Example Widgets Inc"}}`)
+		case "/api/xbrl/companyfacts/CIK0001111111.json":
+			_, _ = w.Write(facts)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer sec.Close()
+	e := env{secBase: sec.URL, priceSources: func(config.PriceKeys) (prices.Source, prices.Source) { return src, nil }}
+	e.getenv = func(k string) string {
+		switch k {
+		case envTiingoToken:
+			return fakeToken
+		case envSECContact:
+			return contact
+		}
+		return ""
+	}
+	out := filepath.Join(f.dir, "bars")
+	stdout, _, err := runCmd(t, e, "fetch-bars", "-strategy", f.strategy, "-out", out, "-from", "2024-01-01", "-to", "2024-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"AAPL: 8 dividends and 0 splits since 1999-12-31", "MSFT: 8 dividends and 0 splits since 1999-12-31, no SEC figures",
+		"wrote 3 research files"} {
+		if !strings.Contains(stdout, want) {
+			t.Errorf("output lacks %q:\n%s", want, stdout)
+		}
+	}
+	if strings.Contains(stdout, contact) {
+		t.Error("the contact reached the output")
+	}
+	report, _, err := backtestRun(t, "-strategy", f.strategy, "-bars", out, "-trades")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"Filter data:      AAPL: its SEC figures start with a filing of 2024-02-15, after the first day",
+		"Filter data:      MSFT: no SEC figures (the SEC lists no company under MSFT)",
+		"buy  AAPL",
+	} {
+		if !strings.Contains(report, want) {
+			t.Errorf("report lacks %q:\n%s", want, report)
+		}
+	}
+	for _, line := range strings.Split(report, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 3 || fields[1] != "buy" {
+			continue
+		}
+		if fields[2] != "AAPL" || fields[0] < "2024-02-15" {
+			t.Errorf("bought before the filter data allowed: %s", line)
+		}
 	}
 }

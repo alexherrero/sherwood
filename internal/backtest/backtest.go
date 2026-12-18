@@ -14,6 +14,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/fill"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/research"
 	"github.com/alexherrero/sherwood/internal/rules"
 )
 
@@ -39,6 +40,9 @@ type Config struct {
 	// dates. The zero time leaves that end open. Bars before From are still
 	// read by the rules as history.
 	From, To time.Time
+	// Research is each stock's research data, for the filter rules, keyed
+	// by symbol. A stock with none fails every filter.
+	Research map[string]*research.Data
 }
 
 // ErrConfig is wrapped by the error Run returns for a bad Config.
@@ -98,6 +102,8 @@ type Result struct {
 	// Runs, for a replay at a strategy's run times, is how many runs were
 	// replayed; zero for a replay on daily closes.
 	Runs int
+	// Notes say where the filter rules' data falls short of the replay.
+	Notes []string
 }
 
 // Report is a back-test of every strategy in a strategy file.
@@ -190,7 +196,9 @@ type sim struct {
 	cash    money.Money
 	held    map[string]*position
 	pending []order
-	res     *Result
+	// lastSold is each stock's last sell date, for buy_and_hold.
+	lastSold map[string]time.Time
+	res      *Result
 
 	peak, sumValue money.Money
 	// fills are the strategy's own fills so far, for a coin fee's tier
@@ -280,6 +288,7 @@ func runStrategy(cfg Config, def config.StrategyDef) (*Result, error) {
 		return nil, fmt.Errorf("%w: no trading dates in the range", ErrConfig)
 	}
 	s.finish()
+	s.res.Notes = researchNotes(cfg, def, s.rules, s.res.First)
 	return s.res, nil
 }
 
@@ -301,17 +310,18 @@ func newSim(cfg Config, def config.StrategyDef) (*sim, error) {
 		return nil, fmt.Errorf("%w: buy_limit_margin %q", ErrConfig, cfg.Strategy.Limits.BuyLimitMargin)
 	}
 	s := &sim{
-		cfg:     cfg,
-		def:     def,
-		rules:   sr,
-		policy:  money.PolicyFor(cfg.Strategy.Limits.FractionalShares),
-		margin:  margin,
-		maxHeld: min(def.Limits.MaxHoldings, config.MaxHoldings),
-		symbols: slices.Sorted(slices.Values(def.Stocks)),
-		series:  map[string]*series{},
-		cash:    capital,
-		held:    map[string]*position{},
-		res:     &Result{Name: def.Name, Capital: capital},
+		cfg:      cfg,
+		def:      def,
+		rules:    sr,
+		policy:   money.PolicyFor(cfg.Strategy.Limits.FractionalShares),
+		margin:   margin,
+		maxHeld:  min(def.Limits.MaxHoldings, config.MaxHoldings),
+		symbols:  slices.Sorted(slices.Values(def.Stocks)),
+		series:   map[string]*series{},
+		cash:     capital,
+		held:     map[string]*position{},
+		lastSold: map[string]time.Time{},
+		res:      &Result{Name: def.Name, Capital: capital},
 	}
 	s.symbols = slices.Compact(s.symbols)
 	return s, nil
@@ -500,6 +510,7 @@ func (s *sim) applyAt(o order, day fill.Day, at time.Time, where string) error {
 			p.basis = p.basis.Sub(basis)
 		}
 		t.Side = Sold
+		s.lastSold[o.symbol] = at
 		t.Profit = f.Value.Sub(fee).Sub(basis)
 		s.res.Sells++
 		if o.stop {
@@ -566,7 +577,11 @@ func (s *sim) decide(d int) error {
 		if err != nil {
 			return err
 		}
-		inputs = append(inputs, rules.Input{Symbol: sym, Bars: se.rules[:end+1], Holding: h})
+		in := rules.Input{Symbol: sym, Bars: se.rules[:end+1], Holding: h, LastSold: s.lastSold[sym]}
+		if r := s.cfg.Research[sym]; r != nil && len(s.rules.Filters) > 0 && end >= 0 {
+			in.Research = r.View(se.bars[end].Date)
+		}
+		inputs = append(inputs, in)
 	}
 	verdicts, err := s.rules.Combine(inputs, func(i int) bool {
 		_, _, ok := s.barOn(s.symbols[i], d)

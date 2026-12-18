@@ -41,15 +41,17 @@ The [settings and strategy file reference](settings-and-strategy-files#rules) co
 | Whole number | Digits only, such as `20` | Within the range the setting gives. No sign, decimal point or exponent. |
 | Fraction | A plain decimal such as `0.05`, which means 5% | Above 0 and below 1. `.05`, `5e-2`, `5%` and a sign are refused. |
 | Dollar amount | A plain decimal such as `"250.00"` | Above 0, with at most two decimal places. |
+| Number | A plain decimal such as `25` or `1.5` | Above 0 and at most 1000. Used for ratios that can pass 1, such as price to earnings. |
 
 Like the limits, these are read from the exact text you wrote and never pass through a floating-point number, so `0.05` stays exactly `0.05`.
 
-### The four kinds of rule
+### The five kinds of rule
 
 - **Signal rules** look at one stock's prices and say buy, add, sell or no change. A buy is for a stock the strategy does not hold, and an add is for one it does.
 - **The ranking rule** looks at all of a strategy's stocks together, because a rank only means something among the others. It can also say trim.
 - **Stop rules** work out a holding's stop price, and say sell when the stock has closed at or below it. They run only for stocks the strategy holds.
 - **Sizing rules** decide how many shares a buy is for. They never decide whether to buy.
+- **Filter rules** read a stock's dividends and SEC figures and let a buy or add through only when the stock passes. They never buy or sell on their own. See [Research data the filters read](#research-data-the-filters-read).
 
 A working strategy usually has at least one signal or ranking rule to say when to buy, one stop rule to protect what it holds, and exactly one sizing rule. A strategy with no sizing rule never buys.
 
@@ -71,6 +73,8 @@ Each stock gets one answer a day from all of its strategy's rules together. The 
 4. A buy or add.
 5. No change.
 
+Then every filter rule looks at a buy or add. If the stock fails any filter, the answer becomes no change, with that filter's reason, such as `min_dividend_yield: yields 1.2%, below 2%`. A held stock that fails gets a hold suggestion that says so, such as `min_dividend_yield: no longer passes: yields 1.2%, below 2%`; sherwood does not sell it for that. Filters never hold back a sell, a trim or a stop.
+
 So a stop always comes first, any sell beats a buy, and a trim beats a buy. The reason recorded with the signal is that of the first rule, in the order the rules are written in the file, that gave the winning answer. It is written as the rule type and the rule's own reason, such as `breakout: closed at 10.50, above its 50-day high of 10.00`. When a strategy has more than one stop rule, a holding's stop is the highest of them.
 
 The daily run and the back-tester both use this same combining code, so a back-test and a live day decide alike.
@@ -83,6 +87,8 @@ Besides each setting's own range, sherwood checks these within each strategy whe
 - `size_by_risk` needs a `fixed_stop` or a `trailing_stop` in the same strategy, because it sizes from the distance to the stop.
 - `moving_average_cross`'s `slow_days` must be more than its `fast_days`.
 - `momentum_ranking`'s `exit_rank` must be at least its `top`, and its `top` must be fewer than the strategy's number of stocks, or it could never signal.
+- `buy_and_hold` cannot sit beside another signal or ranking rule, because it already buys the whole list.
+- A strategy with `buy_and_hold` cannot set `include_watchlist`, or it would buy every stock on the watchlist.
 
 ## Rule types
 
@@ -203,6 +209,139 @@ Holds a stock or coin between two of its strategy's runs: buys at the buy_at run
 
 Both times must be among the strategy's `runs:`, and they must differ; write them in quotes. At any other run, and in the after-close run or a back-test on daily closes, the rule gives no change: it trades only at set times of day. An order a run makes goes out at the strategy's next run, and on paper it fills against the price checked at the run after that. So give each time two runs straight after it. For example, with `runs: ["09:20", "09:25", "09:30", "15:50", "15:55", "16:00"]`, `buy_at: "15:50"` and `sell_at: "09:20"`, the 15:50 run decides the buy, it goes out at 15:55 and fills at the 16:00 price; the next day's 09:20 run decides the sell, it goes out at 09:25 and fills at the 09:30 price. A back-test on intraday bars replays exactly this (see [Intraday back-tests](#intraday-back-tests)).
 
+### `buy_and_hold`
+
+**Kind:** signal rule.
+
+Holds every stock on the strategy's list: buys each one it does not hold, never adds or trims, and sells a holding only when the stock leaves the list. Stop rules still sell; after any sell it waits before buying that stock again.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `rebuy_after_days` | a whole number from 1 to 300 | trading days to wait after selling a stock before buying it again |
+
+Unlike the other signal rules, it says buy on every day a listed stock is not held, so a buy you decline is proposed again the next day. Put filter rules beside it to choose which listed stocks it buys. A holding that is no longer in the strategy's `stocks` gets a sell, such as `no longer on the strategy's list`, at the next run. After the strategy sells a stock, for any reason, it waits `rebuy_after_days` trading days before buying it again, such as `sold on 2026-03-02; waits 60 trading days to buy again, and 12 have passed`. In a back-test the wait counts the replay's own sells.
+
+### `dividend_history`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if it has paid a cash dividend at least every 400 days, without a break, for at least the set number of years.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `years` | a whole number from 1 to 20 | years in a row the stock must have paid |
+
+The stock passes with a reason such as `has paid dividends for 14 years in a row`. It fails when its latest dividend went ex more than 400 days ago, when the run of payments is shorter than `years`, or when its dividend record does not reach back `years` years.
+
+### `dividend_no_cut`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if, over the set number of years, no year's dividends per share were lower than the year before's.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `years` | a whole number from 1 to 19 | years back in which no year's dividends may be lower than the year before |
+
+Years are counted by date, back from half the stock's usual gap between payments after its latest one, so a payment that drifts by a few weeks stays in its own year, and a change of schedule, such as two payments a year becoming four smaller ones, still shows as a cut. A special payment counts in its year, so the year after it can look like a cut. Amounts are per share after splits. Only years the record fully covers count, and the record must reach back `years` + 1 years.
+
+### `min_dividend_yield`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if its last year's dividends are at least min of its latest close.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `min` | a fraction above 0 and below 1, such as 0.05 for 5% | least yield: the last year's dividends per share over the latest close |
+
+The last year's dividends are the latest year as `dividend_no_cut` counts one. A stock that has not paid within 400 days yields nothing and fails.
+
+### `max_payout_ratio`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if its last year's dividends per share are at most max of its earnings per share over the last twelve months.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `max` | a fraction above 0 and below 1, such as 0.05 for 5% | most of its earnings per share it may pay out in dividends |
+
+Earnings per share are diluted where the filings give them, basic otherwise. A stock with earnings at or below zero fails.
+
+### `max_pe`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if its latest close is at most max times its earnings per share over the last twelve months.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `max` | a number above 0 and at most 1000, such as 25 or 1.5 | highest price to earnings: the latest close over the last twelve months' earnings per share |
+
+A stock with earnings at or below zero fails, with the reason `its earnings per share are not above zero`.
+
+### `min_return_on_equity`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if its net income over the last twelve months is at least min of its shareholders' equity.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `min` | a fraction above 0 and below 1, such as 0.05 for 5% | least return on equity: the last twelve months' net income over shareholders' equity |
+
+Equity is the latest balance sheet's. A company whose equity is at or below zero fails.
+
+### `max_debt_to_equity`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if its long-term debt is at most max times its shareholders' equity.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `max` | a number above 0 and at most 1000, such as 25 or 1.5 | highest long-term debt over shareholders' equity, such as 1.5 |
+
+Long-term debt is the total the latest balance sheet gives, or its long-term and current parts added together. A company that reports no long-term debt fails, because sherwood cannot tell no debt from a figure it does not read.
+
+### `positive_free_cash_flow`
+
+**Kind:** filter rule.
+
+Lets a stock be bought only if its free cash flow (operating cash flow less capital spending) was above zero in each of its latest fiscal years, as many as set.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `years` | a whole number from 1 to 10 | latest fiscal years that must each have free cash flow above zero |
+
+Each year needs both figures in the annual report. A company with fewer fiscal years filed than `years` fails, and so does one whose latest fiscal year ended more than 18 months ago.
+
+### `size_share_of_capital`
+
+**Kind:** sizing rule.
+
+Sizes each buy to spend at most a fixed share of the strategy's capital, rounded down to the share policy, so a strategy can weight its stocks equally.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `share` | a fraction above 0 and below 1, such as 0.05 for 5% | the share of the strategy's capital each buy spends at most |
+
+The strategy's capital is the value of its book, as for `size_by_risk`. The amount is that capital times `share`, rounded to the cent, divided by the buy's limit price and rounded down. Set `share` a little under the strategy's `max_stock_share`, such as `0.045` under `0.05`, so the buy limit's margin above the close does not take a new holding past the limit.
+
+## Research data the filters read
+
+The filter rules read two kinds of data sherwood keeps for every stock that is on the watchlist, in a strategy's `stocks` or held. Both come from free sources and cost nothing to run.
+
+- **Dividends and splits** come from the primary price source, Tiingo. Once per stock the nightly research data job fetches its record back 25 years, and the after-close fetch then keeps it current, removing one the source has since corrected away. Until the long record is fetched, the dividend filters fail.
+- **Company figures** come from the SEC's XBRL company facts, the figures companies file in their 10-K and 10-Q reports. The research data job fetches each stock's once a week. It needs `research.sec_contact` in the settings file, a name and email the SEC asks every program to send; see the [settings reference](settings-and-strategy-files#research).
+
+The rules see the data as it was known on the day they decide: dividends gone ex by then, and figures from filings filed by then. Twelve-month figures are the latest fiscal year plus the year to date since, less the same period a year before. Dividends, earnings per share and the share count are adjusted for splits after them, so they match the split-adjusted closes. A company with several classes of stock has its classes' share counts added up.
+
+Every filter **fails closed**. A stock with no data, data that could not be fetched, or a figure the filter reads for a period that ended more than 15 months ago fails the filter, with the reason in the hold suggestion or on the stock's page. An ETF, a fund or a foreign company has no SEC figures, so it fails every filter that reads them. There is one source for each kind of data, so the price cross-check does not apply to it: a filter only holds a buy back, and never makes an order.
+
+Each stock's page shows the same data in its Dividends and Fundamentals cards.
+
 ## Commands that check and test a strategy
 
 These run on any computer with Go and a checkout of the repo, such as your Mac. Build the binary once with `go build -o ~/sherwood-setup/sherwood ./cmd/sherwood` from the repo root, or use `go run ./cmd/sherwood` in its place. None of them opens sherwood's database, reads the settings file or reaches a broker. [Set up and back-test a strategy](../how-to/set-up-and-back-test-a-strategy) walks through them in order.
@@ -228,10 +367,13 @@ Checks the file exactly as sherwood does when it starts: the file's shape, the l
 | `-to DATE` | The last date to fetch. Defaults to the last trading date whose session has closed. |
 | `-strategy FILE` | The strategy file whose stocks to fetch. Defaults as for `check-strategy`. |
 | `-token-file FILE` | A file holding your Tiingo token. Defaults to the `SHERWOOD_TIINGO_TOKEN` environment variable. |
+| `-sec-contact CONTACT` | Your name and email, sent to the SEC as it asks, for the SEC figures in the research files. Defaults to the `SHERWOOD_SEC_CONTACT` environment variable. Used only when a strategy has a filter rule. |
 | `-crypto-interval FREQ` | Optional. Fetches each coin's intraday bars at this Tiingo frequency, such as `30min` or `1hour`, from Tiingo's crypto endpoint, for an [intraday back-test](#intraday-back-tests). Left out, a coin gets daily bars like a stock. |
 | `-chunk-days N` | With `-crypto-interval`, the days of bars asked for in one request, 1 to 366. Defaults to 90. |
 
 Writes one bars file for every stock and coin in every strategy, from Tiingo, with the same split adjustment sherwood uses on the NAS. Prices are adjusted for splits but not for dividends. A coin's daily bar is its UTC calendar day, every day of the week. The token is never taken as a flag value, and a token file that anyone but you can read is refused. Each stock costs one Tiingo request, and a coin's intraday bars one request per `-chunk-days` days; the free plan allows 50 an hour and 1,000 a day, so five years of 30-minute bars for one coin at the default 90 days is 21 requests. Lower `-chunk-days` if Tiingo returns fewer bars than the range asked for. The first error stops the run and leaves no half-written file.
+
+When a strategy has a filter rule, it also writes a [research file](#research-files) for every stock: one more Tiingo request for its dividends and splits over 25 years, and, with a contact, one SEC request for its figures. Without a contact the files hold no SEC figures, and it says so.
 
 ### `sherwood backtest`
 
@@ -274,6 +416,10 @@ Time,Open,High,Low,Close
 - The header is exactly `Time,Open,High,Low,Close`, with an optional `,Volume` at the end.
 - Each time is when the bar starts, written in RFC 3339 (`2024-01-02T14:30:00Z`), oldest first.
 - Prices are exact decimals, kept to every place given.
+
+## Research files
+
+For the filter rules, the back-tester reads `<SYMBOL>.research.json` from the bars folder when it is there: the stock's dividends and splits, how far back its dividend record reaches, and the SEC facts its figures are worked out from. `fetch-bars` writes it; it is not meant to be written by hand. A stock with no research file fails every filter. The back-test applies the data as the live rules do, as it was known on each day, so a stock is never bought on a filing that came out later.
 
 ## How a back-test works
 
@@ -332,6 +478,7 @@ For each strategy the report gives:
 - **Turnover:** the value bought plus the value sold, halved, over the average daily value. 1.00 means the strategy traded its whole value once.
 - The orders filled and unfilled, the buys blocked for cash, for `max_holdings` or for want of a sizing rule, and the stocks held at the end.
 - **Crypto fees:** the fees the coin fills paid, when there were any.
+- **Filter data:** for a strategy with filter rules, each stock whose research data starts after the first day replayed, or is missing. Its filters fail until the data starts, so its early days are not a fair test.
 
 Every figure is worked out in exact decimals and rounded to two places in the report. The report itself says it is a replay of past prices, not a forecast and not financial advice.
 

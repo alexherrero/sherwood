@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,8 @@ import (
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/research"
+	"github.com/alexherrero/sherwood/internal/rules"
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
@@ -82,6 +86,9 @@ func (r *Runner) run(ctx context.Context, in Inputs) (*Result, error) {
 		if in.Bars, err = r.loadBars(ctx, q, in); err != nil {
 			return nil, err
 		}
+		if in.Extras, err = LoadExtras(ctx, q, strategy, in.Day.PrimarySource, slices.Sorted(maps.Keys(in.Bars))); err != nil {
+			return nil, err
+		}
 	}
 	plan, err := Evaluate(in)
 	if err != nil {
@@ -124,19 +131,84 @@ func (r *Runner) loadBars(ctx context.Context, q prices.Querier, in Inputs) (map
 		}
 	}
 	out := map[string][]prices.Bar{}
+	load := func(sym string) error {
+		if _, done := out[sym]; done {
+			return nil
+		}
+		bars, err := prices.History(ctx, q, in.Day.PrimarySource, sym, from, in.Date)
+		out[sym] = bars
+		return err
+	}
 	for _, def := range in.Strategy.Strategies {
 		for _, sym := range def.Stocks {
-			if _, done := out[sym]; done {
-				continue
-			}
-			bars, err := prices.History(ctx, q, in.Day.PrimarySource, sym, from, in.Date)
-			if err != nil {
+			if err := load(sym); err != nil {
 				return nil, err
 			}
-			out[sym] = bars
+		}
+	}
+	// A buy_and_hold strategy also decides its holdings that have left its
+	// list.
+	for _, h := range in.Holdings {
+		if err := load(h.Symbol); err != nil {
+			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// LoadExtras reads what only some rules need: the research data of
+// symbols when any strategy has a filter rule, and each strategy's last
+// sell of each stock when any uses buy_and_hold. source is the primary
+// price source, whose dividends are read.
+func LoadExtras(ctx context.Context, q Querier, strategy *config.Strategy, source string, symbols []string) (Extras, error) {
+	var ex Extras
+	filters, holds := false, false
+	for _, def := range strategy.Strategies {
+		for _, r := range def.Rules {
+			d, ok := rules.Lookup(r.Type)
+			filters = filters || (ok && d.Kind == rules.KindFilter)
+			holds = holds || r.Type == config.RuleBuyAndHold
+		}
+	}
+	var err error
+	if filters {
+		if ex.Research, err = research.Load(ctx, q, source, symbols); err != nil {
+			return Extras{}, err
+		}
+	}
+	if holds {
+		if ex.LastSold, err = LastSold(ctx, q); err != nil {
+			return Extras{}, err
+		}
+	}
+	return ex, nil
+}
+
+// LastSold reads, by strategy and then stock, the trading date of each
+// strategy's latest sell fill of each stock.
+func LastSold(ctx context.Context, q Querier) (map[string]map[string]time.Time, error) {
+	rows, err := q.QueryContext(ctx, `SELECT o.strategy, o.symbol, MAX(f.trading_date) FROM fills AS f
+	    JOIN orders AS o ON o.id = f.order_id WHERE o.side = 'sell' GROUP BY o.strategy, o.symbol`)
+	if err != nil {
+		return nil, fmt.Errorf("signals: reading the last sells: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string]time.Time{}
+	for rows.Next() {
+		var strategy, symbol, date string
+		if err := rows.Scan(&strategy, &symbol, &date); err != nil {
+			return nil, fmt.Errorf("signals: reading the last sells: %w", err)
+		}
+		t, err := time.ParseInLocation(clock.DateLayout, date, clock.Eastern)
+		if err != nil {
+			return nil, fmt.Errorf("signals: reading the last sells: date %q: %w", date, err)
+		}
+		if out[strategy] == nil {
+			out[strategy] = map[string]time.Time{}
+		}
+		out[strategy][symbol] = t
+	}
+	return out, rows.Err()
 }
 
 func (r *Runner) write(ctx context.Context, res *Result) (err error) {

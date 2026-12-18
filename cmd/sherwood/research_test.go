@@ -483,7 +483,7 @@ func TestResearchExportRefusesABadExport(t *testing.T) {
 	}{
 		"refused":       {http.StatusUnauthorized, `{"error":"unauthorized"}`, "401"},
 		"unknown field": {http.StatusOK, `{"version":1,"generated_at":"2026-11-13T22:00:00Z","signal_date":"","symbols":[],"signals":[],"cash":"1.00"}`, "unknown field"},
-		"wrong version": {http.StatusOK, `{"version":2,"generated_at":"2026-11-13T22:00:00Z","signal_date":"","symbols":[],"signals":[]}`, "version 2"},
+		"wrong version": {http.StatusOK, `{"version":1,"generated_at":"2026-11-13T22:00:00Z","signal_date":"","symbols":[],"signals":[]}`, "version 1"},
 		"redirect":      {http.StatusFound, ``, "302"},
 	}
 	for name, c := range cases {

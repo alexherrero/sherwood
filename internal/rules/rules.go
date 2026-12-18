@@ -45,6 +45,15 @@ type Input struct {
 	// for the after-close run and a back-test day. Only a rule that trades
 	// at set times of day (overnight_hold) reads it.
 	At time.Time
+	// Research is the stock's dividends and SEC figures as known on the
+	// trading date, or nil when none were loaded. Filter rules read it.
+	Research *Research
+	// Unlisted is true for a holding that is no longer on its strategy's
+	// list. Only a strategy with buy_and_hold is given such holdings.
+	Unlisted bool
+	// LastSold is the trading date the strategy last sold the stock, or
+	// zero if it never has. Only its year, month and day are read.
+	LastSold time.Time
 }
 
 // Outcome is what a rule says to do with a stock today.
@@ -94,7 +103,7 @@ type Size struct {
 	Reason   string
 }
 
-// Kind says which of the four shapes a rule has.
+// Kind says which of the five shapes a rule has.
 type Kind string
 
 // The rule kinds.
@@ -103,10 +112,12 @@ const (
 	KindRanking Kind = "ranking"
 	KindStop    Kind = "stop"
 	KindSizing  Kind = "sizing"
+	KindFilter  Kind = "filter"
 )
 
 // Rule is a parsed rule with its settings. Every Rule is also exactly one of
-// SignalRule, RankingRule, StopRule or SizingRule, as its Kind says.
+// SignalRule, RankingRule, StopRule, SizingRule or FilterRule, as its Kind
+// says.
 type Rule interface {
 	// Type is the rule type's name in the strategy file.
 	Type() string
@@ -136,6 +147,16 @@ type StopRule interface {
 type SizingRule interface {
 	Rule
 	Size(in SizeInput) (Size, error)
+}
+
+// FilterRule decides whether a stock may be bought or added to. It never
+// makes a signal of its own: when it fails, the stock's buy or add becomes
+// no change, with the filter's reason. Sells, trims and stops pass.
+type FilterRule interface {
+	Rule
+	// Pass reports whether the stock passes, with a short reason either
+	// way. Missing or stale data fails.
+	Pass(in Input) (bool, string)
 }
 
 // ErrBars is wrapped by the error a rule returns when its bars are out of

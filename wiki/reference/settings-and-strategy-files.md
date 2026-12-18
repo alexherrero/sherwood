@@ -27,7 +27,7 @@ The broker login is in neither file. The broker helper keeps it in its own owner
 Sherwood checks both files every time it starts, settings file first, and **refuses to start if either one fails**. It does not fall back to defaults or skip a bad field. The container log then shows one error that lists every problem it found in that file, so you can fix them all before the next try. The strategy file is checked once the settings file passes. When both pass, the log records the strategy file's hash and the mode.
 
 ```text
-refusing to start: strategy file is invalid: limits.max_order_value is missing; strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk])
+refusing to start: strategy file is invalid: limits.max_order_value is missing; strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk overnight_hold buy_and_hold dividend_history dividend_no_cut min_dividend_yield max_payout_ratio max_pe min_return_on_equity max_debt_to_equity positive_free_cash_flow size_share_of_capital])
 ```
 
 Each problem names its field by its path in the file, such as `limits.max_order_value` or `notifications.web_push.contact`. A problem inside a strategy names the strategy, such as `strategy "example-trend": capital is missing; give the dollars the strategy starts with, such as capital: "1000.00"`, or its position, such as `strategies[1].name is missing`, when it has no name yet.
@@ -44,7 +44,7 @@ A few rules apply to the whole of both files:
 
 ## Settings file
 
-Every field in the table below is required, and none has a default. The one exception is the `backup` section, which the file may leave out; [its own section](#backup) explains what happens then.
+Every field in the table below is required, and none has a default. The exceptions are the `backup` and `research` sections, which the file may leave out; their own sections, [backup](#backup) and [research](#research), explain what happens then.
 
 ```yaml
 tailnet_login: you@example.com
@@ -62,6 +62,8 @@ database_path: /data/sherwood.db
 backup:
   dir: /backup
   keep: 14
+research:
+  sec_contact: "Your Name you@example.com"
 ```
 
 | Field | Type | Required | Accepted values |
@@ -77,6 +79,7 @@ backup:
 | `database_path` | path | yes | An absolute path |
 | `backup.dir` | path | no, but every nightly backup fails without it | An absolute path to a folder that already exists |
 | `backup.keep` | whole number | no; 7 when left out | 1 to 366 |
+| `research.sec_contact` | text | no, but no SEC figures are fetched without it | At most 200 printable characters, holding an email address |
 
 ### `tailnet_login`
 
@@ -183,6 +186,16 @@ When a backup fails for any reason, your phone gets one "The nightly backup fail
 
 - `backup.dir is "backup", but it must be an absolute path`
 - `backup.keep is 400, but it must be from 1 to 366`
+
+### `research`
+
+Every trading day at 22:30 US Eastern, the research data job fetches what the filter rules and the stock pages need for every stock on the watchlist, in a strategy's `stocks` or held. It fetches each stock's dividend record back 25 years once, from Tiingo with the price token, at most 30 stocks a night to stay inside Tiingo's hourly limit, and its figures from the SEC's filings once a week. Run `sherwood fetch-research` in the container to fetch now instead of waiting.
+
+The SEC asks every program that reads its data to say who runs it, so `research.sec_contact` holds your name and an email address, such as `Your Name you@example.com`. Sherwood sends it to the SEC only, as the request's User-Agent, and never logs it or shows it in an error. Left out, sherwood still starts and logs a warning; the stock pages then show no fundamentals, and the filter rules that read them hold back every buy.
+
+A fetch that fails is logged and tried again at the next run, and the data stored before stays in use. A stock the SEC has no company for, such as an ETF or a fund, gets no figures, and its page says why.
+
+- `research.sec_contact must hold a name and an email address, such as "Your Name you@example.com"`
 
 ## Strategy file
 
@@ -570,11 +583,22 @@ The rule types are:
 | `trailing_stop` | A trailing stop |
 | `size_fixed_amount` | Sizes a position by a fixed amount |
 | `size_by_risk` | Sizes a position by risk |
+| `overnight_hold` | Buys and sells at set run times, such as overnight |
+| `buy_and_hold` | Holds every stock on the strategy's list |
+| `dividend_history` | Filters for a long record of dividends |
+| `dividend_no_cut` | Filters out stocks that cut their dividend |
+| `min_dividend_yield` | Filters for a least dividend yield |
+| `max_payout_ratio` | Filters out stocks that pay out too much of their earnings |
+| `max_pe` | Filters out stocks priced too high for their earnings |
+| `min_return_on_equity` | Filters for a least return on equity |
+| `max_debt_to_equity` | Filters out stocks with too much debt |
+| `positive_free_cash_flow` | Filters for free cash flow in each recent year |
+| `size_share_of_capital` | Sizes a position as a share of the strategy's capital |
 
 `settings` holds the rule's own settings, such as `fast_days: 20`. Each value is kept as the exact text you wrote, so a number never becomes a floating-point value. Which settings each rule type takes, the values each accepts and what each one means are in the [rule library reference](rule-library-and-back-tests). The loader confirms here that each setting is a single value, and sherwood then checks every rule's settings against the library before it starts.
 
 - `strategy "example-trend": rules[0].type is missing`
-- `strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk])`
+- `strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk overnight_hold buy_and_hold dividend_history dividend_no_cut min_dividend_yield max_payout_ratio max_pe min_return_on_equity max_debt_to_equity positive_free_cash_flow size_share_of_capital])`
 - `line 24: expected a single value, not a list or a mapping`
 
 ## Related

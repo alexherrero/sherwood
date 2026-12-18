@@ -130,6 +130,7 @@ func fieldPaths(prefix string, v any, out map[string]bool) {
 // carries no balance, share count, cash, order or account detail.
 func TestTheExportCarriesOnlyTheAllowedFields(t *testing.T) {
 	f := researchFixture(t)
+	withResearch(t, f, "CCC")
 	w := f.export()
 	if w.Code != http.StatusOK {
 		t.Fatalf("export = %d: %s", w.Code, w.Body.String())
@@ -148,6 +149,20 @@ func TestTheExportCarriesOnlyTheAllowedFields(t *testing.T) {
 		"symbols[].symbol", "symbols[].held", "symbols[].watched", "symbols[].class", "symbols[].closes",
 		"symbols[].closes[].date", "symbols[].closes[].close",
 		"signals[].key", "signals[].symbol", "signals[].side", "signals[].kind", "signals[].reason",
+		"symbols[].research", "symbols[].research.dividend_ttm", "symbols[].research.dividend_years",
+		"symbols[].research.dividends_from", "symbols[].research.dividends",
+		"symbols[].research.dividends[].ex_date", "symbols[].research.dividends[].amount",
+		"symbols[].research.fundamentals", "symbols[].research.no_fundamentals",
+		"symbols[].research.fundamentals.period_end", "symbols[].research.fundamentals.filed",
+		"symbols[].research.fundamentals.revenue", "symbols[].research.fundamentals.net_income",
+		"symbols[].research.fundamentals.gross_profit", "symbols[].research.fundamentals.operating_income",
+		"symbols[].research.fundamentals.shares_outstanding",
+		"symbols[].research.fundamentals.operating_cash_flow", "symbols[].research.fundamentals.capital_spending",
+		"symbols[].research.fundamentals.free_cash_flow", "symbols[].research.fundamentals.eps",
+		"symbols[].research.fundamentals.equity", "symbols[].research.fundamentals.long_term_debt",
+		"symbols[].research.fundamentals.years", "symbols[].research.fundamentals.years[].end",
+		"symbols[].research.fundamentals.years[].revenue", "symbols[].research.fundamentals.years[].net_income",
+		"symbols[].research.fundamentals.years[].eps", "symbols[].research.fundamentals.years[].free_cash_flow",
 	}
 	var gotList []string
 	for p := range got {
@@ -159,7 +174,9 @@ func TestTheExportCarriesOnlyTheAllowedFields(t *testing.T) {
 		t.Errorf("export fields:\n got %v\nwant %v", gotList, want)
 	}
 	body := w.Body.String()
-	for _, leak := range []string{heldQuantity, heldCost, heldCash, "40.00", "quantity", "cash", "cost", "steady", "strategy"} {
+	// The company figures name operating and free cash flow, so the account
+	// words are looked for as keys.
+	for _, leak := range []string{heldQuantity, heldCost, heldCash, "40.00", "quantity", `"cash`, "cost", "steady", "strategy"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("the export carries %q: %s", leak, body)
 		}

@@ -19,10 +19,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/research"
 	"github.com/alexherrero/sherwood/internal/rules"
 	"github.com/alexherrero/sherwood/internal/secret"
 )
@@ -64,6 +67,13 @@ func runRules(e env, args []string) error {
 	fmt.Fprintln(w, "Every setting is required. Within one strategy: at most one sizing rule (a strategy with none never buys),")
 	fmt.Fprintln(w, "size_by_risk needs a fixed_stop or trailing_stop beside it, slow_days must exceed fast_days,")
 	fmt.Fprintln(w, "exit_rank must be at least top, and momentum_ranking's top must be below the number of stocks.")
+	fmt.Fprintln(w, "buy_and_hold cannot sit beside another signal or ranking rule, and a strategy using it cannot set")
+	fmt.Fprintln(w, "include_watchlist.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Filter rules hold back a buy or add when the stock fails them, and never sell. They read each stock's")
+	fmt.Fprintln(w, "dividend record and SEC figures as known on the day; a stock without them fails. On the NAS the")
+	fmt.Fprintln(w, "SEC figures need research.sec_contact in the settings file; for a back-test, fetch-bars writes them")
+	fmt.Fprintln(w, "with -sec-contact.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Each strategy also sets capital, the dollars it starts with from the account's unassigned cash, such as")
 	fmt.Fprintln(w, "capital: \"1000.00\", and its own limits, measured against its own book only: max_holdings (required),")
@@ -111,6 +121,10 @@ func runCheckStrategy(e env, args []string) error {
 		if def.IncludeWatchlist {
 			fmt.Fprintf(w, "  include_watchlist: %s also runs its rules over the watchlist (%s) and any stock added to it from the app.\n",
 				def.Name, strings.Join(strategy.Watchlist, ", "))
+		}
+		if kinds[rules.KindFilter] {
+			fmt.Fprintf(w, "  filters: %s buys only stocks that pass its filter rules, read from each stock's dividend record and SEC figures; "+
+				"set research.sec_contact on the NAS so they are fetched.\n", def.Name)
 		}
 		if !kinds[rules.KindSizing] {
 			fmt.Fprintf(w, "  note: %s has no sizing rule, so it never buys.\n", def.Name)
@@ -169,8 +183,9 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 	tokenFile := fs.String("token-file", "", "file holding the Tiingo token, readable only by you (default: env "+envTiingoToken+")")
 	interval := fs.String("crypto-interval", "", "fetch each coin's intraday bars at this Tiingo frequency, such as 30min or 1hour, for a back-test at run times (default: daily bars)")
 	chunkDays := fs.Int("chunk-days", defaultChunkDays, "days of a coin's intraday bars asked for in one request, with -crypto-interval")
+	secContact := fs.String("sec-contact", "", "your name and email, sent to the SEC as it asks, to fetch the SEC figures the filter rules read (default: env "+envSECContact+")")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: sherwood fetch-bars -out DIR -from DATE [-to DATE] [-strategy FILE] [-token-file FILE] [-crypto-interval FREQ [-chunk-days N]]")
+		fmt.Fprintln(fs.Output(), "Usage: sherwood fetch-bars -out DIR -from DATE [-to DATE] [-strategy FILE] [-token-file FILE] [-sec-contact CONTACT] [-crypto-interval FREQ [-chunk-days N]]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -253,6 +268,106 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 		fmt.Fprintf(e.stdout, "%s: %d bars from %s to %s\n", sym, len(bars), bars[0].DateString(), bars[len(bars)-1].DateString())
 	}
 	fmt.Fprintf(e.stdout, "wrote %d bars files to %s (split-adjusted, not dividend-adjusted)\n", len(symbols), *outDir)
+	if !hasFilters(strategy) {
+		return nil
+	}
+	contact := *secContact
+	if contact == "" {
+		contact = strings.TrimSpace(e.getenv(envSECContact))
+	}
+	return fetchResearchFiles(ctx, e, source, contact, symbols, to, *outDir)
+}
+
+// envSECContact can hold fetch-bars' -sec-contact.
+const envSECContact = "SHERWOOD_SEC_CONTACT"
+
+// hasFilters reports whether any strategy has a filter rule.
+func hasFilters(s *config.Strategy) bool {
+	for _, def := range s.Strategies {
+		for _, r := range def.Rules {
+			if d, ok := rules.Lookup(r.Type); ok && d.Kind == rules.KindFilter {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// fetchResearchFiles writes each stock's research file beside its bars, for
+// the filter rules in a back-test: its dividends and splits over the long
+// reach, from the price source, and its SEC figures when contact is set.
+// Each stock costs one more price request and, with a contact, one SEC
+// request.
+func fetchResearchFiles(ctx context.Context, e env, source prices.Source, contact string, symbols []string,
+	to time.Time, dir string) error {
+	actions, ok := source.(research.ActionSource)
+	if !ok {
+		return errors.New("fetch-bars: the price source gives no dividends")
+	}
+	var sec *research.EDGAR
+	var companies map[string]research.Company
+	if contact == "" {
+		fmt.Fprintf(e.stdout, "no -sec-contact: the research files hold no SEC figures, so the filters that read them fail every buy\n")
+	} else {
+		if err := config.CheckSECContact(contact); err != nil {
+			return fmt.Errorf("fetch-bars: -sec-contact: %w", err)
+		}
+		sec = &research.EDGAR{Contact: contact}
+		if e.secBase != "" {
+			sec.BaseURL, sec.TickersURL = e.secBase, e.secBase+"/files/company_tickers.json"
+		}
+		var err error
+		if companies, err = sec.Companies(ctx); err != nil {
+			return fmt.Errorf("fetch-bars: %w", err)
+		}
+	}
+	from := to.AddDate(-research.DefaultReachYears, 0, 0)
+	n := 0
+	for _, sym := range symbols {
+		if coins.IsSymbol(sym) {
+			continue
+		}
+		got, err := actions.Actions(ctx, sym, from, to)
+		if err != nil {
+			return fmt.Errorf("fetch-bars: %s's dividends: %w", sym, err)
+		}
+		d := &research.Data{Symbol: sym, DividendsFrom: from}
+		for _, a := range got {
+			if a.Dividend.IsPositive() {
+				d.Dividends = append(d.Dividends, research.Dividend{ExDate: a.Date, Amount: a.Dividend})
+			}
+			if a.Split.IsPositive() && !a.Split.Equal(decimal.NewFromInt(1)) {
+				d.Splits = append(d.Splits, research.Split{ExDate: a.Date, Factor: a.Split})
+			}
+		}
+		figures := "no SEC figures"
+		switch c, listed := companies[sym]; {
+		case sec == nil:
+			d.SEC.Detail = "fetch-bars was run without -sec-contact"
+		case !listed:
+			d.SEC.Detail = "the SEC lists no company under " + sym
+		default:
+			d.Company = &c
+			facts, err := sec.CompanyFacts(ctx, c.CIK)
+			switch {
+			case errors.Is(err, research.ErrNotCovered):
+				d.SEC.Detail = "the SEC has no XBRL figures for " + c.Name
+			case err != nil:
+				return fmt.Errorf("fetch-bars: %s's SEC figures: %w", sym, err)
+			}
+			d.Facts = facts
+			figures = fmt.Sprintf("%d SEC facts", len(facts))
+		}
+		if err := writeFile(filepath.Join(dir, sym+research.FileSuffix), func(w io.Writer) error {
+			return research.WriteFile(w, d)
+		}); err != nil {
+			return fmt.Errorf("fetch-bars: %s: %w", sym, err)
+		}
+		fmt.Fprintf(e.stdout, "%s: %d dividends and %d splits since %s, %s\n", sym, len(d.Dividends), len(d.Splits),
+			from.Format(clock.DateLayout), figures)
+		n++
+	}
+	fmt.Fprintf(e.stdout, "wrote %d research files to %s, for the filter rules\n", n, dir)
 	return nil
 }
 

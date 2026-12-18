@@ -33,7 +33,13 @@ const (
 	// TimeOfDay is a time of day in US Eastern time, written HH:MM in
 	// quotes, such as "15:55".
 	TimeOfDay SettingType = "time of day"
+	// Number is a plain decimal above 0 and at most 1000, such as 25 or
+	// 1.5, for a ratio that may be above 1.
+	Number SettingType = "number"
 )
+
+// maxNumber is the largest Number setting.
+const maxNumber = 1000
 
 // Setting describes one setting of a rule type: its name in the strategy
 // file, its type and its range. The reference page is built from these.
@@ -57,6 +63,8 @@ func (s Setting) Range() string {
 		return "a dollar amount above 0 with at most two decimal places"
 	case TimeOfDay:
 		return "a time of day written HH:MM in US Eastern time, such as \"15:55\""
+	case Number:
+		return "a number above 0 and at most 1000, such as 25 or 1.5"
 	}
 	return string(s.Type)
 }
@@ -96,6 +104,7 @@ type values struct {
 	fraction map[string]decimal.Decimal
 	amount   map[string]money.Money
 	times    map[string]clock.TimeOfDay
+	number   map[string]decimal.Decimal
 	problems []string
 }
 
@@ -121,6 +130,7 @@ func parseSettings(specs []Setting, in map[string]config.Scalar) *values {
 		fraction: map[string]decimal.Decimal{},
 		amount:   map[string]money.Money{},
 		times:    map[string]clock.TimeOfDay{},
+		number:   map[string]decimal.Decimal{},
 	}
 	known := make([]string, len(specs))
 	for i, s := range specs {
@@ -181,6 +191,17 @@ func parseSettings(specs []Setting, in map[string]config.Scalar) *values {
 				continue
 			}
 			v.times[s.Name] = t
+		case Number:
+			if len(text) > maxText || !fractionText.MatchString(text) {
+				bad()
+				continue
+			}
+			d, err := decimal.NewFromString(text)
+			if err != nil || !d.IsPositive() || d.Cmp(decimal.NewFromInt(maxNumber)) > 0 {
+				bad()
+				continue
+			}
+			v.number[s.Name] = d
 		}
 	}
 	return v

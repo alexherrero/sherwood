@@ -12,14 +12,15 @@ import (
 )
 
 // ExportVersion is the version of the research export this build serves.
-const ExportVersion = 1
+const ExportVersion = 2
 
 // MaxExportBytes is the largest export the Mac's script reads.
 const MaxExportBytes = 4 << 20
 
 // Export is the research export: what the Mac's research job may know.
 //
-// It carries symbols, closes and signal reasons only. It has no balances,
+// It carries symbols, closes, public company figures and signal reasons
+// only. It has no balances,
 // share counts, cash, order details or account details, and no field that
 // could hold one; task 2's allowlist test pins the JSON field names.
 type Export struct {
@@ -30,7 +31,8 @@ type Export struct {
 	// SignalDate is the trading date of Signals, as 2006-01-02: the latest
 	// trading date with a rules run. It is empty when there is none yet.
 	SignalDate string `json:"signal_date"`
-	// Symbols lists each stock held or watched, once, sorted by symbol.
+	// Symbols lists each stock held, watched or in a strategy's list, once,
+	// sorted by symbol.
 	Symbols []ExportSymbol `json:"symbols"`
 	// Signals lists the signals of SignalDate, in the order they were made.
 	Signals []ExportSignal `json:"signals"`
@@ -48,6 +50,8 @@ type ExportSymbol struct {
 	Class string `json:"class"`
 	// Closes are the stock's recent checked closes, oldest first.
 	Closes []Close `json:"closes"`
+	// Research is the stock's dividends and SEC figures; null for a coin.
+	Research *ExportResearch `json:"research"`
 }
 
 // Close is one checked daily close.

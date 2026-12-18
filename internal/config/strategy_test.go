@@ -229,6 +229,8 @@ func TestEveryRegisteredRuleTypeIsAccepted(t *testing.T) {
 	want := []string{
 		"moving_average_cross", "breakout", "momentum_ranking", "pullback",
 		"fixed_stop", "trailing_stop", "size_fixed_amount", "size_by_risk", "overnight_hold",
+		"buy_and_hold", "dividend_history", "dividend_no_cut", "min_dividend_yield", "max_payout_ratio",
+		"max_pe", "min_return_on_equity", "max_debt_to_equity", "positive_free_cash_flow", "size_share_of_capital",
 	}
 	if got := RuleTypes(); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("RuleTypes() = %v, want %v", got, want)

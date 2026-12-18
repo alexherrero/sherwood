@@ -1,0 +1,39 @@
+{"cik":1111111,"entityName":"Example Widgets Inc","facts":{
+ "dei":{"EntityCommonStockSharesOutstanding":{"label":"Shares","units":{"shares":[
+   {"end":"2025-04-20","val":1000000,"accn":"0000000000-25-000002","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}}},
+ "us-gaap":{
+  "Revenues":{"label":"Revenues","units":{"USD":[
+   {"start":"2023-01-01","end":"2023-12-31","val":1000,"accn":"a1","fy":2023,"fp":"FY","form":"10-K","filed":"2024-02-15"},
+   {"start":"2023-01-01","end":"2023-12-31","val":1000,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"},
+   {"start":"2024-01-01","end":"2024-03-31","val":280,"accn":"a2","fy":2024,"fp":"Q1","form":"10-Q","filed":"2024-05-01"},
+   {"start":"2024-01-01","end":"2024-12-31","val":1200,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"},
+   {"start":"2024-01-01","end":"2024-03-31","val":280,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"},
+   {"start":"2025-01-01","end":"2025-03-31","val":330,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"},
+   {"start":"2025-01-01","end":"2025-03-31","val":999,"accn":"x","fy":2025,"fp":"Q1","form":"8-K","filed":"2025-04-20"}]}},
+  "NetIncomeLoss":{"label":"Net income","units":{"USD":[
+   {"start":"2023-01-01","end":"2023-12-31","val":100,"accn":"a1","fy":2023,"fp":"FY","form":"10-K","filed":"2024-02-15"},
+   {"start":"2024-01-01","end":"2024-03-31","val":30,"accn":"a2","fy":2024,"fp":"Q1","form":"10-Q","filed":"2024-05-01"},
+   {"start":"2024-01-01","end":"2024-12-31","val":150,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"},
+   {"start":"2024-01-01","end":"2024-12-31","val":140,"accn":"a4","fy":2024,"fp":"FY","form":"10-K/A","filed":"2025-04-01"},
+   {"start":"2025-01-01","end":"2025-03-31","val":40,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}},
+  "EarningsPerShareDiluted":{"label":"EPS","units":{"USD/shares":[
+   {"start":"2023-01-01","end":"2023-12-31","val":2.00,"accn":"a1","fy":2023,"fp":"FY","form":"10-K","filed":"2024-02-15"},
+   {"start":"2024-01-01","end":"2024-03-31","val":0.60,"accn":"a2","fy":2024,"fp":"Q1","form":"10-Q","filed":"2024-05-01"},
+   {"start":"2024-01-01","end":"2024-12-31","val":3.00,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"},
+   {"start":"2025-01-01","end":"2025-03-31","val":0.80,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}},
+  "NetCashProvidedByUsedInOperatingActivities":{"label":"OCF","units":{"USD":[
+   {"start":"2023-01-01","end":"2023-12-31","val":200,"accn":"a1","fy":2023,"fp":"FY","form":"10-K","filed":"2024-02-15"},
+   {"start":"2024-01-01","end":"2024-12-31","val":260,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"}]}},
+  "PaymentsToAcquirePropertyPlantAndEquipment":{"label":"Capex","units":{"USD":[
+   {"start":"2023-01-01","end":"2023-12-31","val":50,"accn":"a1","fy":2023,"fp":"FY","form":"10-K","filed":"2024-02-15"},
+   {"start":"2024-01-01","end":"2024-12-31","val":300,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"}]}},
+  "StockholdersEquity":{"label":"Equity","units":{"USD":[
+   {"end":"2024-12-31","val":1000,"accn":"a3","fy":2024,"fp":"FY","form":"10-K","filed":"2025-02-15"},
+   {"end":"2025-03-31","val":1100,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}},
+  "LongTermDebtNoncurrent":{"label":"Debt","units":{"USD":[
+   {"end":"2025-03-31","val":500,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}},
+  "LongTermDebtCurrent":{"label":"Debt due","units":{"USD":[
+   {"end":"2025-03-31","val":50,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}},
+  "Goodwill":{"label":"Goodwill","units":{"USD":[
+   {"end":"2025-03-31","val":7,"accn":"a5","fy":2025,"fp":"Q1","form":"10-Q","filed":"2025-05-01"}]}}
+ }}}

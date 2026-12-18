@@ -50,6 +50,7 @@ type tiingoBar struct {
 	Close       json.Number `json:"close"`
 	Volume      json.Number `json:"volume"`
 	SplitFactor json.Number `json:"splitFactor"`
+	DivCash     json.Number `json:"divCash"`
 }
 
 // DailyBars fetches the stock's daily bars from Tiingo.
@@ -59,6 +60,21 @@ func (t *Tiingo) DailyBars(ctx context.Context, symbol string, from, to time.Tim
 	}
 	if c, ok := coins.Of(symbol); ok {
 		return t.cryptoDaily(ctx, c, from, to)
+	}
+	body, err := t.daily(ctx, symbol, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTiingo(symbol, body)
+}
+
+// daily fetches a stock's raw daily prices response from from to to.
+func (t *Tiingo) daily(ctx context.Context, symbol string, from, to time.Time) ([]byte, error) {
+	if err := CheckSymbol(symbol); err != nil {
+		return nil, err
+	}
+	if coins.IsSymbol(symbol) {
+		return nil, fmt.Errorf("%w: tiingo: %s is a coin", ErrNoData, symbol)
 	}
 	if t.Token.IsZero() || t.Token.Reveal() == "" {
 		return nil, fmt.Errorf("tiingo: no API token configured (prices.tiingo_token)")
@@ -88,13 +104,71 @@ func (t *Tiingo) DailyBars(ctx context.Context, symbol string, from, to time.Tim
 	case status != http.StatusOK:
 		return nil, fmt.Errorf("tiingo: HTTP status %d for %s", status, symbol)
 	}
-	return ParseTiingo(symbol, body)
+	return body, nil
 }
 
 // ParseTiingo reads a Tiingo daily prices response: a JSON array of objects
 // with date, open, high, low, close, volume and splitFactor. It returns the
 // bars oldest first, split-adjusted as of the last one.
 func ParseTiingo(symbol string, body []byte) ([]Bar, error) {
+	raw, err := parseTiingoRows(symbol, body)
+	if err != nil {
+		return nil, err
+	}
+	return splitAdjust(symbol, raw)
+}
+
+// Action is a dividend or a split on one ex-date, as the source reported
+// it: the dividend in cash per share on that day's share basis, never
+// split-adjusted. Either may be zero, but not both.
+type Action struct {
+	Date     time.Time
+	Dividend decimal.Decimal
+	Split    decimal.Decimal
+}
+
+// Actions fetches the stock's dividends and splits from Tiingo's daily
+// prices between from and to, both inclusive. Unlike DailyBars it keeps no
+// prices, so it may reach back before the exchange calendar sherwood
+// checks bars against: research uses it once per stock for a long dividend
+// history, with the same single request a day's prices take.
+func (t *Tiingo) Actions(ctx context.Context, symbol string, from, to time.Time) ([]Action, error) {
+	body, err := t.daily(ctx, symbol, from, to)
+	if err != nil {
+		return nil, err
+	}
+	return ParseTiingoActions(symbol, body)
+}
+
+// ParseTiingoActions reads a Tiingo daily prices response and returns its
+// dividends and splits, oldest first.
+func ParseTiingoActions(symbol string, body []byte) ([]Action, error) {
+	raw, err := parseTiingoRows(symbol, body)
+	if err != nil {
+		return nil, err
+	}
+	var out []Action
+	for _, r := range raw {
+		if r.badDiv != nil {
+			return nil, r.badDiv
+		}
+		a := Action{Date: r.date}
+		if r.div.IsPositive() {
+			a.Dividend = r.div
+		}
+		if !r.split.Equal(decimal.NewFromInt(1)) {
+			a.Split = r.split
+		}
+		if !a.Dividend.IsZero() || !a.Split.IsZero() {
+			out = append(out, a)
+		}
+	}
+	return out, nil
+}
+
+// parseTiingoRows reads a Tiingo daily prices response into raw bars,
+// oldest first.
+func parseTiingoRows(symbol string, body []byte) ([]rawBar, error) {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
 	var rows []tiingoBar
@@ -140,12 +214,22 @@ func ParseTiingo(symbol string, body []byte) ([]Bar, error) {
 		if !rb.split.IsPositive() {
 			return nil, fmt.Errorf("%w: tiingo: bar %d has split factor 0", ErrBadResponse, i)
 		}
+		// divCash is absent from some responses; absent means none. One
+		// that cannot be read leaves the day's prices standing: the bar is
+		// kept without its dividend, and the long dividend fetch, which
+		// reads only these, refuses the response instead.
+		if r.DivCash != "" {
+			rb.reported = true
+			if rb.div, err = parseAmount("divCash", r.DivCash.String()); err != nil {
+				rb.div, rb.badDiv = decimal.Zero, fmt.Errorf("tiingo: bar %d (%s): %w", i, r.Date[:len(clock.DateLayout)], err)
+			}
+		}
 		if i > 0 && !rb.date.After(raw[i-1].date) {
 			return nil, fmt.Errorf("%w: tiingo: bars are not in date order", ErrBadResponse)
 		}
 		raw[i] = rb
 	}
-	return splitAdjust(symbol, raw)
+	return raw, nil
 }
 
 // tiingoQuote is one element of Tiingo's 24x5 consolidated snapshot. Numbers

@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/alexherrero/sherwood/internal/clock"
 )
 
 // ExportCloses is how many of each stock's recent checked closes the export
@@ -13,13 +15,15 @@ import (
 const ExportCloses = 30
 
 // BuildExport builds the research export from the database as it stands,
-// at time at, for the stocks held now and the given watchlist. Read it
+// at time at, for the stocks held now, the given watchlist and the stocks
+// listed, those a strategy lists, which appear neither held nor watched. Read it
 // through one read transaction so the holdings, closes and signals come from
 // the same moment.
 //
-// Each held or watched stock appears once, sorted by symbol, with up to
+// Each held, watched or listed stock appears once, sorted by symbol, with up to
 // ExportCloses of its newest usable closes (from the usable_bars view: a
-// complete day, the primary source, both sources agreeing), oldest first.
+// complete day, the primary source, both sources agreeing), oldest first,
+// and its research figures: dividends and SEC figures as of at.
 // The signals are those of the latest trading date with any rules output (a
 // signal or a holding suggestion), in the order they were made.
 //
@@ -28,7 +32,7 @@ const ExportCloses = 30
 //
 // It reads only symbols from the holdings, never their share counts or
 // costs, and never reads cash, orders or account details.
-func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []string, classOf func(string) string) (Export, error) {
+func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist, listed []string, classOf func(string) string) (Export, error) {
 	if classOf == nil {
 		classOf = func(string) string { return "stock" }
 	}
@@ -56,13 +60,25 @@ func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []strin
 			all = append(all, s)
 		}
 	}
+	all = append(all, listed...)
 	slices.Sort(all)
+	all = slices.Compact(all)
+	source, err := primarySource(ctx, q)
+	if err != nil {
+		return Export{}, err
+	}
+	date := clock.DateOf(at)
 	for _, s := range all {
 		closes, err := recentCloses(ctx, q, s)
 		if err != nil {
 			return Export{}, err
 		}
-		e.Symbols = append(e.Symbols, ExportSymbol{Symbol: s, Held: held[s], Watched: watched[s], Class: classOf(s), Closes: closes})
+		res, err := researchOf(ctx, q, source, s, date)
+		if err != nil {
+			return Export{}, err
+		}
+		e.Symbols = append(e.Symbols, ExportSymbol{Symbol: s, Held: held[s], Watched: watched[s], Class: classOf(s),
+			Closes: closes, Research: res})
 	}
 
 	if e.SignalDate, err = latestRulesDate(ctx, q); err != nil {

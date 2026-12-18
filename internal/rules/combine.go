@@ -16,6 +16,11 @@ type Set struct {
 	// Sizing is the strategy's sizing rule, or nil if it has none.
 	// Validate allows at most one.
 	Sizing SizingRule
+	// Filters are the filter rules, in the file's order.
+	Filters []FilterRule
+	// HoldsList is true when the strategy uses buy_and_hold, so its rules
+	// are also given its holdings that have left its list.
+	HoldsList bool
 }
 
 // ParseSet parses a strategy's rules. It does not run Validate's checks
@@ -33,6 +38,10 @@ func ParseSet(def config.StrategyDef) (Set, error) {
 			s.Stops = append(s.Stops, x)
 		case SizingRule:
 			s.Sizing = x
+		case FilterRule:
+			s.Filters = append(s.Filters, x)
+		case BuyAndHold:
+			s.HoldsList = true
 		}
 	}
 	return s, nil
@@ -104,7 +113,8 @@ func (v *Verdict) offer(a Action, ruleType string, d Decision) {
 // back in input order, one per decided input.
 //
 // Each decided stock gets one action, first match wins: a stop rule's sell,
-// any other sell, a trim, a buy or add, no change. Its reason is that of the
+// any other sell, a trim, a buy or add, no change. Then the filter rules
+// may turn a buy or add into no change. Its reason is that of the
 // first rule in the file's order giving the winning action. Stop rules run
 // only for held stocks, and the highest stop among them is the verdict's
 // Stop.
@@ -159,16 +169,42 @@ func (s Set) Combine(inputs []Input, decide func(i int) bool) ([]Verdict, error)
 		}
 	}
 	out := make([]Verdict, 0, len(inputs))
-	for _, v := range verdicts {
+	for i, v := range verdicts {
 		if v == nil {
 			continue
 		}
 		if v.Action == actionUnset {
 			v.Action = ActionNone
 		}
+		s.filter(v, inputs[i]) //nolint:gosec // verdicts has one entry per input
 		out = append(out, *v)
 	}
 	return out, nil
+}
+
+// filter runs the filter rules over a verdict that would buy, add or hold.
+// The first filter in the file's order that fails turns a buy or add into
+// no change, and gives a holding's no change its reason, so the holding's
+// suggestion says it no longer passes. Sells and trims are never filtered.
+func (s Set) filter(v *Verdict, in Input) {
+	if len(s.Filters) == 0 || (v.Action != ActionEntry && v.Action != ActionNone) {
+		return
+	}
+	if v.Action == ActionNone && in.Holding == nil {
+		return
+	}
+	for _, f := range s.Filters {
+		ok, why := f.Pass(in)
+		if ok {
+			continue
+		}
+		reason := why
+		if v.Action == ActionNone {
+			reason = "no longer passes: " + why
+		}
+		v.Action, v.Outcome, v.Rule, v.Reason = ActionNone, NoChange, f.Type(), f.Type()+": "+reason
+		return
+	}
 }
 
 // InitialStop is the highest stop the stop rules give a new holding bought
