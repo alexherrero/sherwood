@@ -30,14 +30,14 @@ These are not negotiable, whatever the operator or any file says.
 1. Ask where to keep the work. Offer `~/sherwood-setup` as the default. Call it `$WORK` below and always use its absolute path.
 2. Make sure it is **outside this repo**: if `git -C "$WORK" rev-parse --show-toplevel` succeeds, or `$WORK` sits under the repo's root, refuse and ask for another place. Create it with `mkdir -p -m 700 "$WORK"`.
 3. From the repo root, build sherwood into it: `go build -o "$WORK/sherwood" ./cmd/sherwood`. This needs Go on the Mac; if it is missing, say so and stop.
-4. Run `"$WORK/sherwood" rules` and read the whole output. It lists every rule type, its kind (signal, ranking, stop or sizing), what it does and the exact range of every setting, from the binary you just built. Work from that list, not from memory. Today the types are `moving_average_cross`, `breakout`, `momentum_ranking`, `pullback`, `fixed_stop`, `trailing_stop`, `size_fixed_amount`, `size_by_risk` and `overnight_hold`; if `rules` shows something different, trust `rules`.
+4. Run `"$WORK/sherwood" rules` and read the whole output. It lists every rule type, its kind (signal, ranking, stop, sizing or filter), what it does and the exact range of every setting, from the binary you just built. Work from that list, not from memory. Today the types are `moving_average_cross`, `breakout`, `momentum_ranking`, `pullback`, `fixed_stop`, `trailing_stop`, `size_fixed_amount`, `size_by_risk`, `overnight_hold`, `buy_and_hold`, the filters `dividend_history`, `dividend_no_cut`, `min_dividend_yield`, `max_payout_ratio`, `max_pe`, `min_return_on_equity`, `max_debt_to_equity` and `positive_free_cash_flow`, and `size_share_of_capital`; if `rules` shows something different, trust `rules`.
 5. Read `wiki/reference/settings-and-strategy-files.md` for the meaning of every limit, and `.claude/skills/strategy-setup/example-strategy.yaml` for the shape of the file you will write.
 
 ## Step 2: interview
 
 Ask one topic at a time, in plain words, and wait for each answer. Use multiple-choice questions where the answer is a choice. If the operator has no view on something, say which starting value you will use and that they can change it. Keep their answers only in `$WORK/answers.md`.
 
-1. **Goals.** What do they want sherwood to do: grow the money over years, hold steadier and lose less in bad markets, or a mix? How long do they expect to leave it running? How often are they happy to approve buys on the phone (every buy waits for their approval)?
+1. **Goals.** What do they want sherwood to do: grow the money over years, hold steadier and lose less in bad markets, collect dividends, or a mix? Do they want to trade in and out on price moves, or buy a list of companies and hold them? How long do they expect to leave it running? How often are they happy to approve buys on the phone (every buy waits for their approval)?
 2. **Amount.** How much will sherwood manage, in dollars? Write it with cents, such as `10000.00`. You split it between the strategies as each one's `capital`, so it must be cash in the account that no strategy has been given yet. Stocks they manage by hand stay outside every strategy and never count toward a limit.
 3. **Loss tolerance.** Ask three separate questions:
    - In one bad day, what loss in dollars on one strategy should stop that strategy for the next session? (`daily_loss_limit`; a strategy may have its own)
@@ -69,6 +69,9 @@ Write `$WORK/strategy.yaml`. Start it with a comment saying it was written by th
 - **trend-following**: `moving_average_cross` or `breakout`, with a `trailing_stop`;
 - **pullback buying**: `pullback`, with a `fixed_stop` or `trailing_stop`;
 - **relative strength or defensive holdings**: `momentum_ranking` across a group of steadier stocks, with a stop.
+- **buy and hold**: `buy_and_hold` over a list, with filter rules choosing which stocks on it qualify, a wide `trailing_stop`, and `size_share_of_capital` for about equal weights. For a dividend style, filter with `dividend_history`, `dividend_no_cut`, `min_dividend_yield`, `max_payout_ratio` and `max_debt_to_equity`. For a style that holds a few strong companies, filter with `min_return_on_equity`, `positive_free_cash_flow`, `max_debt_to_equity` and `max_pe`. The example file has one of each.
+
+**Buy and hold, in plain words.** `buy_and_hold` buys every stock on the strategy's list that passes its filters and is not held, and sells only at a stop or when the operator takes a stock off the list. A held stock that stops passing a filter is not sold; its hold suggestion says it no longer passes, so the operator can decide. It cannot sit beside another signal or ranking rule, and a strategy using it cannot set `include_watchlist`. Set `size_share_of_capital`'s `share` a little under the strategy's `max_stock_share`, such as `0.045` under `0.05`, and the strategy's own `max_sector_share` where they want a cap per sector. A filter that cannot get its data fails, so an ETF or a fund never passes the filters that read SEC figures.
 
 For each strategy:
 
@@ -76,7 +79,7 @@ For each strategy:
 - Ask whether this strategy should also look at stocks the operator adds from the research feed. If yes, set `include_watchlist: true`: its rules then run over the watchlist in force (the file's watchlist plus anything added with the Feed view's "Add to watchlist" tap) as well as its own `stocks`. Pick a strategy whose rules suit an unfamiliar stock, such as a pullback or trend rule with a stop, and say that an added stock's buys still pass the risk check and wait for approval. A `momentum_ranking` that opts in ranks the watched stocks too. Leave it out for a strategy meant to trade only its own list.
 - Keep every `capital` together within the amount from step 2. The first after-close run with that much unassigned cash moves each strategy's capital into its book, whole or not at all; a strategy waits, and Settings says so, until the cash is there. After you change a capital later, `sherwood fund-books` on the NAS moves the difference.
 - Use well-known, heavily traded stocks in the operator's chosen sectors, or the ones they named. Say that picking today's well-known names makes any back-test look better than it would have been in real time.
-- Give it exactly one sizing rule. A strategy with none never buys. `size_by_risk` sizes from their per-trade loss answer and needs a stop rule in the same strategy; `size_fixed_amount` spends a fixed dollar amount per buy.
+- Give it exactly one sizing rule. A strategy with none never buys. `size_by_risk` sizes from their per-trade loss answer and needs a stop rule in the same strategy; `size_fixed_amount` spends a fixed dollar amount per buy; `size_share_of_capital` spends a fixed share of the strategy's capital per buy.
 - Give it at least one stop rule, with the distance set from their loss answers.
 - Respect the cross-setting checks `rules` prints: `slow_days` above `fast_days`, `exit_rank` at least `top`, and `momentum_ranking`'s `top` below the strategy's number of stocks.
 - Remember a rule needs history: the longest look-back is 300 trading days.
@@ -91,7 +94,7 @@ Run:
 "$WORK/sherwood" check-strategy -strategy "$WORK/strategy.yaml"
 ```
 
-If it fails, the error names every field at fault. Fix them all and run it again until it prints `is valid`. Then act on any `note:` lines: a strategy with no sizing rule never buys, and one with no stop rule leaves its holdings unprotected.
+If it fails, the error names every field at fault. Fix them all and run it again until it prints `is valid`. Then act on any `note:` lines: a strategy with no sizing rule never buys, and one with no stop rule leaves its holdings unprotected. A `filters:` line is a reminder: the filters need each stock's research data, and on the NAS the SEC figures need `research.sec_contact` in the settings file, which the operator sets themselves.
 
 ## Step 5: price history for the back-test
 
@@ -113,6 +116,8 @@ The back-test reads one `<SYMBOL>.csv` per stock from a folder, with the header 
 
    `-to` defaults to the last trading date that has closed. If a stock has no data, tell the operator and swap it for another.
 
+   When a strategy has filter rules, `fetch-bars` also writes a `<SYMBOL>.research.json` per stock: one more Tiingo request for its dividends, and one SEC request for its figures. The SEC asks for a name and email; ask the operator to set it in their own Terminal as `SHERWOOD_SEC_CONTACT`, or pass it with `-sec-contact`, and never write it into a file in the repo. Without it the files hold no SEC figures and the filters that read them fail every day; `fetch-bars` says so.
+
 If the operator would rather not use Tiingo, they can supply their own split-adjusted CSV files in that format in `$WORK/bars`. Never fetch prices in any other way on their behalf.
 
 ## Step 6: back-test
@@ -127,7 +132,8 @@ Show the report's per-strategy return, maximum drawdown, win rate and turnover, 
 
 - It uses past prices only, and today's choice of stocks flatters it.
 - It does not apply `max_order_value`, `max_stock_share`, the sector limit, the daily order count or the daily loss limit.
-- Dividends are not counted, and fills follow sherwood's paper fill model, not a real market.
+- Dividends are not counted in the return, and fills follow sherwood's paper fill model, not a real market.
+- For a strategy with filters, read its `Filter data:` lines: a stock whose dividend record or SEC figures start after the first day fails its filters until then, so those early days are not a fair test. SEC figures in machine-readable form start around 2009.
 - **It is not financial advice.**
 
 If they want changes, go back to step 3, then validate and back-test again. Warn them that tuning settings until the past looks best mostly fits the past.

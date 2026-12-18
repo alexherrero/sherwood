@@ -29,9 +29,10 @@ limits:
 # stock that is neither watched nor held. In the app, "Add to watchlist" on
 # a research-feed candidate adds a stock to the watchlist in force until this
 # file changes.
-watchlist: [TECH1, TECH2, INDU1, HLTH1, STPL1, ENRG1, FINC1, UTIL1, HLTH2]
+watchlist: [TECH1, TECH2, INDU1, HLTH1, STPL1, ENRG1, FINC1, UTIL1, HLTH2,
+  STPL2, UTIL2, FINC2, HLTH3, INDU2, ENRG2, TECH3, HLTH4, INDU3, STPL3]
 
-# Three kinds of trade, spread across sectors, so the whole does not lean on
+# Five kinds of trade, spread across sectors, so the whole does not lean on
 # one market direction. Each strategy's capital is moved to it from the
 # unassigned cash in the account; whatever no strategy is given stays
 # unassigned, with any stocks you manage by hand.
@@ -94,6 +95,72 @@ strategies:
         settings:
           amount: "100.00"
 
+  # Buy-and-hold dividend payers that pass the filters, about equal weights,
+  # selling only at a stop or when a stock is taken off the list. A real list
+  # would hold about 20 stocks, so 4.5% each fills it.
+  - name: example-dividend
+    capital: "2000.00"
+    stocks: [STPL2, UTIL2, FINC2, HLTH3, INDU2, ENRG2]
+    limits:
+      max_holdings: 6
+      max_stock_share: 0.05        # placeholder: at most 5% of this book in one stock
+      max_sector_share: 0.20       # placeholder: at most 20% of this book in one sector
+    rules:
+      - type: buy_and_hold
+        settings:
+          rebuy_after_days: 60
+      - type: dividend_history
+        settings:
+          years: 10
+      - type: dividend_no_cut
+        settings:
+          years: 5
+      - type: min_dividend_yield
+        settings:
+          min: 0.02
+      - type: max_payout_ratio
+        settings:
+          max: 0.75
+      - type: max_debt_to_equity
+        settings:
+          max: 2
+      - type: trailing_stop
+        settings:
+          distance: 0.30
+      - type: size_share_of_capital
+        settings:
+          share: 0.045             # a little under max_stock_share, for the buy limit's margin
+
+  # A few profitable, lightly indebted companies, held for the long run.
+  - name: example-quality
+    capital: "1000.00"
+    stocks: [TECH3, HLTH4, INDU3, STPL3]
+    limits:
+      max_holdings: 4
+      max_stock_share: 0.15
+    rules:
+      - type: buy_and_hold
+        settings:
+          rebuy_after_days: 120
+      - type: min_return_on_equity
+        settings:
+          min: 0.15
+      - type: positive_free_cash_flow
+        settings:
+          years: 5
+      - type: max_debt_to_equity
+        settings:
+          max: 1
+      - type: max_pe
+        settings:
+          max: 40
+      - type: trailing_stop
+        settings:
+          distance: 0.35
+      - type: size_share_of_capital
+        settings:
+          share: 0.10
+
 # Each stock's sector, needed for every stock above because max_sector_share
 # is set. The names are placeholders; spell each one the same way every time.
 sectors:
@@ -106,3 +173,13 @@ sectors:
   ENRG1: energy
   FINC1: financials
   UTIL1: utilities
+  STPL2: consumer-staples
+  STPL3: consumer-staples
+  UTIL2: utilities
+  FINC2: financials
+  HLTH3: health-care
+  HLTH4: health-care
+  INDU2: industrials
+  INDU3: industrials
+  ENRG2: energy
+  TECH3: technology

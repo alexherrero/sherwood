@@ -97,14 +97,14 @@ var definitions = []Definition{
 	{
 		Type:     config.RuleDividendHistory,
 		Kind:     KindFilter,
-		Summary:  "Lets a stock be bought only if it has paid a cash dividend at least every 400 days, without a break, for the last years years.",
+		Summary:  "Lets a stock be bought only if it has paid a cash dividend at least every 400 days, without a break, for at least the set number of years.",
 		Settings: dividendHistorySettings,
 		build:    newDividendHistory,
 	},
 	{
 		Type:     config.RuleDividendNoCut,
 		Kind:     KindFilter,
-		Summary:  "Lets a stock be bought only if no year's dividends per share in the last years years were lower than the year before's, a year counted as its usual number of payments.",
+		Summary:  "Lets a stock be bought only if, over the set number of years, no year's dividends per share were lower than the year before's, a year counted as its usual number of payments.",
 		Settings: dividendNoCutSettings,
 		build:    newDividendNoCut,
 	},
@@ -146,7 +146,7 @@ var definitions = []Definition{
 	{
 		Type:     config.RulePositiveFreeCash,
 		Kind:     KindFilter,
-		Summary:  "Lets a stock be bought only if its free cash flow (operating cash flow less capital spending) was above zero in each of its last years fiscal years.",
+		Summary:  "Lets a stock be bought only if its free cash flow (operating cash flow less capital spending) was above zero in each of its latest fiscal years, as many as set.",
 		Settings: positiveFreeCashFlowSettings,
 		build:    newPositiveFreeCashFlow,
 	},

@@ -176,7 +176,7 @@ func (s Set) Combine(inputs []Input, decide func(i int) bool) ([]Verdict, error)
 		if v.Action == actionUnset {
 			v.Action = ActionNone
 		}
-		s.filter(v, inputs[i])
+		s.filter(v, inputs[i]) //nolint:gosec // verdicts has one entry per input
 		out = append(out, *v)
 	}
 	return out, nil

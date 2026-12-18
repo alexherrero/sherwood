@@ -33,7 +33,7 @@ type researchView struct {
 	FiguresNone string // why there are none, when there are none
 }
 
-// factLine is one labelled figure.
+// factLine is one labeled figure.
 type factLine struct{ Label, Value string }
 
 // yearLine is one fiscal year's figures.

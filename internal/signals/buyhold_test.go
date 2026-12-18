@@ -2,6 +2,7 @@ package signals_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -161,7 +162,7 @@ func TestLastSoldReadsEachStrategysLatestSellFill(t *testing.T) {
 	}
 	order := func(id int, strategy, sym, side, day string) {
 		t.Helper()
-		key := strings.Repeat(string(rune('a'+id)), 64)
+		key := fmt.Sprintf("%064x", id)
 		// A stop sell: an ordinary sell sent at the open carries no price.
 		kind := "stop_sell"
 		typ := "stop"

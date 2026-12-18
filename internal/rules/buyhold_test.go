@@ -57,7 +57,7 @@ func TestBuyAndHoldNeverAddsOrTrims(t *testing.T) {
 }
 
 func TestBuyAndHoldValidation(t *testing.T) {
-	strat := func(watch bool, rules ...config.Rule) *config.Strategy {
+	strategyOf := func(watch bool, rules ...config.Rule) *config.Strategy {
 		return &config.Strategy{Strategies: []config.StrategyDef{{Name: "hold", Stocks: []string{"AAAA", "BBBB"},
 			IncludeWatchlist: watch, Rules: rules}}}
 	}
@@ -65,14 +65,14 @@ func TestBuyAndHoldValidation(t *testing.T) {
 	stop := config.Rule{Type: config.RuleTrailingStop, Settings: settings("distance", "0.30")}
 	filter := config.Rule{Type: config.RuleMinDividendYield, Settings: settings("min", "0.02")}
 	breakout := config.Rule{Type: config.RuleBreakout, Settings: settings("days", "20", "exit_days", "10")}
-	if err := Validate(strat(false, bh, filter, stop)); err != nil {
+	if err := Validate(strategyOf(false, bh, filter, stop)); err != nil {
 		t.Errorf("buy_and_hold with a filter and a stop: %v", err)
 	}
-	err := Validate(strat(false, bh, breakout, stop))
+	err := Validate(strategyOf(false, bh, breakout, stop))
 	if err == nil || !strings.Contains(err.Error(), "cannot sit beside other signal or ranking rules (rules[1] (breakout))") {
 		t.Errorf("beside breakout: %v", err)
 	}
-	err = Validate(strat(true, bh, stop))
+	err = Validate(strategyOf(true, bh, stop))
 	if err == nil || !strings.Contains(err.Error(), "cannot set include_watchlist") {
 		t.Errorf("with the watchlist: %v", err)
 	}

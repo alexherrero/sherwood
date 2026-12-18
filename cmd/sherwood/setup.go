@@ -67,6 +67,13 @@ func runRules(e env, args []string) error {
 	fmt.Fprintln(w, "Every setting is required. Within one strategy: at most one sizing rule (a strategy with none never buys),")
 	fmt.Fprintln(w, "size_by_risk needs a fixed_stop or trailing_stop beside it, slow_days must exceed fast_days,")
 	fmt.Fprintln(w, "exit_rank must be at least top, and momentum_ranking's top must be below the number of stocks.")
+	fmt.Fprintln(w, "buy_and_hold cannot sit beside another signal or ranking rule, and a strategy using it cannot set")
+	fmt.Fprintln(w, "include_watchlist.")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Filter rules hold back a buy or add when the stock fails them, and never sell. They read each stock's")
+	fmt.Fprintln(w, "dividend record and SEC figures as known on the day; a stock without them fails. On the NAS the")
+	fmt.Fprintln(w, "SEC figures need research.sec_contact in the settings file; for a back-test, fetch-bars writes them")
+	fmt.Fprintln(w, "with -sec-contact.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Each strategy also sets capital, the dollars it starts with from the account's unassigned cash, such as")
 	fmt.Fprintln(w, "capital: \"1000.00\", and its own limits, measured against its own book only: max_holdings (required),")
@@ -114,6 +121,10 @@ func runCheckStrategy(e env, args []string) error {
 		if def.IncludeWatchlist {
 			fmt.Fprintf(w, "  include_watchlist: %s also runs its rules over the watchlist (%s) and any stock added to it from the app.\n",
 				def.Name, strings.Join(strategy.Watchlist, ", "))
+		}
+		if kinds[rules.KindFilter] {
+			fmt.Fprintf(w, "  filters: %s buys only stocks that pass its filter rules, read from each stock's dividend record and SEC figures; "+
+				"set research.sec_contact on the NAS so they are fetched.\n", def.Name)
 		}
 		if !kinds[rules.KindSizing] {
 			fmt.Fprintf(w, "  note: %s has no sizing rule, so it never buys.\n", def.Name)

@@ -40,12 +40,19 @@ Read `export.json`. Its shape:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "generated_at": "2026-11-13T22:00:00Z",
   "signal_date": "2026-11-13",
   "symbols": [
     {"symbol": "HELD1", "held": true, "watched": false, "class": "stock",
-     "closes": [{"date": "2026-11-13", "close": "98.25"}]}
+     "closes": [{"date": "2026-11-13", "close": "98.25"}],
+     "research": {"dividend_ttm": "1.2", "dividend_years": 12, "dividends_from": "2001-11-13",
+       "dividends": [{"ex_date": "2026-09-01", "amount": "0.3"}],
+       "fundamentals": {"period_end": "2026-09-30", "filed": "2026-10-28", "revenue": "2500000000",
+         "net_income": "250000000", "free_cash_flow": "300000000", "eps": "2.1",
+         "equity": "1250000000", "long_term_debt": "500000000",
+         "years": [{"end": "2025-12-31", "revenue": "2450000000", "net_income": "240000000",
+                    "eps": "2.02", "free_cash_flow": "290000000"}]}}}
   ],
   "signals": [
     {"key": "<64 lowercase hex characters>", "symbol": "HELD1", "side": "sell",
@@ -55,6 +62,7 @@ Read `export.json`. Its shape:
 ```
 
 - `symbols` lists each stock held or watched, once. `held` and `watched` say which. `class` is `stock`, `etf` or `bond_etf`. `closes` are recent daily closing prices, oldest first, as exact decimal text.
+- `research` is the stock's public company figures, or `null` for a coin. `dividend_ttm` is its dividends per share over the last year, `dividend_years` how many years in a row it has paid, and `dividends` its latest payments, newest first; all per share on today's share count. `fundamentals` are figures from the company's SEC filings over the twelve months to `period_end`, in US dollars (`eps` per share), with up to ten fiscal `years`; a figure the filings do not give is left out. When `fundamentals` is `null`, `no_fundamentals` says why, often because the stock is an ETF or a fund.
 - `signals` are what the rules suggested on `signal_date`, each with the rule's own reason. `signal_date` is empty when the rules have not run yet; then there are no signals.
 - The export holds no balances, share counts or account details, and you must not guess at any.
 
@@ -64,7 +72,8 @@ Use WebSearch to find recent news, company filings and reputable reporting, and 
 
 1. **Each held stock** (`held: true`): what has happened lately that bears on it, such as results, guidance, filings, management changes, lawsuits, product news, or a big move in its sector. If the closes show a large move, look for the reason. If you find nothing notable, say so in one sentence, with the source you checked.
 2. **Each signal**: explain in plain words what the rule saw, using its `reason`, the recent closes and any news that lines up with the move. Say what the rule measured; do not argue for or against the signal.
-3. **Candidates**: up to about five stocks that are **not held** and that the reader might want to look into, each with a short, sourced case: what the company does, what happened recently, and the risks the sources mention. Watched stocks that are not held count as candidates. Never propose a stock that is held.
+3. **Use the figures as background.** The export's `research` lets you say how a stock's dividend or results compare with past years without fetching them. A claim that rests on them still cites a public page, such as the company's filing on sec.gov or its results release. Never turn the figures into advice to buy or sell.
+4. **Candidates**: up to about five stocks that are **not held** and that the reader might want to look into, each with a short, sourced case: what the company does, what happened recently, and the risks the sources mention. Watched stocks that are not held count as candidates. Never propose a stock that is held.
 
 ## Step 3: write the feed
 

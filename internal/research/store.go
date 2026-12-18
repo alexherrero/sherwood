@@ -3,6 +3,7 @@ package research
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -93,7 +94,7 @@ func loadOne(ctx context.Context, q Querier, source, sym string) (*Data, error) 
 	var cik int64
 	var name string
 	switch err := q.QueryRowContext(ctx, `SELECT cik, name FROM sec_companies WHERE symbol = ?`, sym).Scan(&cik, &name); {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 	case err != nil:
 		return nil, fmt.Errorf("research: reading %s's company: %w", sym, err)
 	default:
@@ -137,7 +138,7 @@ func loadStatus(ctx context.Context, q Querier, sym, kind string) (Status, sql.N
 	err := q.QueryRowContext(ctx, `SELECT outcome, detail, checked_at, stored_at, reach_from FROM research_status
 	    WHERE symbol = ? AND kind = ?`, sym, kind).Scan(&s.Outcome, &s.Detail, &checked, &stored, &reach)
 	switch {
-	case err == sql.ErrNoRows:
+	case errors.Is(err, sql.ErrNoRows):
 		return Status{}, sql.NullString{}, nil
 	case err != nil:
 		return Status{}, sql.NullString{}, fmt.Errorf("research: reading %s's %s status: %w", sym, kind, err)

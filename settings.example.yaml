@@ -33,6 +33,14 @@ prices:
   tiingo_token: "replace-me-with-your-tiingo-token"
   twelvedata_api_key: "replace-me-with-your-twelvedata-key"
 
+# The research data job fetches each tracked stock's figures from the SEC's
+# filings once a week, for the filter rules and the stock pages. The SEC asks
+# every program for a contact: put your name and email here, such as
+# "Your Name you@example.com". Left empty, no SEC figures are fetched and the
+# filters that read them hold back every buy. It is sent only to the SEC.
+research:
+  sec_contact: ""
+
 # paper or live. Sherwood starts in paper mode.
 mode: paper
 
