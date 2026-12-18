@@ -108,7 +108,7 @@ func (s *Server) mountResearch() {
 }
 
 // buildExport builds the research export from one read transaction, for
-// the stocks held now and the watchlist in force.
+// the stocks held now, the watchlist in force and every strategy's stocks.
 func (s *Server) buildExport(r *http.Request) (feed.Export, error) {
 	ctx := r.Context()
 	tx, err := s.store.Reader().BeginTx(ctx, nil)
@@ -120,7 +120,11 @@ func (s *Server) buildExport(r *http.Request) (feed.Export, error) {
 	if err != nil {
 		return feed.Export{}, err
 	}
-	return feed.BuildExport(ctx, tx, s.clock.Now(), watched, func(sym string) string { return string(s.strategy.ClassOf(sym)) })
+	var listed []string
+	for _, def := range s.strategy.Strategies {
+		listed = append(listed, def.Stocks...)
+	}
+	return feed.BuildExport(ctx, tx, s.clock.Now(), watched, listed, func(sym string) string { return string(s.strategy.ClassOf(sym)) })
 }
 
 // serveExport answers GET /research/export with the research export.

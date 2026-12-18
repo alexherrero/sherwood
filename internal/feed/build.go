@@ -15,11 +15,12 @@ import (
 const ExportCloses = 30
 
 // BuildExport builds the research export from the database as it stands,
-// at time at, for the stocks held now and the given watchlist. Read it
+// at time at, for the stocks held now, the given watchlist and the stocks
+// listed, those a strategy lists, which appear neither held nor watched. Read it
 // through one read transaction so the holdings, closes and signals come from
 // the same moment.
 //
-// Each held or watched stock appears once, sorted by symbol, with up to
+// Each held, watched or listed stock appears once, sorted by symbol, with up to
 // ExportCloses of its newest usable closes (from the usable_bars view: a
 // complete day, the primary source, both sources agreeing), oldest first,
 // and its research figures: dividends and SEC figures as of at.
@@ -31,7 +32,7 @@ const ExportCloses = 30
 //
 // It reads only symbols from the holdings, never their share counts or
 // costs, and never reads cash, orders or account details.
-func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []string, classOf func(string) string) (Export, error) {
+func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist, listed []string, classOf func(string) string) (Export, error) {
 	if classOf == nil {
 		classOf = func(string) string { return "stock" }
 	}
@@ -59,7 +60,9 @@ func BuildExport(ctx context.Context, q Querier, at time.Time, watchlist []strin
 			all = append(all, s)
 		}
 	}
+	all = append(all, listed...)
 	slices.Sort(all)
+	all = slices.Compact(all)
 	source, err := primarySource(ctx, q)
 	if err != nil {
 		return Export{}, err

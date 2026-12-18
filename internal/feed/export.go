@@ -31,7 +31,8 @@ type Export struct {
 	// SignalDate is the trading date of Signals, as 2006-01-02: the latest
 	// trading date with a rules run. It is empty when there is none yet.
 	SignalDate string `json:"signal_date"`
-	// Symbols lists each stock held or watched, once, sorted by symbol.
+	// Symbols lists each stock held, watched or in a strategy's list, once,
+	// sorted by symbol.
 	Symbols []ExportSymbol `json:"symbols"`
 	// Signals lists the signals of SignalDate, in the order they were made.
 	Signals []ExportSignal `json:"signals"`

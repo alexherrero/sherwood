@@ -103,3 +103,32 @@ strategies:
       - type: size_by_risk
         settings:
           risk_per_trade: 0.01
+
+  # A buy-and-hold strategy looks like this: buy_and_hold buys every listed
+  # stock that passes its filter rules, which read each stock's dividends and
+  # SEC figures (set research.sec_contact in the settings file), and sells
+  # only at a stop or when a stock leaves the list. Uncomment and edit it to
+  # use it; the rule library reference lists every filter.
+  #
+  # - name: example-income
+  #   capital: "1000.00"
+  #   stocks: [KO]
+  #   limits:
+  #     max_holdings: 20
+  #     max_stock_share: 0.05
+  #   rules:
+  #     - type: buy_and_hold
+  #       settings:
+  #         rebuy_after_days: 60
+  #     - type: min_dividend_yield
+  #       settings:
+  #         min: 0.02
+  #     - type: dividend_history
+  #       settings:
+  #         years: 10
+  #     - type: trailing_stop
+  #       settings:
+  #         distance: 0.30
+  #     - type: size_share_of_capital
+  #       settings:
+  #         share: 0.045

@@ -61,7 +61,7 @@ Read `export.json`. Its shape:
 }
 ```
 
-- `symbols` lists each stock held or watched, once. `held` and `watched` say which. `class` is `stock`, `etf` or `bond_etf`. `closes` are recent daily closing prices, oldest first, as exact decimal text.
+- `symbols` lists each stock held, watched or traded by a rule set, once. `held` and `watched` say which; one with both false is a stock the rules may buy. `class` is `stock`, `etf` or `bond_etf`. `closes` are recent daily closing prices, oldest first, as exact decimal text.
 - `research` is the stock's public company figures, or `null` for a coin. `dividend_ttm` is its dividends per share over the last year, `dividend_years` how many years in a row it has paid, and `dividends` its latest payments, newest first; all per share on today's share count. `fundamentals` are figures from the company's SEC filings over the twelve months to `period_end`, in US dollars (`eps` per share), with up to ten fiscal `years`; a figure the filings do not give is left out. When `fundamentals` is `null`, `no_fundamentals` says why, often because the stock is an ETF or a fund.
 - `signals` are what the rules suggested on `signal_date`, each with the rule's own reason. `signal_date` is empty when the rules have not run yet; then there are no signals.
 - The export holds no balances, share counts or account details, and you must not guess at any.

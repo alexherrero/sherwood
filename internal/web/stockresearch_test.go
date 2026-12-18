@@ -6,6 +6,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/feed"
 )
 
 // Every company, figure and dividend below is made up.
@@ -94,5 +95,28 @@ func TestBigDollarsAndPerShare(t *testing.T) {
 		if got := perShare(decimal.RequireFromString(in)); got != want {
 			t.Errorf("perShare(%s) = %s, want %s", in, got, want)
 		}
+	}
+}
+
+// TestTheExportCarriesAStockOnlyAStrategyLists checks a stock a strategy
+// lists, neither held nor watched, reaches the research job with its
+// figures.
+func TestTheExportCarriesAStockOnlyAStrategyLists(t *testing.T) {
+	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, cfg *Config) {
+		cfg.Strategy = &config.Strategy{Strategies: []config.StrategyDef{{Name: "example-income", Stocks: []string{"DDDD"}}}}
+	})
+	f.recordPrices("2026-11-13", priceCheck{symbol: "DDDD", outcome: "agreed", close: "21.00"})
+	withResearch(t, f, "DDDD")
+	e, err := feed.DecodeExport(f.export().Body.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.Symbols) != 1 {
+		t.Fatalf("symbols = %+v", e.Symbols)
+	}
+	s := e.Symbols[0]
+	if s.Symbol != "DDDD" || s.Held || s.Watched || s.Research == nil || s.Research.Fundamentals == nil ||
+		s.Research.Fundamentals.Revenue != "2500000000" || len(s.Research.Dividends) != 7 || s.Research.Dividends[6].Amount != "0.25" {
+		t.Errorf("DDDD = %+v, research %+v", s, s.Research)
 	}
 }
