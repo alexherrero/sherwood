@@ -295,25 +295,32 @@ func compute(b *book, filed time.Time) *rules.Fundamentals {
 			end = t
 		}
 	}
+	ends := &out.Ends
 	for _, x := range []struct {
 		m   measure
 		dst **decimal.Decimal
+		end *time.Time
 	}{
-		{mRevenue, &out.Revenue}, {mNetIncome, &out.NetIncome}, {mGrossProfit, &out.GrossProfit},
-		{mOperatingIncome, &out.OperatingIncome}, {mOperatingCash, &out.OperatingCashFlow},
-		{mCapitalSpending, &out.CapitalSpending}, {mEPS, &out.EPS},
+		{mRevenue, &out.Revenue, &ends.Revenue}, {mNetIncome, &out.NetIncome, &ends.NetIncome},
+		{mGrossProfit, &out.GrossProfit, &ends.GrossProfit}, {mOperatingIncome, &out.OperatingIncome, &ends.OperatingIncome},
+		{mOperatingCash, &out.OperatingCashFlow, &ends.OperatingCashFlow},
+		{mCapitalSpending, &out.CapitalSpending, &ends.CapitalSpending}, {mEPS, &out.EPS, &ends.EPS},
 	} {
 		v, e := b.ttm(x.m)
-		*x.dst = v
+		*x.dst, *x.end = v, e
 		later(e)
 	}
 	out.FreeCashFlow = minus(out.OperatingCashFlow, out.CapitalSpending)
 	if eq, e := b.latest(mEquity); eq != nil {
-		out.Equity = eq
+		out.Equity, ends.Equity = eq, e
 		out.LongTermDebt = b.debtAt(e)
 		later(e)
 	}
-	out.SharesOutstanding, _ = b.latest(mShares)
+	if n, e := b.latest(mShares); n != nil {
+		// A cover-page count is on the share basis of its own date; put it
+		// on the bars' basis, like the per-share figures.
+		out.SharesOutstanding, ends.SharesOutstanding = ptr(n.Mul(splitsAfter(b.splits, e))), e
+	}
 	out.PeriodEnd = end
 	out.Years = b.years()
 	return out

@@ -324,7 +324,37 @@ func ParseCompanyFacts(body []byte) ([]Fact, error) {
 			}
 		}
 	}
-	return dedupe(out), nil
+	return dedupe(sumClasses(out)), nil
+}
+
+// classCounted is the cover-page concept a company with more than one class
+// of common stock gives once per class, in the same filing.
+const classCounted = "dei:EntityCommonStockSharesOutstanding"
+
+// sumClasses adds up the per-class share counts a filing gives on its
+// cover, so a company with several classes of stock counts all its shares.
+// Each count in one filing, for one date, is taken as a class of its own.
+func sumClasses(facts []Fact) []Fact {
+	type key struct {
+		end, filed time.Time
+		form       string
+	}
+	at := map[key]int{}
+	out := facts[:0]
+	for _, f := range facts {
+		if f.Concept != classCounted {
+			out = append(out, f)
+			continue
+		}
+		k := key{f.End, f.Filed, f.Form}
+		if i, ok := at[k]; ok {
+			out[i].Value = out[i].Value.Add(f.Value)
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, f)
+	}
+	return out
 }
 
 func parseDay(s string) (time.Time, error) {

@@ -87,7 +87,7 @@ func TestBuyAndHoldWithAFilterFromTheStore(t *testing.T) {
 		"BBB buy buy_and_hold: on the strategy's list and not held",
 		"CCC buy buy_and_hold: on the strategy's list and not held",
 		"DDD sell buy_and_hold: no longer on the strategy's list",
-		"AAA hold min_dividend_yield: no longer passes: its dividend records reach back only to 2026-01-05, less than 2 years",
+		"AAA hold min_dividend_yield: no longer passes: its dividend records have not been fetched",
 		"DDD sell buy_and_hold: no longer on the strategy's list",
 	}
 	if !slices.Equal(got, want) {

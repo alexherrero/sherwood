@@ -77,20 +77,10 @@ func loadOne(ctx context.Context, q Querier, source, sym string) (*Data, error) 
 		if d.DividendsFrom, err = parseDay(reach.String); err != nil {
 			return nil, fmt.Errorf("research: %s's reach date %q", sym, reach.String)
 		}
-	} else {
-		// Without the long reach, the record covers what the daily price
-		// fetches have covered: from the stock's first stored bar.
-		var first sql.NullString
-		if err := q.QueryRowContext(ctx, `SELECT MIN(trading_date) FROM price_bars WHERE symbol = ? AND source = ?`,
-			sym, source).Scan(&first); err != nil {
-			return nil, fmt.Errorf("research: reading %s's first bar: %w", sym, err)
-		}
-		if first.Valid {
-			if d.DividendsFrom, err = parseDay(first.String); err != nil {
-				return nil, fmt.Errorf("research: %s's first bar %q", sym, first.String)
-			}
-		}
 	}
+	// Without the long reach, DividendsFrom stays zero, so the dividend
+	// filters fail: the daily fetches store dividends only from the day
+	// this code first ran, and older bars say nothing about them.
 	var cik int64
 	var name string
 	switch err := q.QueryRowContext(ctx, `SELECT cik, name FROM sec_companies WHERE symbol = ?`, sym).Scan(&cik, &name); {
@@ -190,6 +180,17 @@ func writeReach(ctx context.Context, s *store.Store, sym, source string, from ti
 		}
 	}()
 	at := store.FormatTime(now)
+	// The response gives every dividend and split from from to now, so any
+	// stored in that range that it does not give were corrected away.
+	lo, hi := from.Format(time.DateOnly), now.Format(time.DateOnly)
+	if _, err = tx.ExecContext(ctx, `DELETE FROM dividends WHERE symbol = ? AND source = ? AND ex_date >= ? AND ex_date <= ?`,
+		sym, source, lo, hi); err != nil {
+		return fmt.Errorf("research: clearing %s's dividends: %w", sym, err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM splits WHERE symbol = ? AND source = ? AND ex_date >= ? AND ex_date <= ?`,
+		sym, source, lo, hi); err != nil {
+		return fmt.Errorf("research: clearing %s's splits: %w", sym, err)
+	}
 	for _, a := range actions {
 		day := a.Date.Format(time.DateOnly)
 		if a.Dividend.IsPositive() {

@@ -83,10 +83,52 @@ func TestDividendNoCut(t *testing.T) {
 	cut := func(y int) string { return []string{"0.30", "0.20", "0.26", "0.25", "0.25"}[min(y, 4)] }
 	pass(t, f, in(longRecord(quarterly(20, cut))), false, "cut its dividend 1 years back: 0.8 a share, down from 1.04")
 	pass(t, f, in(longRecord(quarterly(12, flat("0.25")))), false, "has 3 years of dividends, and 4 are needed to compare")
-	// An extra special payment does not change the count of payments a year.
-	special := append(quarterly(20, flat("0.25")), Dividend{ExDate: fdate.AddDate(0, 0, -5), Amount: dec("2")})
-	if paysPerYear(special, fdate) != 4 {
-		t.Errorf("pays per year with a special = %d", paysPerYear(special, fdate))
+	// Two payments a year of 1.00 become four of 0.40: 2.00 a year down to
+	// 1.60, a cut although each year has its usual number of payments.
+	var change []Dividend
+	for i := range 10 {
+		change = append(change, Dividend{ExDate: fdate.AddDate(0, 0, -30-365*2-182*(9-i)), Amount: dec("1.00")})
+	}
+	for i := range 8 {
+		change = append(change, Dividend{ExDate: fdate.AddDate(0, 0, -30-91*(7-i)), Amount: dec("0.40")})
+	}
+	pass(t, f, in(longRecord(change)), false, "cut its dividend 1 years back: 1.6 a share, down from 2")
+	// A payment that drifts a few weeks stays in its own year.
+	drift := quarterly(20, flat("0.25"))
+	drift[15].ExDate = drift[15].ExDate.AddDate(0, 0, 25)
+	pass(t, f, in(longRecord(drift)), true, "has not cut its dividend in 3 years")
+	// Records that start partway through a year leave that year out.
+	partial := &Research{Dividends: quarterly(20, rising), DividendsFrom: fdate.AddDate(-3, 0, 0)}
+	pass(t, f, in(partial), false, "its dividend records reach back only to 2023-06-01, less than 4 years")
+}
+
+// TestTrailingDividendCountsTheYearByDate checks the trailing year is the
+// payments of the year to date, whatever the count of payments in the two
+// years before: a semi-annual payer whose latest is half a year old, and
+// three payments over two years, still count two in the year.
+func TestTrailingDividendCountsTheYearByDate(t *testing.T) {
+	semi := []Dividend{
+		{ExDate: fdate.AddDate(0, 0, -546), Amount: dec("1")},
+		{ExDate: fdate.AddDate(0, 0, -364), Amount: dec("1")},
+		{ExDate: fdate.AddDate(0, 0, -182), Amount: dec("1")},
+	}
+	if got := TrailingDividend(&Research{Dividends: semi}, fdate); got.String() != "2" {
+		t.Errorf("semi-annual trailing = %s, want 2", got)
+	}
+	six := quarterly(6, flat("0.25"))
+	if got := TrailingDividend(&Research{Dividends: six}, fdate); got.String() != "1" {
+		t.Errorf("quarterly trailing = %s, want 1", got)
+	}
+	monthly := make([]Dividend, 30)
+	for i := range monthly {
+		monthly[i] = Dividend{ExDate: fdate.AddDate(0, -(29 - i), -3), Amount: dec("0.10")}
+	}
+	if got := TrailingDividend(&Research{Dividends: monthly}, fdate); got.String() != "1.2" {
+		t.Errorf("monthly trailing = %s, want 1.2", got)
+	}
+	annual := []Dividend{{ExDate: fdate.AddDate(-1, 0, -20), Amount: dec("3")}, {ExDate: fdate.AddDate(0, 0, -20), Amount: dec("3")}}
+	if got := TrailingDividend(&Research{Dividends: annual}, fdate); got.String() != "3" {
+		t.Errorf("annual trailing = %s, want 3", got)
 	}
 }
 
@@ -103,7 +145,7 @@ func TestMaxPayoutRatio(t *testing.T) {
 	f := mustParse(t, config.RuleMaxPayoutRatio, "max", "0.75").(MaxPayoutRatio)
 	r := func(eps string) *Research {
 		x := longRecord(quarterly(12, flat("0.25")))
-		x.Fundamentals = &Fundamentals{PeriodEnd: fdate.AddDate(0, -2, 0)}
+		x.Fundamentals = dated(&Fundamentals{}, fdate.AddDate(0, -2, 0))
 		if eps != "" {
 			x.Fundamentals.EPS = decPtr(eps)
 		}
@@ -121,7 +163,7 @@ func TestMaxPE(t *testing.T) {
 	f := mustParse(t, config.RuleMaxPE, "max", "25").(MaxPE)
 	in := func(eps string) Input {
 		return Input{Symbol: "AAAA", Bars: onClose("100.00"), Research: &Research{
-			Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), EPS: decPtr(eps)}}}
+			Fundamentals: dated(&Fundamentals{EPS: decPtr(eps)}, fdate.AddDate(0, -3, 0))}}
 	}
 	pass(t, f, in("4.00"), true, "trades at 25 times earnings")
 	pass(t, f, in("3.99"), false, "trades at 25.1 times earnings, above 25")
@@ -132,7 +174,7 @@ func TestMinReturnOnEquity(t *testing.T) {
 	f := mustParse(t, config.RuleMinReturnOnEquity, "min", "0.15").(MinReturnOnEquity)
 	in := func(ni, eq string) Input {
 		return Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{
-			Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), NetIncome: decPtr(ni), Equity: decPtr(eq)}}}
+			Fundamentals: dated(&Fundamentals{NetIncome: decPtr(ni), Equity: decPtr(eq)}, fdate.AddDate(0, -3, 0))}}
 	}
 	pass(t, f, in("150", "1000"), true, "returns 15% on equity")
 	pass(t, f, in("149", "1000"), false, "returns 14.9% on equity, below 15%")
@@ -142,7 +184,7 @@ func TestMinReturnOnEquity(t *testing.T) {
 func TestMaxDebtToEquity(t *testing.T) {
 	f := mustParse(t, config.RuleMaxDebtToEquity, "max", "1.5").(MaxDebtToEquity)
 	in := func(debt string) Input {
-		fu := &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), Equity: decPtr("1000")}
+		fu := dated(&Fundamentals{Equity: decPtr("1000")}, fdate.AddDate(0, -3, 0))
 		if debt != "" {
 			fu.LongTermDebt = decPtr(debt)
 		}
@@ -165,7 +207,7 @@ func TestPositiveFreeCashFlow(t *testing.T) {
 	}
 	in := func(years ...FiscalYear) Input {
 		return Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{
-			Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -3, 0), Years: years}}}
+			Fundamentals: dated(&Fundamentals{Years: years}, fdate.AddDate(0, -3, 0))}}
 	}
 	pass(t, f, in(year(2022, "-5"), year(2023, "1"), year(2024, "2"), year(2025, "3")), true,
 		"had free cash flow in each of its last 3 fiscal years")
@@ -186,7 +228,7 @@ func TestFundamentalsFiltersFailClosed(t *testing.T) {
 	}
 	none := Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{NoFundamentals: "no SEC figures: an ETF, a fund or a foreign filer"}}
 	stale := Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{
-		Fundamentals: &Fundamentals{PeriodEnd: fdate.AddDate(0, -16, 0), EPS: decPtr("1"), NetIncome: decPtr("1"), Equity: decPtr("1")}}}
+		Fundamentals: dated(&Fundamentals{EPS: decPtr("1"), NetIncome: decPtr("1"), Equity: decPtr("1")}, fdate.AddDate(0, -16, 0))}}
 	for _, f := range filters {
 		if ok, why := f.Pass(none); ok || !strings.Contains(why, "no SEC figures") {
 			t.Errorf("%s without figures: %v %q", f.Type(), ok, why)
@@ -272,5 +314,36 @@ func TestNumberSetting(t *testing.T) {
 	}
 	if _, err := Parse(config.Rule{Type: config.RuleMaxPE, Settings: settings("max", "1000")}); err != nil {
 		t.Error(err)
+	}
+}
+
+// dated sets a Fundamentals' PeriodEnd and every figure's end to end.
+func dated(fu *Fundamentals, end time.Time) *Fundamentals {
+	fu.PeriodEnd = end
+	fu.Ends = FigureEnds{Revenue: end, NetIncome: end, GrossProfit: end, OperatingIncome: end,
+		OperatingCashFlow: end, CapitalSpending: end, EPS: end, Equity: end, SharesOutstanding: end}
+	return fu
+}
+
+// TestEachFigureMustBeCurrent checks a filter fails on an old figure even
+// when another figure, and so PeriodEnd, is recent: a company can stop
+// tagging one figure and go on filing the rest.
+func TestEachFigureMustBeCurrent(t *testing.T) {
+	recent, old := fdate.AddDate(0, -3, 0), fdate.AddDate(0, -30, 0)
+	fu := dated(&Fundamentals{EPS: decPtr("10"), NetIncome: decPtr("500"), Equity: decPtr("1000"), LongTermDebt: decPtr("10")}, recent)
+	fu.Ends.EPS, fu.Ends.NetIncome = old, old
+	in := Input{Symbol: "AAAA", Bars: onClose("10.00"), Research: &Research{Fundamentals: fu}}
+	want := "for a period ending 2023-12-01, more than 15 months ago"
+	for _, f := range []FilterRule{MaxPE{Max: decimal.NewFromInt(25)}, MinReturnOnEquity{Min: decimal.RequireFromString("0.15")}} {
+		if ok, why := f.Pass(in); ok || !strings.Contains(why, want) {
+			t.Errorf("%s: %v %q", f.Type(), ok, why)
+		}
+	}
+	if ok, why := (MaxDebtToEquity{Max: decimal.NewFromInt(1)}).Pass(in); !ok {
+		t.Errorf("max_debt_to_equity reads only recent figures, and failed: %q", why)
+	}
+	fu.Years = []FiscalYear{{End: time.Date(2024, 9, 30, 0, 0, 0, 0, time.UTC), FreeCashFlow: decPtr("1")}}
+	if ok, why := (PositiveFreeCashFlow{Years: 1}).Pass(in); ok || !strings.Contains(why, "ended 2024-09-30, more than 18 months ago") {
+		t.Errorf("positive_free_cash_flow on an old year: %v %q", ok, why)
 	}
 }

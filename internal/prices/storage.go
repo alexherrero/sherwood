@@ -85,11 +85,27 @@ func writeDay(ctx context.Context, s *store.Store, d *Day, bars []storedBar, now
 }
 
 // writeActions records a primary bar's dividend and split, if it has
-// either, as the source reported them, under the source's name. The
-// cross-check source's are never kept; a coin never has either.
+// either, as the source reported them, under the source's name. When the
+// source reported the date's dividend and split, one stored for the date
+// that the source no longer gives is removed, so a corrected record wins.
+// The cross-check source's are never kept; a coin never has either.
 func writeActions(ctx context.Context, tx *sql.Tx, b storedBar, at string) error {
 	if coins.IsSymbol(b.Symbol) {
 		return nil
+	}
+	if b.Reported {
+		if !b.Dividend.IsPositive() {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM dividends WHERE symbol = ? AND ex_date = ? AND source = ?`,
+				b.Symbol, b.DateString(), b.source); err != nil {
+				return fmt.Errorf("prices: clearing %s's dividend of %s: %w", b.Symbol, b.DateString(), err)
+			}
+		}
+		if !b.Split.IsPositive() {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM splits WHERE symbol = ? AND ex_date = ? AND source = ?`,
+				b.Symbol, b.DateString(), b.source); err != nil {
+				return fmt.Errorf("prices: clearing %s's split of %s: %w", b.Symbol, b.DateString(), err)
+			}
+		}
 	}
 	if b.Dividend.IsPositive() {
 		if _, err := tx.ExecContext(ctx,

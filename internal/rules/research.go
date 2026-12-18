@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -54,6 +55,19 @@ type Fundamentals struct {
 	SharesOutstanding *decimal.Decimal
 	// Years are the fiscal years, oldest first, at most ten.
 	Years []FiscalYear
+	// Ends gives the end of the period each figure above covers. A company
+	// can stop tagging one figure while it goes on filing the rest, so a
+	// filter checks the age of each figure it reads, not only PeriodEnd's.
+	Ends FigureEnds
+}
+
+// FigureEnds is the end of the period each of a Fundamentals' figures
+// covers: the last day of its twelve months, or its balance-sheet date.
+// Zero where the figure is nil.
+type FigureEnds struct {
+	Revenue, NetIncome, GrossProfit, OperatingIncome time.Time
+	OperatingCashFlow, CapitalSpending, EPS          time.Time
+	Equity, SharesOutstanding                        time.Time
 }
 
 // FiscalYear is one fiscal year's figures from its annual report.
@@ -64,9 +78,14 @@ type FiscalYear struct {
 	OperatingCashFlow, CapitalSpending, FreeCashFlow *decimal.Decimal
 }
 
-// staleAfterMonths is how old the latest period may be before a stock's
-// figures no longer count.
+// staleAfterMonths is how old a figure's period may be before it no longer
+// counts.
 const staleAfterMonths = 15
+
+// staleYearMonths is how old the latest fiscal year's end may be before the
+// per-year figures no longer count: a year, plus the three months a company
+// has to file its annual report, plus some slack.
+const staleYearMonths = 18
 
 // recentDays is the longest gap between dividends that still counts as
 // paying without a break: a year and a few weeks, so an annual payer whose
@@ -87,35 +106,24 @@ func today(in Input) time.Time {
 	return in.Bars[len(in.Bars)-1].Date
 }
 
-// paysPerYear is how many dividends a year the stock pays: the number in
-// the two years to date, halved and taken to the nearest of 1, 2, 4 or 12,
-// so a payment that drifts across the two-year edge, or one extra special
-// payment, does not change it. It is 0 when nothing was paid in two years.
-func paysPerYear(divs []Dividend, date time.Time) int {
-	n := 0
-	for _, d := range divs {
-		if date.Sub(d.ExDate) < days(2*yearDays) {
-			n++
+// usualGap is the stock's usual time between dividends: the median gap
+// between the payments of the two years to date, and the one before them,
+// so one special payment or a drifting date does not change it. It is a
+// year with fewer than two payments to measure.
+func usualGap(divs []Dividend, date time.Time) time.Duration {
+	var gaps []time.Duration
+	for i := len(divs) - 1; i > 0; i-- {
+		if date.Sub(divs[i].ExDate) >= days(2*yearDays) {
+			break
 		}
+		gaps = append(gaps, divs[i].ExDate.Sub(divs[i-1].ExDate))
 	}
-	if n == 0 {
-		return 0
+	if len(gaps) == 0 {
+		return days(yearDays)
 	}
-	best, gap := 1, -1
-	for _, f := range []int{1, 2, 4, 12} {
-		g := abs(2*f - n) // compares f with n/2, doubled to stay whole
-		if gap < 0 || g < gap {
-			best, gap = f, g
-		}
-	}
-	return best
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
+	slices.Sort(gaps)
+	g := gaps[len(gaps)/2]
+	return min(max(g, days(7)), days(yearDays))
 }
 
 // paying reports whether the latest dividend went ex within recentDays of
@@ -125,34 +133,49 @@ func paying(divs []Dividend, date time.Time) bool {
 }
 
 // yearTotals are the stock's dividends per share a year at a time, newest
-// first: the latest paysPerYear payments, the ones before them, and so on,
-// for as many whole years as the records hold. Counting payments rather
-// than calendar days keeps a payment that drifts by a few days from
-// landing in the wrong year.
-func yearTotals(divs []Dividend, date time.Time) []decimal.Decimal {
-	f := paysPerYear(divs, date)
-	if f == 0 || !paying(divs, date) {
+// first, by date: the year to half a usual gap after the latest payment,
+// the year before that, and so on. Counting by date catches a cut that
+// comes with a change of schedule, such as two payments a year becoming
+// four smaller ones; the half-gap margin keeps a payment whose date drifts
+// by less than that in its own year. Only years that start on or after
+// from, where the records are complete, are given.
+//
+// A special payment counts in its year, so the year after it can look
+// like a cut: the filter fails closed on it.
+func yearTotals(divs []Dividend, from, date time.Time) []decimal.Decimal {
+	if !paying(divs, date) {
 		return nil
 	}
+	gap := usualGap(divs, date)
+	top := divs[len(divs)-1].ExDate.Add(gap / 2)
+	// A year counts only where the records are complete, and not before
+	// the first payment they hold, less a gap.
+	first := divs[0].ExDate.Add(-gap)
 	var out []decimal.Decimal
-	for end := len(divs); end-f >= 0; end -= f {
+	for {
+		bottom := top.Add(-days(yearDays))
+		if bottom.Before(from) || bottom.Before(first) {
+			return out
+		}
 		sum := decimal.Zero
-		for _, d := range divs[end-f : end] {
-			sum = sum.Add(d.Amount)
+		for _, d := range divs {
+			if d.ExDate.After(bottom) && !d.ExDate.After(top) {
+				sum = sum.Add(d.Amount)
+			}
 		}
 		out = append(out, sum)
+		top = bottom
 	}
-	return out
 }
 
-// TrailingDividend is the stock's dividends per share over the last year,
-// counted as its latest year's worth of payments, or zero when it has paid
-// nothing within recentDays.
+// TrailingDividend is the stock's dividends per share over the latest
+// year, the first of yearTotals, or zero when it has paid nothing within
+// recentDays.
 func TrailingDividend(r *Research, date time.Time) decimal.Decimal {
 	if r == nil {
 		return decimal.Zero
 	}
-	t := yearTotals(r.Dividends, date)
+	t := yearTotals(r.Dividends, time.Time{}, date)
 	if len(t) == 0 {
 		return decimal.Zero
 	}
@@ -203,6 +226,20 @@ func fundamentalsOf(in Input) (*Fundamentals, string) {
 			f.PeriodEnd.Format(time.DateOnly), staleAfterMonths)
 	}
 	return f, ""
+}
+
+// current returns a figure a filter reads, or the reason it fails: the
+// filings do not give it, or its period ended more than staleAfterMonths
+// before the trading date. what names the figure for the reason.
+func current(in Input, v *decimal.Decimal, end time.Time, what string) (decimal.Decimal, string) {
+	if v == nil {
+		return decimal.Decimal{}, "its filings give no " + what
+	}
+	if end.Before(today(in).AddDate(0, -staleAfterMonths, 0)) {
+		return decimal.Decimal{}, fmt.Sprintf("its latest %s is for a period ending %s, more than %d months ago",
+			what, end.Format(time.DateOnly), staleAfterMonths)
+	}
+	return *v, ""
 }
 
 // ratio writes a decimal to at most two places for a reason.

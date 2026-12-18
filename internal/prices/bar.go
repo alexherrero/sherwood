@@ -41,6 +41,11 @@ type Bar struct {
 	// Split is the split factor that took effect on this date (4 for a
 	// four-for-one split), or zero when none did. Only Tiingo reports it.
 	Split decimal.Decimal
+	// Reported says the source gave this date's dividend and split, so a
+	// zero Dividend or Split means none, and a stored one for the date that
+	// the source no longer reports is removed. It is false for a source
+	// that reports neither, and for a bar whose dividend could not be read.
+	Reported bool
 }
 
 // DateString is the bar's trading date as YYYY-MM-DD.
@@ -121,6 +126,22 @@ func parseNumber(field, s string) (decimal.Decimal, error) {
 	return d, nil
 }
 
+// exponentDecimal is a number in exponent form, such as 5e-05, the way a
+// source's JSON writer can give a very small dividend.
+var exponentDecimal = regexp.MustCompile(`^[0-9]+(\.[0-9]+)?[eE][-+]?[0-9]{1,2}$`)
+
+// parseAmount reads a non-negative number given as a plain decimal or in
+// exponent form, exactly: the decimal type reads 5e-05 as 0.00005.
+func parseAmount(field, s string) (decimal.Decimal, error) {
+	s = strings.TrimSpace(s)
+	if len(s) <= maxNumberLen && exponentDecimal.MatchString(s) {
+		if d, err := decimal.NewFromString(s); err == nil {
+			return d, nil
+		}
+	}
+	return parseNumber(field, s)
+}
+
 // adjustDivisions is the number of decimal places kept when dividing a price
 // by a split factor, before rounding to the cent.
 const adjustDivisions = 10
@@ -168,6 +189,11 @@ type rawBar struct {
 	// div is the cash dividend per share that went ex on this date, zero
 	// when none did.
 	div decimal.Decimal
+	// badDiv is why the source's dividend for the date could not be read,
+	// or nil.
+	badDiv error
+	// reported says the source gave the date's dividend and split.
+	reported bool
 }
 
 // splitAdjust turns raw bars, oldest first, into bars split-adjusted as of the
@@ -201,6 +227,7 @@ func splitAdjust(symbol string, raw []rawBar) ([]Bar, error) {
 		if !r.split.Equal(decimal.NewFromInt(1)) {
 			b.Split = r.split
 		}
+		b.Reported = r.reported && r.badDiv == nil
 		bars[i] = b
 		// Bars before this one are on the basis before this date's split.
 		factor = factor.Mul(r.split)

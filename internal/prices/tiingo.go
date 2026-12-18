@@ -149,6 +149,9 @@ func ParseTiingoActions(symbol string, body []byte) ([]Action, error) {
 	}
 	var out []Action
 	for _, r := range raw {
+		if r.badDiv != nil {
+			return nil, r.badDiv
+		}
 		a := Action{Date: r.date}
 		if r.div.IsPositive() {
 			a.Dividend = r.div
@@ -211,10 +214,14 @@ func parseTiingoRows(symbol string, body []byte) ([]rawBar, error) {
 		if !rb.split.IsPositive() {
 			return nil, fmt.Errorf("%w: tiingo: bar %d has split factor 0", ErrBadResponse, i)
 		}
-		// divCash is absent from some responses; absent means none.
+		// divCash is absent from some responses; absent means none. One
+		// that cannot be read leaves the day's prices standing: the bar is
+		// kept without its dividend, and the long dividend fetch, which
+		// reads only these, refuses the response instead.
 		if r.DivCash != "" {
-			if rb.div, err = parseNumber("divCash", r.DivCash.String()); err != nil {
-				return nil, err
+			rb.reported = true
+			if rb.div, err = parseAmount("divCash", r.DivCash.String()); err != nil {
+				rb.div, rb.badDiv = decimal.Zero, fmt.Errorf("tiingo: bar %d (%s): %w", i, r.Date[:len(clock.DateLayout)], err)
 			}
 		}
 		if i > 0 && !rb.date.After(raw[i-1].date) {

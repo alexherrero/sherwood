@@ -104,7 +104,7 @@ var definitions = []Definition{
 	{
 		Type:     config.RuleDividendNoCut,
 		Kind:     KindFilter,
-		Summary:  "Lets a stock be bought only if, over the set number of years, no year's dividends per share were lower than the year before's, a year counted as its usual number of payments.",
+		Summary:  "Lets a stock be bought only if, over the set number of years, no year's dividends per share were lower than the year before's.",
 		Settings: dividendNoCutSettings,
 		build:    newDividendNoCut,
 	},

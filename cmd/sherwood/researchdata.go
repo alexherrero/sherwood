@@ -32,9 +32,9 @@ const fetchResearchUsage = "Usage: sherwood " + fetchResearchCommand + " [SYMBOL
 const researchJob = "research-data"
 
 // researchHour and researchMinute are when the job runs on trading days,
-// US Eastern: after the after-close job's last try, so the two never share
-// Tiingo's hourly limit.
-const researchHour, researchMinute = 21, 30
+// US Eastern: an hour and a half after the after-close job's last try at
+// 21:00, so the two never share Tiingo's limit of 50 requests an hour.
+const researchHour, researchMinute = 22, 30
 
 // newRefresher builds the refresher from the settings. The long dividend
 // reach needs the primary price source to give dividends; the SEC figures
@@ -101,7 +101,13 @@ func registerResearch(e env, sched *scheduler.Scheduler, settings *config.Settin
 		Name:   researchJob,
 		Hour:   researchHour,
 		Minute: researchMinute,
-		Run: func(ctx context.Context, _ scheduler.Run) error {
+		Run: func(ctx context.Context, run scheduler.Run) error {
+			// A run made up for an earlier date would fetch what tonight's
+			// fetches anyway, and several in a row would overrun Tiingo's
+			// hourly limit, so only the latest date's run fetches.
+			if today := store.FormatDate(clock.DateOf(e.clock.Now())); run.Date() < today {
+				return scheduler.Skip("a later run fetches what this one would have")
+			}
 			list, err := trackedStocks(ctx, db.Reader(), strategy)
 			if err != nil {
 				return err

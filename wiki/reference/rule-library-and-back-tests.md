@@ -237,13 +237,13 @@ The stock passes with a reason such as `has paid dividends for 14 years in a row
 
 **Kind:** filter rule.
 
-Lets a stock be bought only if, over the set number of years, no year's dividends per share were lower than the year before's, a year counted as its usual number of payments.
+Lets a stock be bought only if, over the set number of years, no year's dividends per share were lower than the year before's.
 
 | Setting | Accepted values | Meaning |
 |---|---|---|
 | `years` | a whole number from 1 to 19 | years back in which no year's dividends may be lower than the year before |
 
-A year is the stock's usual number of payments, one, two, four or twelve, counted back from its latest, so a payment that slips past a calendar year end does not look like a cut. Amounts are per share after splits. The record must reach back `years` + 1 years.
+Years are counted by date, back from half the stock's usual gap between payments after its latest one, so a payment that drifts by a few weeks stays in its own year, and a change of schedule, such as two payments a year becoming four smaller ones, still shows as a cut. A special payment counts in its year, so the year after it can look like a cut. Amounts are per share after splits. Only years the record fully covers count, and the record must reach back `years` + 1 years.
 
 ### `min_dividend_yield`
 
@@ -255,7 +255,7 @@ Lets a stock be bought only if its last year's dividends are at least min of its
 |---|---|---|
 | `min` | a fraction above 0 and below 1, such as 0.05 for 5% | least yield: the last year's dividends per share over the latest close |
 
-The last year's dividends are its latest year of payments, as `dividend_no_cut` counts a year. A stock that has not paid within 400 days yields nothing and fails.
+The last year's dividends are the latest year as `dividend_no_cut` counts one. A stock that has not paid within 400 days yields nothing and fails.
 
 ### `max_payout_ratio`
 
@@ -315,7 +315,7 @@ Lets a stock be bought only if its free cash flow (operating cash flow less capi
 |---|---|---|
 | `years` | a whole number from 1 to 10 | latest fiscal years that must each have free cash flow above zero |
 
-Each year needs both figures in the annual report. A company with fewer fiscal years filed than `years` fails.
+Each year needs both figures in the annual report. A company with fewer fiscal years filed than `years` fails, and so does one whose latest fiscal year ended more than 18 months ago.
 
 ### `size_share_of_capital`
 
@@ -333,12 +333,12 @@ The strategy's capital is the value of its book, as for `size_by_risk`. The amou
 
 The filter rules read two kinds of data sherwood keeps for every stock that is on the watchlist, in a strategy's `stocks` or held. Both come from free sources and cost nothing to run.
 
-- **Dividends and splits** come from the primary price source, Tiingo. The after-close fetch stores each day's, and once per stock the nightly research data job fetches its record back 25 years.
+- **Dividends and splits** come from the primary price source, Tiingo. Once per stock the nightly research data job fetches its record back 25 years, and the after-close fetch then keeps it current, removing one the source has since corrected away. Until the long record is fetched, the dividend filters fail.
 - **Company figures** come from the SEC's XBRL company facts, the figures companies file in their 10-K and 10-Q reports. The research data job fetches each stock's once a week. It needs `research.sec_contact` in the settings file, a name and email the SEC asks every program to send; see the [settings reference](settings-and-strategy-files#research).
 
-The rules see the data as it was known on the day they decide: dividends gone ex by then, and figures from filings filed by then. Twelve-month figures are the latest fiscal year plus the year to date since, less the same period a year before. Dividends and earnings per share are adjusted for splits after them, so they match the split-adjusted closes.
+The rules see the data as it was known on the day they decide: dividends gone ex by then, and figures from filings filed by then. Twelve-month figures are the latest fiscal year plus the year to date since, less the same period a year before. Dividends, earnings per share and the share count are adjusted for splits after them, so they match the split-adjusted closes. A company with several classes of stock has its classes' share counts added up.
 
-Every filter **fails closed**. A stock with no data, data that could not be fetched, or figures for a period that ended more than 15 months ago fails the filter, with the reason in the hold suggestion or on the stock's page. An ETF, a fund or a foreign company has no SEC figures, so it fails every filter that reads them. There is one source for each kind of data, so the price cross-check does not apply to it: a filter only holds a buy back, and never makes an order.
+Every filter **fails closed**. A stock with no data, data that could not be fetched, or a figure the filter reads for a period that ended more than 15 months ago fails the filter, with the reason in the hold suggestion or on the stock's page. An ETF, a fund or a foreign company has no SEC figures, so it fails every filter that reads them. There is one source for each kind of data, so the price cross-check does not apply to it: a filter only holds a buy back, and never makes an order.
 
 Each stock's page shows the same data in its Dividends and Fundamentals cards.
 

@@ -246,3 +246,35 @@ func TestRefreshWithoutAContactSkipsTheSEC(t *testing.T) {
 		t.Error("the log does not say why")
 	}
 }
+
+// TestTheReachReplacesItsRange checks the long reach removes a stored
+// dividend or split in its range that its response no longer gives, and
+// keeps one from before its range.
+func TestTheReachReplacesItsRange(t *testing.T) {
+	g := newRig(t)
+	at := store.FormatTime(g.clock.Now())
+	for _, q := range []string{
+		`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES ('WIDG', '2020-03-02', '9', 'tiingo', ?)`,
+		`INSERT INTO splits (symbol, ex_date, factor, source, fetched_at) VALUES ('WIDG', '2019-05-01', '3', 'tiingo', ?)`,
+		`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES ('WIDG', '1999-03-02', '1', 'tiingo', ?)`,
+	} {
+		if _, err := g.store.Writer().Exec(q, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := g.r.Refresh(context.Background(), []string{"WIDG"}); err != nil {
+		t.Fatal(err)
+	}
+	d := g.load(t, "WIDG")
+	var dates []string
+	for _, x := range d.Dividends {
+		dates = append(dates, x.ExDate.Format(time.DateOnly))
+	}
+	for _, x := range d.Splits {
+		dates = append(dates, "split "+x.ExDate.Format(time.DateOnly))
+	}
+	if strings.Contains(strings.Join(dates, " "), "2020-03-02") || strings.Contains(strings.Join(dates, " "), "2019-05-01") ||
+		!strings.Contains(strings.Join(dates, " "), "1999-03-02") {
+		t.Errorf("stored after the reach: %v", dates)
+	}
+}

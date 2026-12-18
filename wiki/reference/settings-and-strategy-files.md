@@ -189,7 +189,7 @@ When a backup fails for any reason, your phone gets one "The nightly backup fail
 
 ### `research`
 
-Every trading day at 21:30 US Eastern, the research data job fetches what the filter rules and the stock pages need for every stock on the watchlist, in a strategy's `stocks` or held. It fetches each stock's dividend record back 25 years once, from Tiingo with the price token, and its figures from the SEC's filings once a week. Run `sherwood fetch-research` in the container to fetch now instead of waiting.
+Every trading day at 22:30 US Eastern, the research data job fetches what the filter rules and the stock pages need for every stock on the watchlist, in a strategy's `stocks` or held. It fetches each stock's dividend record back 25 years once, from Tiingo with the price token, at most 30 stocks a night to stay inside Tiingo's hourly limit, and its figures from the SEC's filings once a week. Run `sherwood fetch-research` in the container to fetch now instead of waiting.
 
 The SEC asks every program that reads its data to say who runs it, so `research.sec_contact` holds your name and an email address, such as `Your Name you@example.com`. Sherwood sends it to the SEC only, as the request's User-Agent, and never logs it or shows it in an error. Left out, sherwood still starts and logs a warning; the stock pages then show no fundamentals, and the filter rules that read them hold back every buy.
 

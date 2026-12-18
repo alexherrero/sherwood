@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/shopspring/decimal"
@@ -53,12 +54,26 @@ func TestParseTiingoWithoutDivCashHasNoDividend(t *testing.T) {
 	}
 }
 
-// TestParseTiingoRefusesANegativeDividend checks the dividend is read as a
-// plain decimal like every other number.
-func TestParseTiingoRefusesANegativeDividend(t *testing.T) {
-	body := `[{"date":"2026-01-05T00:00:00.000Z","open":1.5,"high":1.6,"low":1.4,"close":1.55,"volume":10,"splitFactor":1.0,"divCash":-1}]`
-	if _, err := prices.ParseTiingo("MSFT", []byte(body)); err == nil {
-		t.Fatal("a negative dividend was accepted")
+// TestADividendThatCannotBeReadLeavesThePrices checks a negative or
+// garbled divCash keeps the day's bar, without a dividend, while the long
+// dividend fetch refuses the response; and that exponent form is read
+// exactly.
+func TestADividendThatCannotBeReadLeavesThePrices(t *testing.T) {
+	row := func(div string) []byte {
+		return []byte(`[{"date":"2026-01-05T00:00:00.000Z","open":1.5,"high":1.6,"low":1.4,"close":1.55,"volume":10,"splitFactor":1.0,"divCash":` + div + `}]`)
+	}
+	for _, div := range []string{"-1", "1e999", "-5e-05"} {
+		bars, err := prices.ParseTiingo("MSFT", row(div))
+		if err != nil || len(bars) != 1 || !bars[0].Dividend.IsZero() {
+			t.Errorf("divCash %s: bars %+v, %v", div, bars, err)
+		}
+		if _, err := prices.ParseTiingoActions("MSFT", row(div)); err == nil || !strings.Contains(err.Error(), "2026-01-05") {
+			t.Errorf("divCash %s: the long fetch gave %v", div, err)
+		}
+	}
+	bars, err := prices.ParseTiingo("MSFT", row("5e-05"))
+	if err != nil || bars[0].Dividend.String() != "0.00005" {
+		t.Errorf("divCash 5e-05: %+v, %v", bars, err)
 	}
 }
 
@@ -127,5 +142,68 @@ func TestParseTiingoActionsKeepsOnlyDividendsAndSplits(t *testing.T) {
 	want := []string{"2001-03-05 div=0.1 split=0", "2001-03-07 div=0 split=2"}
 	if !slices.Equal(text, want) {
 		t.Errorf("got %v, want %v", text, want)
+	}
+}
+
+// TestACorrectedDividendOrSplitIsRemoved checks that when the primary
+// source's history, fetched again, no longer gives a dividend or split it
+// gave before, the stored one goes.
+func TestACorrectedDividendOrSplitIsRemoved(t *testing.T) {
+	h := newHarness(t)
+	h.f.HistoryDays = 5
+	prev := pricestest.Bar("AAPL", "2026-01-06", "50.00", "52.00", "49.00", "51.00", 1000)
+	prev.Split = decimal.RequireFromString("2")
+	prev.Dividend = decimal.RequireFromString("5")
+	h.primary.Add(prev, aapl)
+	h.check.Add(aapl)
+	if _, err := h.f.FetchDay(context.Background(), at(t, "2026-01-07", 0, 0), prices.Stocks{Watched: []string{"AAPL"}}, tolerance); err != nil {
+		t.Fatal(err)
+	}
+	// The source corrects its record: no split, no dividend on 01-06.
+	fixed := pricestest.Bar("AAPL", "2026-01-06", "50.00", "52.00", "49.00", "51.00", 1000)
+	next := pricestest.Bar("AAPL", "2026-01-08", "103.00", "104.00", "99.00", "103.00", 1000)
+	h.primary.Add(fixed, next)
+	h.check.Add(next)
+	h.clock.Set(at(t, "2026-01-08", 17, 0))
+	if _, err := h.f.FetchDay(context.Background(), at(t, "2026-01-08", 0, 0), prices.Stocks{Watched: []string{"AAPL"}}, tolerance); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := h.store.Reader().QueryRow(`SELECT (SELECT COUNT(*) FROM splits) + (SELECT COUNT(*) FROM dividends)`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Errorf("%d split/dividend rows survive after the primary's refetched history no longer reports them", n)
+	}
+}
+
+// TestABarWithoutItsDividendKeepsTheStoredOne checks a bar whose source did
+// not report the day's dividend, such as one it could not read, leaves the
+// stored dividend for that day alone.
+func TestABarWithoutItsDividendKeepsTheStoredOne(t *testing.T) {
+	h := newHarness(t)
+	h.f.HistoryDays = 5
+	prev := pricestest.Bar("AAPL", "2026-01-06", "50.00", "52.00", "49.00", "51.00", 1000)
+	prev.Dividend = decimal.RequireFromString("0.25")
+	h.primary.Add(prev, aapl)
+	h.check.Add(aapl)
+	if _, err := h.f.FetchDay(context.Background(), at(t, "2026-01-07", 0, 0), prices.Stocks{Watched: []string{"AAPL"}}, tolerance); err != nil {
+		t.Fatal(err)
+	}
+	unread := pricestest.Bar("AAPL", "2026-01-06", "50.00", "52.00", "49.00", "51.00", 1000)
+	unread.Reported = false
+	next := pricestest.Bar("AAPL", "2026-01-08", "103.00", "104.00", "99.00", "103.00", 1000)
+	h.primary.Add(unread, next)
+	h.check.Add(next)
+	h.clock.Set(at(t, "2026-01-08", 17, 0))
+	if _, err := h.f.FetchDay(context.Background(), at(t, "2026-01-08", 0, 0), prices.Stocks{Watched: []string{"AAPL"}}, tolerance); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := h.store.Reader().QueryRow(`SELECT COUNT(*) FROM dividends WHERE ex_date = '2026-01-06'`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Errorf("%d dividends on 2026-01-06, want the stored one kept", n)
 	}
 }

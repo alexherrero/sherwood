@@ -67,8 +67,8 @@ func (f DividendHistory) Pass(in Input) (bool, string) {
 }
 
 // DividendNoCut passes a stock whose dividends per share for each of the
-// last Years years were no lower than the year before, a year counted as
-// its latest year's worth of payments.
+// last Years years were no lower than the year before, each year counted
+// by date back from its latest payment (see yearTotals).
 type DividendNoCut struct{ Years int }
 
 var dividendNoCutSettings = []Setting{
@@ -92,7 +92,7 @@ func (f DividendNoCut) Pass(in Input) (bool, string) {
 		return false, why
 	}
 	date := today(in)
-	totals := yearTotals(in.Research.Dividends, date)
+	totals := yearTotals(in.Research.Dividends, in.Research.DividendsFrom, date)
 	if len(totals) == 0 {
 		return false, "pays no dividend now"
 	}
@@ -183,17 +183,18 @@ func (f MaxPayoutRatio) Pass(in Input) (bool, string) {
 	if ok, why := covers(in, 2); !ok {
 		return false, why
 	}
-	if fu.EPS == nil {
-		return false, "its filings give no earnings per share"
+	eps, why := current(in, fu.EPS, fu.Ends.EPS, "earnings per share")
+	if why != "" {
+		return false, why
 	}
-	if !fu.EPS.IsPositive() {
+	if !eps.IsPositive() {
 		return false, "its earnings per share are not above zero"
 	}
 	div := TrailingDividend(in.Research, today(in))
-	if div.GreaterThan(f.Max.Mul(*fu.EPS)) {
-		return false, fmt.Sprintf("pays out %s of its earnings, above %s", PayoutRatio(div, *fu.EPS), percent(f.Max))
+	if div.GreaterThan(f.Max.Mul(eps)) {
+		return false, fmt.Sprintf("pays out %s of its earnings, above %s", PayoutRatio(div, eps), percent(f.Max))
 	}
-	return true, "pays out " + PayoutRatio(div, *fu.EPS) + " of its earnings"
+	return true, "pays out " + PayoutRatio(div, eps) + " of its earnings"
 }
 
 // PayoutRatio writes dividends over earnings as a percentage to the
@@ -224,18 +225,19 @@ func (f MaxPE) Pass(in Input) (bool, string) {
 	if fu == nil {
 		return false, why
 	}
-	if fu.EPS == nil {
-		return false, "its filings give no earnings per share"
+	eps, why := current(in, fu.EPS, fu.Ends.EPS, "earnings per share")
+	if why != "" {
+		return false, why
 	}
-	if !fu.EPS.IsPositive() {
+	if !eps.IsPositive() {
 		return false, "its earnings per share are not above zero"
 	}
 	if len(in.Bars) == 0 {
 		return false, "has no close to measure against"
 	}
 	closing := in.Bars[len(in.Bars)-1].Close.Decimal()
-	pe := closing.DivRound(*fu.EPS, 4)
-	if closing.GreaterThan(f.Max.Mul(*fu.EPS)) {
+	pe := closing.DivRound(eps, 4)
+	if closing.GreaterThan(f.Max.Mul(eps)) {
 		return false, fmt.Sprintf("trades at %s times earnings, above %s", pe.Round(1).String(), f.Max.String())
 	}
 	return true, fmt.Sprintf("trades at %s times earnings", pe.Round(1).String())
@@ -263,14 +265,19 @@ func (f MinReturnOnEquity) Pass(in Input) (bool, string) {
 	if fu == nil {
 		return false, why
 	}
-	if fu.NetIncome == nil || fu.Equity == nil {
-		return false, "its filings give no net income or no shareholders' equity"
+	income, why := current(in, fu.NetIncome, fu.Ends.NetIncome, "net income")
+	if why != "" {
+		return false, why
 	}
-	if !fu.Equity.IsPositive() {
+	equity, why := current(in, fu.Equity, fu.Ends.Equity, "shareholders' equity")
+	if why != "" {
+		return false, why
+	}
+	if !equity.IsPositive() {
 		return false, "its shareholders' equity is not above zero"
 	}
-	roe := Percent(*fu.NetIncome, *fu.Equity)
-	if fu.NetIncome.LessThan(f.Min.Mul(*fu.Equity)) {
+	roe := Percent(income, equity)
+	if income.LessThan(f.Min.Mul(equity)) {
 		return false, fmt.Sprintf("returns %s on equity, below %s", roe, percent(f.Min))
 	}
 	return true, "returns " + roe + " on equity"
@@ -306,17 +313,18 @@ func (f MaxDebtToEquity) Pass(in Input) (bool, string) {
 	if fu == nil {
 		return false, why
 	}
-	if fu.Equity == nil {
-		return false, "its filings give no shareholders' equity"
+	equity, why := current(in, fu.Equity, fu.Ends.Equity, "shareholders' equity")
+	if why != "" {
+		return false, why
 	}
-	if !fu.Equity.IsPositive() {
+	if !equity.IsPositive() {
 		return false, "its shareholders' equity is not above zero"
 	}
 	if fu.LongTermDebt == nil {
 		return false, "its filings give no long-term debt figure"
 	}
-	de := fu.LongTermDebt.DivRound(*fu.Equity, 4)
-	if fu.LongTermDebt.GreaterThan(f.Max.Mul(*fu.Equity)) {
+	de := fu.LongTermDebt.DivRound(equity, 4)
+	if fu.LongTermDebt.GreaterThan(f.Max.Mul(equity)) {
 		return false, fmt.Sprintf("has %s of debt to equity, above %s", ratio(de), f.Max.String())
 	}
 	return true, fmt.Sprintf("has %s of debt to equity", ratio(de))
@@ -347,6 +355,10 @@ func (f PositiveFreeCashFlow) Pass(in Input) (bool, string) {
 	}
 	if len(fu.Years) < f.Years {
 		return false, fmt.Sprintf("has %d fiscal years in its filings, fewer than %d", len(fu.Years), f.Years)
+	}
+	if last := fu.Years[len(fu.Years)-1].End; last.Before(today(in).AddDate(0, -staleYearMonths, 0)) {
+		return false, fmt.Sprintf("its latest fiscal year in its filings ended %s, more than %d months ago",
+			last.Format(time.DateOnly), staleYearMonths)
 	}
 	for _, y := range fu.Years[len(fu.Years)-f.Years:] {
 		end := y.End.Format(time.DateOnly)

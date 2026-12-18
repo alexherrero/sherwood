@@ -20,8 +20,10 @@ const (
 	// a little more than the longest record a filter may need.
 	DefaultReachYears = 25
 	// DefaultMaxReaches caps the long reaches in one refresh, so a refresh
-	// stays inside Tiingo's free limit of 50 requests an hour.
-	DefaultMaxReaches = 40
+	// stays inside Tiingo's free limit of 50 requests an hour and leaves
+	// room in the hour for a strategy's own runs, which ask Tiingo for
+	// each of their stocks' prices.
+	DefaultMaxReaches = 30
 	// DefaultStaleAfter is how old a stock's SEC facts may be before a
 	// refresh fetches them again.
 	DefaultStaleAfter = 7 * 24 * time.Hour
