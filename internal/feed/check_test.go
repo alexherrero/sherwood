@@ -242,7 +242,7 @@ func TestExportRoundTripsAndKnown(t *testing.T) {
 	}
 
 	for name, data := range map[string]string{
-		"wrong version": `{"version":2,"generated_at":"2026-11-13T22:00:00Z","signal_date":"","symbols":[],"signals":[]}`,
+		"wrong version": `{"version":1,"generated_at":"2026-11-13T22:00:00Z","signal_date":"","symbols":[],"signals":[]}`,
 		"unknown field": `{"version":1,"cash":"100.00"}`,
 		"float close":   `{"version":1,"symbols":[{"symbol":"FAKEH","held":true,"watched":false,"closes":[{"date":"2026-11-13","close":12.34}]}]}`,
 		"trailing data": `{"version":1} {}`,

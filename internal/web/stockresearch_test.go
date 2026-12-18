@@ -10,10 +10,10 @@ import (
 
 // Every company, figure and dividend below is made up.
 
-// withResearch stores a dividend record for AAAA (25 cents a quarter for
+// withResearch stores a dividend record for sym (25 cents a quarter for
 // two years, with a 2-for-1 split in 2025) and SEC figures for its last
 // fiscal year.
-func withResearch(t *testing.T, f *fixture) {
+func withResearch(t *testing.T, f *fixture, sym string) {
 	t.Helper()
 	exec := func(q string, args ...any) {
 		t.Helper()
@@ -23,18 +23,21 @@ func withResearch(t *testing.T, f *fixture) {
 	}
 	at := "2026-11-16T14:00:00.000000000Z"
 	for _, d := range []string{"2024-12-01", "2025-03-01"} {
-		exec(`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES ('AAAA', ?, '0.50', 'primary', ?)`, d, at)
+		exec(`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES (?, ?, '0.50', 'primary', ?)`, sym, d, at)
 	}
 	for _, d := range []string{"2025-09-01", "2025-12-01", "2026-03-01", "2026-06-01", "2026-09-01"} {
-		exec(`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES ('AAAA', ?, '0.25', 'primary', ?)`, d, at)
+		exec(`INSERT INTO dividends (symbol, ex_date, amount, source, fetched_at) VALUES (?, ?, '0.25', 'primary', ?)`, sym, d, at)
 	}
-	exec(`INSERT INTO splits (symbol, ex_date, factor, source, fetched_at) VALUES ('AAAA', '2025-06-02', '2', 'primary', ?)`, at)
+	exec(`INSERT INTO splits (symbol, ex_date, factor, source, fetched_at) VALUES (?, '2025-06-02', '2', 'primary', ?)`, sym, at)
 	exec(`INSERT INTO research_status (symbol, kind, outcome, detail, checked_at, stored_at, reach_from)
-	      VALUES ('AAAA', 'dividends', 'stored', '', ?, ?, '2001-11-16')`, at, at)
-	exec(`INSERT INTO sec_companies (symbol, cik, name) VALUES ('AAAA', 1111111, 'Example Widgets Inc')`)
+	      VALUES (?, 'dividends', 'stored', '', ?, ?, '2001-11-16')`, sym, at, at)
+	exec(`INSERT INTO sec_companies (symbol, cik, name) VALUES (?, 1111111, 'Example Widgets Inc')`, sym)
 	for _, x := range []struct{ concept, unit, start, end, value string }{
 		{"us-gaap:Revenues", "USD", "2025-01-01", "2025-12-31", "2500000000"},
 		{"us-gaap:NetIncomeLoss", "USD", "2025-01-01", "2025-12-31", "250000000"},
+		{"us-gaap:GrossProfit", "USD", "2025-01-01", "2025-12-31", "1000000000"},
+		{"us-gaap:OperatingIncomeLoss", "USD", "2025-01-01", "2025-12-31", "340000000"},
+		{"dei:EntityCommonStockSharesOutstanding", "shares", "", "2026-01-31", "119000000"},
 		{"us-gaap:EarningsPerShareDiluted", "USD/shares", "2025-01-01", "2025-12-31", "2.10"},
 		{"us-gaap:NetCashProvidedByUsedInOperatingActivities", "USD", "2025-01-01", "2025-12-31", "400000000"},
 		{"us-gaap:PaymentsToAcquirePropertyPlantAndEquipment", "USD", "2025-01-01", "2025-12-31", "100000000"},
@@ -42,15 +45,15 @@ func withResearch(t *testing.T, f *fixture) {
 		{"us-gaap:LongTermDebt", "USD", "", "2025-12-31", "500000000"},
 	} {
 		exec(`INSERT INTO sec_facts (symbol, concept, unit, period_start, period_end, value, form, filed)
-		      VALUES ('AAAA', ?, ?, ?, ?, ?, '10-K', '2026-02-15')`, x.concept, x.unit, x.start, x.end, x.value)
+		      VALUES (?, ?, ?, ?, ?, ?, '10-K', '2026-02-15')`, sym, x.concept, x.unit, x.start, x.end, x.value)
 	}
 	exec(`INSERT INTO research_status (symbol, kind, outcome, detail, checked_at, stored_at, reach_from)
-	      VALUES ('AAAA', 'sec', 'stored', '', ?, ?, NULL)`, at, at)
+	      VALUES (?, 'sec', 'stored', '', ?, ?, NULL)`, sym, at, at)
 }
 
 func TestStockDetailShowsDividendsAndFundamentals(t *testing.T) {
 	f := stockFixture(t)
-	withResearch(t, f)
+	withResearch(t, f, "AAAA")
 	body := f.page("/stock/AAAA")
 	wantIn(t, body,
 		`<h2 class="card-title" id="dividends">Dividends</h2>`,
@@ -58,7 +61,7 @@ func TestStockDetailShowsDividendsAndFundamentals(t *testing.T) {
 		"<dt>Yield</dt><dd>4.76%</dd>", "<dt>Past year</dt><dd>$1.00 a share</dd>",
 		"Ex-date Tue 1 Sep 2026", "The record reaches back to Fri 16 Nov 2001.",
 		`<h2 class="card-title" id="fundamentals">Fundamentals</h2>`, "Twelve months to Wed 31 Dec 2025",
-		"<dt>Revenue</dt><dd>$2.50B</dd>", "<dt>Net margin</dt><dd>10%</dd>",
+		"<dt>Revenue</dt><dd>$2.50B</dd>", "<dt>Net margin</dt><dd>10%</dd>", "<dt>Gross margin</dt><dd>40%</dd>", "<dt>Operating margin</dt><dd>13.6%</dd>",
 		"<dt>Free cash flow</dt><dd>$300.00M</dd>", "<dt>Return on equity</dt><dd>20%</dd>",
 		"<dt>Debt to equity</dt><dd>0.4</dd>", "<dt>Price to earnings</dt><dd>10</dd>",
 		"<dt>Payout ratio</dt><dd>48%</dd>",

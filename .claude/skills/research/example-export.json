@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "generated_at": "2026-11-13T22:00:00Z",
   "signal_date": "2026-11-13",
   "symbols": [
@@ -16,7 +16,60 @@
           "date": "2026-11-13",
           "close": "98.25"
         }
-      ]
+      ],
+      "research": {
+        "dividend_ttm": "1.2",
+        "dividend_years": 12,
+        "dividends_from": "2001-11-13",
+        "dividends": [
+          {
+            "ex_date": "2026-09-01",
+            "amount": "0.3"
+          },
+          {
+            "ex_date": "2026-06-01",
+            "amount": "0.3"
+          },
+          {
+            "ex_date": "2026-03-01",
+            "amount": "0.3"
+          },
+          {
+            "ex_date": "2025-12-01",
+            "amount": "0.3"
+          }
+        ],
+        "fundamentals": {
+          "period_end": "2026-09-30",
+          "filed": "2026-10-28",
+          "revenue": "2500000000",
+          "net_income": "250000000",
+          "operating_income": "340000000",
+          "operating_cash_flow": "400000000",
+          "capital_spending": "100000000",
+          "free_cash_flow": "300000000",
+          "eps": "2.1",
+          "equity": "1250000000",
+          "long_term_debt": "500000000",
+          "shares_outstanding": "119000000",
+          "years": [
+            {
+              "end": "2024-12-31",
+              "revenue": "2300000000",
+              "net_income": "220000000",
+              "eps": "1.85",
+              "free_cash_flow": "260000000"
+            },
+            {
+              "end": "2025-12-31",
+              "revenue": "2450000000",
+              "net_income": "240000000",
+              "eps": "2.02",
+              "free_cash_flow": "290000000"
+            }
+          ]
+        }
+      }
     },
     {
       "symbol": "HELD2",
@@ -31,7 +84,14 @@
           "date": "2026-11-13",
           "close": "42.80"
         }
-      ]
+      ],
+      "research": {
+        "dividend_ttm": "0",
+        "dividend_years": 0,
+        "dividends": [],
+        "fundamentals": null,
+        "no_fundamentals": "no SEC figures: the SEC lists no company under HELD2 (an ETF, a fund or a foreign filer)"
+      }
     },
     {
       "symbol": "WTCH1",
@@ -46,7 +106,14 @@
           "date": "2026-11-13",
           "close": "15.95"
         }
-      ]
+      ],
+      "research": {
+        "dividend_ttm": "0",
+        "dividend_years": 0,
+        "dividends": [],
+        "fundamentals": null,
+        "no_fundamentals": "no SEC figures: the SEC lists no company under WTCH1 (an ETF, a fund or a foreign filer)"
+      }
     }
   ],
   "signals": [
