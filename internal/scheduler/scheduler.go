@@ -299,7 +299,7 @@ func (s *Scheduler) RunDue(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	firstStart, err := s.firstStart(ctx)
+	ranBefore, err := s.ranBefore(ctx, jobs)
 	if err != nil {
 		return err
 	}
@@ -336,7 +336,10 @@ func (s *Scheduler) RunDue(ctx context.Context) error {
 		}
 		// A run that never started near its time was missed. A failed or
 		// interrupted run being tried again was not: it has a row already.
-		if !recorded && now.Sub(at) > lateAfter {
+		// Nor was a run of a job that has never run: a job new to this
+		// database, such as a strategy's run just added to the strategy
+		// file, did not exist when its earlier runs fell due.
+		if !recorded && ranBefore[j.Name] && now.Sub(at) > lateAfter {
 			late++
 		}
 		return nil
@@ -406,9 +409,10 @@ func (s *Scheduler) RunDue(ctx context.Context) error {
 			s.log.Info("catching up missed runs", "job", jobs[i].Name, "missed_dates", n)
 		}
 	}
-	// One alert for the whole pass, however many runs it makes up. The very
-	// first start of a new database has nothing it could have missed.
-	if late > 0 && !firstStart {
+	// One alert for the whole pass, however many runs it makes up. A job
+	// that has never run, as on the first start of a new database, has
+	// nothing it could have missed.
+	if late > 0 {
 		s.log.Warn("scheduled runs were missed and are running late", "missed_runs", late)
 		s.send(ctx, notify.JobMissed())
 	}
@@ -691,13 +695,18 @@ func (s *Scheduler) finished(ctx context.Context, key runKey) (done, recorded bo
 	return outcome == "succeeded" || outcome == "skipped", true, nil
 }
 
-// firstStart reports whether no job has ever run against this database.
-func (s *Scheduler) firstStart(ctx context.Context) (bool, error) {
-	var ran bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM job_runs)`).Scan(&ran); err != nil {
-		return false, fmt.Errorf("scheduler: read job_runs: %w", err)
+// ranBefore reports, for each of jobs, whether it has any run recorded
+// against this database.
+func (s *Scheduler) ranBefore(ctx context.Context, jobs []Job) (map[string]bool, error) {
+	ran := make(map[string]bool, len(jobs))
+	for _, j := range jobs {
+		var r bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM job_runs WHERE job_name = ?)`, j.Name).Scan(&r); err != nil {
+			return nil, fmt.Errorf("scheduler: read job_runs: %w", err)
+		}
+		ran[j.Name] = r
 	}
-	return !ran, nil
+	return ran, nil
 }
 
 // alreadyFailed reports whether a run of j's alert group has already failed
