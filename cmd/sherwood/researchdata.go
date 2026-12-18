@@ -46,6 +46,9 @@ func newRefresher(e env, settings *config.Settings, db *store.Store, logger *slo
 	}
 	r := &research.Refresher{Store: db, Clock: e.clock, Log: logger,
 		SEC: &research.EDGAR{Contact: settings.Research.SECContact}}
+	if e.secBase != "" {
+		r.SEC.BaseURL, r.SEC.TickersURL = e.secBase, e.secBase+"/files/company_tickers.json"
+	}
 	if primary, _ := build(settings.Prices); primary != nil {
 		if a, ok := primary.(research.ActionSource); ok {
 			r.Dividends = a

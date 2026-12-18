@@ -111,6 +111,9 @@ type env struct {
 	// priceSources, when set, replaces newPriceSources, so tests never reach
 	// a price source.
 	priceSources func(config.PriceKeys) (primary, check prices.Source)
+	// secBase, when set, is the address of a stand-in for the SEC's
+	// servers, so tests never reach the SEC.
+	secBase string
 	// started, when set by a test, is called once start-up has finished and
 	// the scheduler is about to run, with the web server's address.
 	started func(webAddr string)

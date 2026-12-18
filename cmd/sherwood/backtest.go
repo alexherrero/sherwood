@@ -75,8 +75,12 @@ func runBacktest(e env, args []string) error {
 	if err != nil {
 		return fmt.Errorf("backtest: %w", err)
 	}
+	data, err := backtest.LoadResearchDir(*barsDir, symbols)
+	if err != nil {
+		return fmt.Errorf("backtest: %w", err)
+	}
 	rep, err := backtest.Run(backtest.Config{Strategy: strategy, Bars: bars, Intraday: intraday, Capital: capital,
-		From: from, To: to})
+		From: from, To: to, Research: data})
 	if err != nil {
 		return fmt.Errorf("backtest: %w", err)
 	}

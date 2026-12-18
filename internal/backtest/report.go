@@ -66,6 +66,9 @@ func (r *Report) Write(w io.Writer, trades bool) error {
 		if res.Fees.IsPositive() {
 			p("  Crypto fees:      %s, from the fee table", res.Fees.RoundCents())
 		}
+		for _, n := range res.Notes {
+			p("  Filter data:      %s", n)
+		}
 		if trades {
 			for _, t := range res.Trades {
 				when := date(t.Date)

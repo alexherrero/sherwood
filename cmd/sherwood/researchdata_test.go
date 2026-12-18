@@ -25,12 +25,18 @@ type actionSource struct {
 	*pricestest.Source
 	mu    sync.Mutex
 	asked []string
+	// by, when set, is each stock's actions; otherwise every stock has one
+	// dividend a year before covered.
+	by map[string][]prices.Action
 }
 
 func (a *actionSource) Actions(_ context.Context, sym string, _, _ time.Time) ([]prices.Action, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.asked = append(a.asked, sym)
+	if a.by != nil {
+		return a.by[sym], nil
+	}
 	return []prices.Action{{Date: covered.AddDate(-1, 0, 0), Dividend: decimal.RequireFromString("0.25")}}, nil
 }
 
