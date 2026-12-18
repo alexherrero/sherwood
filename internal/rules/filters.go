@@ -313,18 +313,22 @@ func (f MaxDebtToEquity) Pass(in Input) (bool, string) {
 	if fu == nil {
 		return false, why
 	}
-	equity, why := current(in, fu.Equity, fu.Ends.Equity, "shareholders' equity")
-	if why != "" {
+	if _, why := current(in, fu.Equity, fu.Ends.Equity, "shareholders' equity"); why != "" {
 		return false, why
-	}
-	if !equity.IsPositive() {
-		return false, "its shareholders' equity is not above zero"
 	}
 	if fu.LongTermDebt == nil {
 		return false, "its filings give no long-term debt figure"
 	}
-	de := fu.LongTermDebt.DivRound(equity, 4)
-	if fu.LongTermDebt.GreaterThan(f.Max.Mul(equity)) {
+	debt, why := current(in, fu.LongTermDebt, fu.Ends.LongTermDebt, "long-term debt")
+	if why != "" {
+		return false, why
+	}
+	equity := *fu.DebtRatioEquity()
+	if !equity.IsPositive() {
+		return false, "its shareholders' equity is not above zero"
+	}
+	de := debt.DivRound(equity, 4)
+	if debt.GreaterThan(f.Max.Mul(equity)) {
 		return false, fmt.Sprintf("has %s of debt to equity, above %s", ratio(de), f.Max.String())
 	}
 	return true, fmt.Sprintf("has %s of debt to equity", ratio(de))

@@ -194,6 +194,17 @@ func TestMaxDebtToEquity(t *testing.T) {
 	pass(t, f, in("1501"), false, "has 1.5 of debt to equity, above 1.5")
 	pass(t, f, in("0"), true, "has 0 of debt to equity")
 	pass(t, f, in(""), false, "its filings give no long-term debt figure")
+
+	// Debt given only in the annual report is set against that report's
+	// equity, and fails once it is too old.
+	annual := in("1400")
+	annual.Research.Fundamentals.EquityAtDebt = decPtr("700")
+	pass(t, f, annual, false, "has 2 of debt to equity, above 1.5")
+	annual.Research.Fundamentals.EquityAtDebt = decPtr("1000")
+	annual.Research.Fundamentals.Ends.LongTermDebt = fdate.AddDate(0, -16, 0)
+	if ok, why := f.Pass(annual); ok || !strings.Contains(why, "its latest long-term debt is for a period ending") {
+		t.Errorf("old debt: %v %q", ok, why)
+	}
 }
 
 func TestPositiveFreeCashFlow(t *testing.T) {
@@ -321,7 +332,7 @@ func TestNumberSetting(t *testing.T) {
 func dated(fu *Fundamentals, end time.Time) *Fundamentals {
 	fu.PeriodEnd = end
 	fu.Ends = FigureEnds{Revenue: end, NetIncome: end, GrossProfit: end, OperatingIncome: end,
-		OperatingCashFlow: end, CapitalSpending: end, EPS: end, Equity: end, SharesOutstanding: end}
+		OperatingCashFlow: end, CapitalSpending: end, EPS: end, Equity: end, LongTermDebt: end, SharesOutstanding: end}
 	return fu
 }
 

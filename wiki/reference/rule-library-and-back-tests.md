@@ -303,7 +303,7 @@ Lets a stock be bought only if its long-term debt is at most max times its share
 |---|---|---|
 | `max` | a number above 0 and at most 1000, such as 25 or 1.5 | highest long-term debt over shareholders' equity, such as 1.5 |
 
-Long-term debt is the total the latest balance sheet gives, or its long-term and current parts added together. A company that reports no long-term debt fails, because sherwood cannot tell no debt from a figure it does not read.
+Long-term debt is the total from the latest balance sheet that gives it, or its long-term and current parts added together, with finance leases where the company files them together with its debt. Many companies give their debt only in the annual report, so it is set against the equity on that same balance sheet. A company that reports no long-term debt fails, because sherwood cannot tell no debt from a figure it does not read, and so does one whose latest debt figure is for a period that ended more than 15 months ago.
 
 ### `positive_free_cash_flow`
 

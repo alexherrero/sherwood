@@ -116,8 +116,10 @@ func researchOf(ctx context.Context, tx *sql.Tx, sym, source string, closing *mo
 	add("Earnings per share", f.EPS, perShare)
 	if f.Equity != nil && f.Equity.IsPositive() {
 		add("Return on equity", f.NetIncome, func(n decimal.Decimal) string { return share(&n)(*f.Equity) })
+	}
+	if eq := f.DebtRatioEquity(); eq != nil && eq.IsPositive() {
 		add("Debt to equity", f.LongTermDebt, func(debt decimal.Decimal) string {
-			return debt.DivRound(*f.Equity, 4).Round(2).String()
+			return debt.DivRound(*eq, 4).Round(2).String()
 		})
 	}
 	if f.EPS != nil && f.EPS.IsPositive() && closing != nil {

@@ -28,20 +28,34 @@ var (
 	mNetIncome       = measure{concepts: []string{"us-gaap:NetIncomeLoss"}, unit: "USD"}
 	mGrossProfit     = measure{concepts: []string{"us-gaap:GrossProfit"}, unit: "USD"}
 	mOperatingIncome = measure{concepts: []string{"us-gaap:OperatingIncomeLoss"}, unit: "USD"}
-	mEPS             = measure{concepts: []string{"us-gaap:EarningsPerShareDiluted", "us-gaap:EarningsPerShareBasic"}, unit: "USD/shares"}
-	mOperatingCash   = measure{concepts: []string{"us-gaap:NetCashProvidedByUsedInOperatingActivities"}, unit: "USD"}
+	mEPS             = measure{concepts: []string{"us-gaap:EarningsPerShareDiluted", "us-gaap:EarningsPerShareBasic",
+		// A company with no dilution files one figure for both.
+		"us-gaap:EarningsPerShareBasicAndDiluted"}, unit: "USD/shares"}
+	mOperatingCash = measure{concepts: []string{"us-gaap:NetCashProvidedByUsedInOperatingActivities",
+		// A company that spun a business off files some years for its
+		// continuing operations only.
+		"us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"}, unit: "USD"}
 	mCapitalSpending = measure{concepts: []string{
 		"us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
 		"us-gaap:PaymentsToAcquireProductiveAssets",
+		// Some companies file their capital spending under this one, such
+		// as one that names it "capital expenditures (including software)".
+		// It comes last, so a company that files either of the others is
+		// read from those.
+		"us-gaap:PaymentsToAcquireOtherProductiveAssets",
 	}, unit: "USD"}
 	mEquity = measure{concepts: []string{
 		"us-gaap:StockholdersEquity",
 		"us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest",
 	}, unit: "USD", instant: true}
 	mDebt           = measure{concepts: []string{"us-gaap:LongTermDebt"}, unit: "USD", instant: true}
-	mDebtNoncurrent = measure{concepts: []string{"us-gaap:LongTermDebtNoncurrent"}, unit: "USD", instant: true}
-	mDebtCurrent    = measure{concepts: []string{"us-gaap:LongTermDebtCurrent"}, unit: "USD", instant: true}
-	mShares         = measure{concepts: []string{"dei:EntityCommonStockSharesOutstanding"}, unit: "shares", instant: true}
+	mDebtNoncurrent = measure{concepts: []string{"us-gaap:LongTermDebtNoncurrent",
+		// Debt filed together with finance leases: it counts the leases
+		// as debt, which errs toward more debt, never less.
+		"us-gaap:LongTermDebtAndCapitalLeaseObligations"}, unit: "USD", instant: true}
+	mDebtCurrent = measure{concepts: []string{"us-gaap:LongTermDebtCurrent",
+		"us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent"}, unit: "USD", instant: true}
+	mShares = measure{concepts: []string{"dei:EntityCommonStockSharesOutstanding"}, unit: "shares", instant: true}
 
 	allMeasures = []measure{mRevenue, mNetIncome, mGrossProfit, mOperatingIncome, mEPS, mOperatingCash,
 		mCapitalSpending, mEquity, mDebt, mDebtNoncurrent, mDebtCurrent, mShares}
@@ -237,6 +251,28 @@ func (b *book) at(m measure, t time.Time) *decimal.Decimal {
 	return nil
 }
 
+// latestDebt is long-term debt on the latest balance-sheet date, at or
+// before t, that gives it, and that date.
+func (b *book) latestDebt(t time.Time) (*decimal.Decimal, time.Time) {
+	var dates []time.Time
+	for _, m := range []measure{mDebt, mDebtNoncurrent} {
+		for _, c := range m.concepts {
+			for p, f := range b.by[c] {
+				if p.start.IsZero() && f.Unit == m.unit && !p.end.After(t) && !slices.ContainsFunc(dates, p.end.Equal) {
+					dates = append(dates, p.end)
+				}
+			}
+		}
+	}
+	slices.SortFunc(dates, func(a, b time.Time) int { return b.Compare(a) })
+	for _, d := range dates {
+		if v := b.debtAt(d); v != nil {
+			return v, d
+		}
+	}
+	return nil, time.Time{}
+}
+
 // debtAt is long-term debt on a date: the total where filed, otherwise its
 // non-current part plus any current part.
 func (b *book) debtAt(t time.Time) *decimal.Decimal {
@@ -313,8 +349,11 @@ func compute(b *book, filed time.Time) *rules.Fundamentals {
 	out.FreeCashFlow = minus(out.OperatingCashFlow, out.CapitalSpending)
 	if eq, e := b.latest(mEquity); eq != nil {
 		out.Equity, ends.Equity = eq, e
-		out.LongTermDebt = b.debtAt(e)
 		later(e)
+		if d, at := b.latestDebt(e); d != nil {
+			out.LongTermDebt, ends.LongTermDebt = d, at
+			out.EquityAtDebt = b.at(mEquity, at)
+		}
 	}
 	if n, e := b.latest(mShares); n != nil {
 		// A cover-page count is on the share basis of its own date; put it
