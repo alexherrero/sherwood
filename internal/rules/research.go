@@ -48,9 +48,13 @@ type Fundamentals struct {
 	// EPS is diluted earnings per share over the last twelve months, on the
 	// bars' basis.
 	EPS *decimal.Decimal
-	// Equity and LongTermDebt are balance-sheet values at the latest
-	// balance-sheet date.
+	// Equity is the latest balance sheet's. LongTermDebt is the latest
+	// balance sheet's that gives it: many companies give their debt only in
+	// the annual report, so it can be older than Equity.
 	Equity, LongTermDebt *decimal.Decimal
+	// EquityAtDebt is the equity on LongTermDebt's date, for the debt to
+	// equity ratio: nil when that balance sheet gives no equity.
+	EquityAtDebt *decimal.Decimal
 	// SharesOutstanding is the latest count on a filing's cover.
 	SharesOutstanding *decimal.Decimal
 	// Years are the fiscal years, oldest first, at most ten.
@@ -67,7 +71,16 @@ type Fundamentals struct {
 type FigureEnds struct {
 	Revenue, NetIncome, GrossProfit, OperatingIncome time.Time
 	OperatingCashFlow, CapitalSpending, EPS          time.Time
-	Equity, SharesOutstanding                        time.Time
+	Equity, LongTermDebt, SharesOutstanding          time.Time
+}
+
+// DebtRatioEquity is the equity to set LongTermDebt against: the equity on
+// the debt's own date where the filing gives it, the latest otherwise.
+func (f *Fundamentals) DebtRatioEquity() *decimal.Decimal {
+	if f.EquityAtDebt != nil {
+		return f.EquityAtDebt
+	}
+	return f.Equity
 }
 
 // FiscalYear is one fiscal year's figures from its annual report.
