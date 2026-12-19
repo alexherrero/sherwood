@@ -11,8 +11,9 @@ import (
 func dec(s string) decimal.Decimal { return decimal.RequireFromString(s) }
 
 // TestComputeReadsTheOtherNamesCompaniesFileUnder checks the figures come
-// out for a company that files each one under its less common name: one
-// earnings per share for basic and diluted, operating cash flow for its
+// out for a company that files each one under its less common name: net
+// income left for common shareholders, one earnings per share for basic
+// and diluted, operating cash flow for its
 // continuing operations, capital spending as other productive assets, and
 // long-term debt filed together with finance leases.
 func TestComputeReadsTheOtherNamesCompaniesFileUnder(t *testing.T) {
@@ -24,7 +25,7 @@ func TestComputeReadsTheOtherNamesCompaniesFileUnder(t *testing.T) {
 	}
 	facts := []Fact{
 		year("us-gaap:EarningsPerShareBasicAndDiluted", "USD/shares", "2024-01-01", "2024-12-31", "4.50", "2025-02-20"),
-		year("us-gaap:NetIncomeLoss", "USD", "2024-01-01", "2024-12-31", "450", "2025-02-20"),
+		year("us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic", "USD", "2024-01-01", "2024-12-31", "450", "2025-02-20"),
 		year("us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations", "USD", "2023-01-01", "2023-12-31", "700", "2024-02-20"),
 		year("us-gaap:NetCashProvidedByUsedInOperatingActivities", "USD", "2024-01-01", "2024-12-31", "800", "2025-02-20"),
 		year("us-gaap:PaymentsToAcquireOtherProductiveAssets", "USD", "2023-01-01", "2023-12-31", "600", "2024-02-20"),
@@ -39,7 +40,7 @@ func TestComputeReadsTheOtherNamesCompaniesFileUnder(t *testing.T) {
 	}
 	for k, c := range map[string][2]string{
 		"eps": {text(f.EPS), "4.5"}, "capex": {text(f.CapitalSpending), "650"}, "fcf": {text(f.FreeCashFlow), "150"},
-		"debt": {text(f.LongTermDebt), "1000"},
+		"debt": {text(f.LongTermDebt), "1000"}, "net income": {text(f.NetIncome), "450"},
 	} {
 		if c[0] != c[1] {
 			t.Errorf("%s = %s, want %s", k, c[0], c[1])
@@ -50,8 +51,8 @@ func TestComputeReadsTheOtherNamesCompaniesFileUnder(t *testing.T) {
 	}
 }
 
-// TestComputePrefersTheUsualNames checks a company that files capital
-// spending and debt under both names is read from the usual one, so the
+// TestComputePrefersTheUsualNames checks a company that files net income,
+// capital spending and debt under both names is read from the usual one, so the
 // added names never change a figure that read before.
 func TestComputePrefersTheUsualNames(t *testing.T) {
 	facts := []Fact{
@@ -61,10 +62,13 @@ func TestComputePrefersTheUsualNames(t *testing.T) {
 		{Concept: "us-gaap:StockholdersEquity", Unit: "USD", End: ymd("2024-12-31"), Value: dec("2000"), Form: "10-K", Filed: ymd("2025-02-20")},
 		{Concept: "us-gaap:LongTermDebtNoncurrent", Unit: "USD", End: ymd("2024-12-31"), Value: dec("700"), Form: "10-K", Filed: ymd("2025-02-20")},
 		{Concept: "us-gaap:LongTermDebtAndCapitalLeaseObligations", Unit: "USD", End: ymd("2024-12-31"), Value: dec("750"), Form: "10-K", Filed: ymd("2025-02-20")},
+		{Concept: "us-gaap:NetIncomeLoss", Unit: "USD", Start: ymd("2024-01-01"), End: ymd("2024-12-31"), Value: dec("300"), Form: "10-K", Filed: ymd("2025-02-20")},
+		{Concept: "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic", Unit: "USD", Start: ymd("2024-01-01"), End: ymd("2024-12-31"), Value: dec("290"), Form: "10-K", Filed: ymd("2025-02-20")},
 	}
 	f := Compute(facts, nil, ymd("2025-03-01"))
-	if text(f.CapitalSpending) != "500" || text(f.LongTermDebt) != "700" {
-		t.Errorf("capex %s, debt %s; want 500 and 700, from the usual names", text(f.CapitalSpending), text(f.LongTermDebt))
+	if text(f.CapitalSpending) != "500" || text(f.LongTermDebt) != "700" || text(f.NetIncome) != "300" {
+		t.Errorf("capex %s, debt %s, net income %s; want 500, 700 and 300, from the usual names",
+			text(f.CapitalSpending), text(f.LongTermDebt), text(f.NetIncome))
 	}
 }
 
@@ -96,12 +100,13 @@ func TestParseCompanyFactsKeepsTheOtherNames(t *testing.T) {
 	 "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations":{"units":{"USD":[{"start":"2024-01-01","end":"2024-12-31","val":700,"form":"10-K","filed":"2025-02-20"}]}},
 	 "PaymentsToAcquireOtherProductiveAssets":{"units":{"USD":[{"start":"2024-01-01","end":"2024-12-31","val":650,"form":"10-K","filed":"2025-02-20"}]}},
 	 "LongTermDebtAndCapitalLeaseObligations":{"units":{"USD":[{"end":"2024-12-31","val":900,"form":"10-K","filed":"2025-02-20"}]}},
-	 "LongTermDebtAndCapitalLeaseObligationsCurrent":{"units":{"USD":[{"end":"2024-12-31","val":100,"form":"10-K","filed":"2025-02-20"}]}}}}}`)
+	 "LongTermDebtAndCapitalLeaseObligationsCurrent":{"units":{"USD":[{"end":"2024-12-31","val":100,"form":"10-K","filed":"2025-02-20"}]}},
+	 "NetIncomeLossAvailableToCommonStockholdersBasic":{"units":{"USD":[{"start":"2024-01-01","end":"2024-12-31","val":450,"form":"10-K","filed":"2025-02-20"}]}}}}}`)
 	facts, err := ParseCompanyFacts(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(facts) != 5 {
-		t.Errorf("kept %d facts, want all 5", len(facts))
+	if len(facts) != 6 {
+		t.Errorf("kept %d facts, want all 6", len(facts))
 	}
 }

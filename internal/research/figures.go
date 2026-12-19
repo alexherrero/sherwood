@@ -25,7 +25,11 @@ var (
 		"us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax",
 		"us-gaap:SalesRevenueNet",
 	}, unit: "USD"}
-	mNetIncome       = measure{concepts: []string{"us-gaap:NetIncomeLoss"}, unit: "USD"}
+	mNetIncome = measure{concepts: []string{"us-gaap:NetIncomeLoss",
+		// Some companies file only the income left for common shareholders
+		// after preferred dividends. It is never more than the usual figure,
+		// so it errs toward a lower return on equity, never a higher one.
+		"us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"}, unit: "USD"}
 	mGrossProfit     = measure{concepts: []string{"us-gaap:GrossProfit"}, unit: "USD"}
 	mOperatingIncome = measure{concepts: []string{"us-gaap:OperatingIncomeLoss"}, unit: "USD"}
 	mEPS             = measure{concepts: []string{"us-gaap:EarningsPerShareDiluted", "us-gaap:EarningsPerShareBasic",

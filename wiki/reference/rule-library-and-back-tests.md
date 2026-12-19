@@ -291,7 +291,7 @@ Lets a stock be bought only if its net income over the last twelve months is at 
 |---|---|---|
 | `min` | a fraction above 0 and below 1, such as 0.05 for 5% | least return on equity: the last twelve months' net income over shareholders' equity |
 
-Equity is the latest balance sheet's. A company whose equity is at or below zero fails.
+Net income is the company's figure for its shareholders. A company that files only the income left for common shareholders after preferred dividends is read from that, which is never more. Equity is the latest balance sheet's. A company whose equity is at or below zero fails.
 
 ### `max_debt_to_equity`
 
