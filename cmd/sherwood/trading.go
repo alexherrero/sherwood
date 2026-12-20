@@ -83,8 +83,11 @@ type trading struct {
 // the newest broker reading. Until all four hold, it builds no
 // adapter, registers no job that reaches the broker, logs why, and returns
 // nothing: no order is sent.
+//
+// divSource names the primary price source, whose stored dividend records
+// the paper broker pays from; "" when there is none.
 func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mode config.Mode, strategy *config.Strategy,
-	db *store.Store, halts *halt.Switch, logger *slog.Logger, newLive newLiveAdapter) (trading, error) {
+	db *store.Store, halts *halt.Switch, logger *slog.Logger, newLive newLiveAdapter, divSource string) (trading, error) {
 	cal := clock.NYSE()
 	tr := trading{healthy: paperBrokerHealthy}
 	var adapter broker.Adapter
@@ -101,7 +104,7 @@ func registerTrading(ctx context.Context, e env, sched *scheduler.Scheduler, mod
 	}
 	newPaper := func(only func(string) bool) (*paper.Broker, error) {
 		return paper.New(paper.Config{Store: db, Clock: e.clock, Calendar: cal,
-			Policy: money.PolicyFor(strategy.Limits.FractionalShares), CryptoFees: fees, Only: only})
+			Policy: money.PolicyFor(strategy.Limits.FractionalShares), CryptoFees: fees, Only: only, DividendSource: divSource})
 	}
 	if mode == config.ModePaper {
 		pb, err := newPaper(nil)

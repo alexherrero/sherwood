@@ -41,7 +41,7 @@ func TestTheSendJobSkipsAPassedSessionAndRunsToday(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, err := registerTrading(ctx, env{clock: clk}, sched, config.ModePaper, acStrategy(t), s, sw, log, nil)
+	tr, err := registerTrading(ctx, env{clock: clk}, sched, config.ModePaper, acStrategy(t), s, sw, log, nil, "")
 	if err != nil || tr.paper == nil || tr.exec == nil {
 		t.Fatalf("registerTrading = %+v, %v", tr, err)
 	}

@@ -291,7 +291,7 @@ func run(ctx context.Context, e env) (err error) {
 	if err := registerBackup(sched, settings.Backup, db, logger); err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
-	tr, err := registerTrading(ctx, e, sched, settings.Mode, strategy, db, stopSwitch, logger, newLive)
+	tr, err := registerTrading(ctx, e, sched, settings.Mode, strategy, db, stopSwitch, logger, newLive, primaryName(e, settings.Prices))
 	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}

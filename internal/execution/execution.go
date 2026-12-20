@@ -85,6 +85,8 @@ type Executor struct {
 	// paper broker in live mode; paper is nil otherwise.
 	paper     broker.Adapter
 	paperOnly map[string]bool
+	// live says the adapter is the live broker.
+	live bool
 }
 
 // New builds the execution layer. It refuses a nil risk check, and any
@@ -115,7 +117,7 @@ func New(cfg Config) (*Executor, error) {
 	}
 	e := &Executor{store: cfg.Store, clock: cfg.Clock, calendar: cfg.Calendar, adapter: cfg.Adapter,
 		checker: cfg.Checker, sw: cfg.Switch, strategy: cfg.Strategy, log: cfg.Logger, timeout: timeout,
-		paperOnly: map[string]bool{}}
+		paperOnly: map[string]bool{}, live: cfg.Live}
 	for _, def := range cfg.Strategy.Strategies {
 		if def.PaperOnly {
 			e.paperOnly[def.Name] = true

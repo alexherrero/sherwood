@@ -109,7 +109,7 @@ func startWithGate(t *testing.T, c gateCase) *gateHarness {
 		h.built++
 		return h.fake, nil
 	}
-	h.tr, err = registerTrading(ctx, env{clock: h.clock}, h.sched, c.mode, strategy, s, h.sw, log, newLive)
+	h.tr, err = registerTrading(ctx, env{clock: h.clock}, h.sched, c.mode, strategy, s, h.sw, log, newLive, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -277,7 +277,7 @@ strategies:
 	}
 	built := false
 	_, err = registerTrading(ctx, env{clock: clk}, sched, config.ModeLive, coin(""), s, sw, log,
-		func() (liveAdapter, error) { built = true; return &brokertest.Fake{}, nil })
+		func() (liveAdapter, error) { built = true; return &brokertest.Fake{}, nil }, "")
 	if err == nil || !strings.Contains(err.Error(), `strategy "test-coin" holds crypto, so it must set paper_only: true`) || built {
 		t.Errorf("live start with a crypto strategy not paper_only: %v (adapter built: %v)", err, built)
 	}

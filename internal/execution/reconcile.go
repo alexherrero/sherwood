@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/dividends"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -37,7 +38,11 @@ import (
 //     fill recorded, so a price is never guessed. A recorded fill changes the
 //     holdings and cash in the same transaction, as a new snapshot with
 //     source fills (holdings.Book), so the records follow the fills.
-//  3. Compares the holdings (shares per stock), the cash and the open orders
+//  3. Records each dividend paid into the account since it was last read
+//     from the broker and not yet recorded, as cash in the books that held
+//     the shares (recordDividends, package dividends); a reinvested one is
+//     a difference.
+//  4. Compares the holdings (shares per stock), the cash and the open orders
 //     (which ones, their status and their filled shares) with the adapter's.
 //
 // Any difference throws halt.Reconciliation with every difference in the
@@ -56,6 +61,8 @@ type Reconciled struct {
 	// Differences are the differences found, one sentence each. Any
 	// difference halted trading.
 	Differences []string
+	// Dividends are the dividends recorded in the books before comparing.
+	Dividends []dividends.Payment
 }
 
 // errDifference ends a settling transaction that found a difference instead
@@ -72,6 +79,9 @@ func (e *Executor) Reconcile(ctx context.Context) (*Reconciled, error) {
 	res := &Reconciled{}
 	open, err := e.settleListed(ctx, res, "reconciliation")
 	if err != nil {
+		return res, err
+	}
+	if err := e.recordDividends(ctx, res); err != nil {
 		return res, err
 	}
 	if err := e.compare(ctx, res, open); err != nil {
@@ -546,8 +556,8 @@ func keys(a, b map[string]money.Quantity) []string {
 // paperDrift is, in live mode, what the paper_only strategies' paper fills
 // have changed in sherwood's records since the account was last read from
 // the broker (the newest imported or reconciled cash reading): shares per
-// symbol, bought less sold, and cash, received less paid and less fees.
-// Neither is at the broker. It is empty in paper mode.
+// symbol, bought less sold, and cash, received less paid and less fees, plus
+// the paper broker's dividends. Neither is at the broker. It is empty in paper mode.
 func (e *Executor) paperDrift(ctx context.Context, tx *sql.Tx) (map[string]decimal.Decimal, decimal.Decimal, error) {
 	held := map[string]decimal.Decimal{}
 	cash := decimal.Zero
@@ -596,5 +606,22 @@ func (e *Executor) paperDrift(ctx context.Context, tx *sql.Tx) (map[string]decim
 			cash = cash.Add(v)
 		}
 	}
-	return held, cash, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, cash, fmt.Errorf("execution: %w", err)
+	}
+	// The paper broker's dividends, paid into the paper_only books.
+	var paid sql.NullString
+	if err := tx.QueryRowContext(ctx, `
+		SELECT group_concat(d.amount, ' ') FROM dividend_payments d JOIN cash_snapshots c ON c.id = d.cash_id
+		WHERE d.broker_id LIKE 'paper:%' AND c.as_of > ?`, since.String).Scan(&paid); err != nil {
+		return nil, cash, fmt.Errorf("execution: %w", err)
+	}
+	for _, a := range strings.Fields(paid.String) {
+		v, err := decimal.NewFromString(a)
+		if err != nil {
+			return nil, cash, fmt.Errorf("execution: a paper dividend: %w", err)
+		}
+		cash = cash.Add(v)
+	}
+	return held, cash, nil
 }

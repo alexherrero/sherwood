@@ -48,6 +48,11 @@ type Payment struct {
 	RecordDate time.Time
 	// PaidAt is when the cash reached the account.
 	PaidAt time.Time
+	// Among, when set, limits the books the payment is split between to
+	// those it accepts: in live mode the live broker's payment is split
+	// between the books it holds for, and the paper broker's between the
+	// paper_only books. The unassigned book is among the live broker's.
+	Among func(strategy string) bool
 }
 
 // Part is one book's part of a payment.
@@ -182,6 +187,9 @@ func split(ctx context.Context, q holdings.Querier, p Payment) ([]Part, string, 
 	var parts []Part
 	var held money.Quantity
 	for _, name := range books.Names() {
+		if p.Among != nil && !p.Among(name) {
+			continue
+		}
 		if h, ok := books.Find(name, p.Symbol); ok {
 			parts = append(parts, Part{Strategy: name, Shares: h.Quantity})
 			held = held.Add(h.Quantity)
