@@ -243,7 +243,7 @@ Lets a stock be bought only if, over the set number of years, no year's dividend
 |---|---|---|
 | `years` | a whole number from 1 to 19 | years back in which no year's dividends may be lower than the year before |
 
-Years are counted by date, back from half the stock's usual gap between payments after its latest one, so a payment that drifts by a few weeks stays in its own year, and a change of schedule, such as two payments a year becoming four smaller ones, still shows as a cut. A special payment counts in its year, so the year after it can look like a cut. Amounts are per share after splits. Only years the record fully covers count, and the record must reach back `years` + 1 years.
+Years are counted by date, back from half the stock's usual gap between payments after its latest one, so a payment that drifts by a few weeks stays in its own year, and a change of schedule, such as two payments a year becoming four smaller ones, still shows as a cut. Special payments are left out, so a one-off payment does not make the year after it look like a cut, and the reason names any it left out. A payment counts as special when it is an extra one off the stock's schedule: more than twice the median of the stock's other payments within 400 days either side, and closer to its nearest payment than half the usual gap between those others. A special paid on a regular payment's date and reported as one amount cannot be told apart, so the year after it can still look like a cut. A dividend raised to more than twice its old amount is not special if it is paid on the schedule. Amounts are per share after splits. Only years the record fully covers count, and the record must reach back `years` + 1 years.
 
 ### `min_dividend_yield`
 

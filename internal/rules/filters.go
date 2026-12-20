@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -66,9 +67,10 @@ func (f DividendHistory) Pass(in Input) (bool, string) {
 	return true, fmt.Sprintf("has paid dividends for %d years in a row", paid)
 }
 
-// DividendNoCut passes a stock whose dividends per share for each of the
-// last Years years were no lower than the year before, each year counted
-// by date back from its latest payment (see yearTotals).
+// DividendNoCut passes a stock whose regular dividends per share for each
+// of the last Years years were no lower than the year before, each year
+// counted by date back from its latest payment (see yearTotals). Special
+// payments are left out (see regularDividends).
 type DividendNoCut struct{ Years int }
 
 var dividendNoCutSettings = []Setting{
@@ -92,7 +94,8 @@ func (f DividendNoCut) Pass(in Input) (bool, string) {
 		return false, why
 	}
 	date := today(in)
-	totals := yearTotals(in.Research.Dividends, in.Research.DividendsFrom, date)
+	regular, special := regularDividends(in.Research.Dividends)
+	totals := yearTotals(regular, in.Research.DividendsFrom, date)
 	if len(totals) == 0 {
 		return false, "pays no dividend now"
 	}
@@ -108,7 +111,23 @@ func (f DividendNoCut) Pass(in Input) (bool, string) {
 			return false, fmt.Sprintf("cut its dividend %s: %s a share, down from %s", when, totals[k].String(), totals[k+1].String())
 		}
 	}
-	return true, fmt.Sprintf("has not cut its dividend in %d years", f.Years)
+	why := fmt.Sprintf("has not cut its dividend in %d years", f.Years)
+	// Name the special payments left out of the years compared.
+	since := date.Add(-days((f.Years + 1) * yearDays))
+	var left []string
+	for _, d := range special {
+		if d.ExDate.After(since) {
+			left = append(left, fmt.Sprintf("%s a share on %s", d.Amount.String(), d.ExDate.Format(time.DateOnly)))
+		}
+	}
+	switch len(left) {
+	case 0:
+	case 1:
+		why += ", leaving out a special payment of " + left[0]
+	default:
+		why += ", leaving out special payments of " + strings.Join(left, ", ")
+	}
+	return true, why
 }
 
 // MinDividendYield passes a stock whose last year's dividends are at least
