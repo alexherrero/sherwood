@@ -145,6 +145,68 @@ func paying(divs []Dividend, date time.Time) bool {
 	return len(divs) > 0 && date.Sub(divs[len(divs)-1].ExDate) <= days(recentDays)
 }
 
+// regularDividends splits a stock's dividends into its regular payments and
+// its special ones. A payment is special when it is an extra one off the
+// stock's schedule: more than twice the median of the other payments that
+// went ex within recentDays before or after it, and closer to its nearest
+// payment than half the median gap between those others. Both are needed:
+// a company that moves from two payments a year to four smaller ones pays
+// its last large ones on its old schedule, so they stay regular and the
+// cut still shows. A special paid on the same day as a regular payment and
+// reported as one amount cannot be told apart, and counts as regular.
+func regularDividends(divs []Dividend) (regular, special []Dividend) {
+	for i, d := range divs {
+		var amounts []decimal.Decimal
+		var dates []time.Time
+		for j, o := range divs {
+			if j != i && absDuration(o.ExDate.Sub(d.ExDate)) <= days(recentDays) {
+				amounts, dates = append(amounts, o.Amount), append(dates, o.ExDate)
+			}
+		}
+		if isSpecial(d, i, divs, amounts, dates) {
+			special = append(special, d)
+		} else {
+			regular = append(regular, d)
+		}
+	}
+	return regular, special
+}
+
+// isSpecial applies regularDividends' test to divs[i], given the amounts
+// and dates of the other payments near it, in date order.
+func isSpecial(d Dividend, i int, divs []Dividend, amounts []decimal.Decimal, dates []time.Time) bool {
+	if len(amounts) < 2 {
+		return false
+	}
+	slices.SortFunc(amounts, decimal.Decimal.Cmp)
+	// The upper of the two middle amounts, so an even split leans toward
+	// calling the payment regular.
+	if !d.Amount.GreaterThan(amounts[len(amounts)/2].Mul(decimal.NewFromInt(2))) {
+		return false
+	}
+	gaps := make([]time.Duration, 0, len(dates)-1)
+	for k := 1; k < len(dates); k++ {
+		gaps = append(gaps, dates[k].Sub(dates[k-1]))
+	}
+	slices.Sort(gaps)
+	usual := gaps[len(gaps)/2]
+	nearest := time.Duration(1<<63 - 1)
+	if i > 0 {
+		nearest = d.ExDate.Sub(divs[i-1].ExDate)
+	}
+	if i+1 < len(divs) {
+		nearest = min(nearest, divs[i+1].ExDate.Sub(d.ExDate))
+	}
+	return nearest < usual/2
+}
+
+func absDuration(d time.Duration) time.Duration {
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
 // yearTotals are the stock's dividends per share a year at a time, newest
 // first, by date: the year to half a usual gap after the latest payment,
 // the year before that, and so on. Counting by date catches a cut that
@@ -153,8 +215,9 @@ func paying(divs []Dividend, date time.Time) bool {
 // by less than that in its own year. Only years that start on or after
 // from, where the records are complete, are given.
 //
-// A special payment counts in its year, so the year after it can look
-// like a cut: the filter fails closed on it.
+// Every payment given counts in its year: dividend_no_cut gives only the
+// regular ones (see regularDividends), so a special payment does not make
+// the year after it look like a cut.
 func yearTotals(divs []Dividend, from, date time.Time) []decimal.Decimal {
 	if !paying(divs, date) {
 		return nil

@@ -102,6 +102,79 @@ func TestDividendNoCut(t *testing.T) {
 	pass(t, f, in(partial), false, "its dividend records reach back only to 2023-06-01, less than 4 years")
 }
 
+// withSpecial is divs with an extra payment of amount going ex ten days
+// after divs[after], in date order.
+func withSpecial(divs []Dividend, after int, amount string) ([]Dividend, Dividend) {
+	sp := Dividend{ExDate: divs[after].ExDate.AddDate(0, 0, 10), Amount: dec(amount)}
+	out := append(append(append([]Dividend{}, divs[:after+1]...), sp), divs[after+1:]...)
+	return out, sp
+}
+
+// TestDividendNoCutLeavesOutSpecialPayments checks a special payment does
+// not make the year after it look like a cut, a cut of the regular
+// payments still fails with a special beside it, and a large raise on the
+// stock's schedule is not taken for a special.
+func TestDividendNoCutLeavesOutSpecialPayments(t *testing.T) {
+	f := mustParse(t, config.RuleDividendNoCut, "years", "3").(DividendNoCut)
+	in := func(divs []Dividend) Input {
+		return Input{Symbol: "AAAA", Bars: onClose("50.00"), Research: longRecord(divs)}
+	}
+	rising := func(y int) string { return []string{"0.30", "0.28", "0.26", "0.25", "0.25"}[min(y, 4)] }
+	// 1.00 extra two years back: that year's total of 2.04 would make the
+	// next year's 1.12 a cut.
+	divs, sp := withSpecial(quarterly(20, rising), 9, "1.00")
+	pass(t, f, in(divs), true, "has not cut its dividend in 3 years, leaving out a special payment of 1 a share on "+
+		sp.ExDate.Format(time.DateOnly))
+	two, sp2 := withSpecial(divs, 15, "2.00")
+	pass(t, f, in(two), true, "has not cut its dividend in 3 years, leaving out special payments of 1 a share on "+
+		sp.ExDate.Format(time.DateOnly)+", 2 a share on "+sp2.ExDate.Format(time.DateOnly))
+	// Older than the years compared, it is not named.
+	old, _ := withSpecial(quarterly(28, rising), 1, "1.00")
+	pass(t, f, in(old), true, "has not cut its dividend in 3 years")
+	// The regular payments fell from 0.26 to 0.20: still a cut.
+	cut := func(y int) string { return []string{"0.30", "0.20", "0.26", "0.25", "0.25"}[min(y, 4)] }
+	hidden, _ := withSpecial(quarterly(20, cut), 13, "1.00")
+	pass(t, f, in(hidden), false, "cut its dividend 1 years back: 0.8 a share, down from 1.04")
+	// 0.25 a quarter raised to 0.65 and kept there is not special.
+	raise := func(y int) string { return []string{"0.65", "0.25", "0.25", "0.25", "0.25"}[min(y, 4)] }
+	pass(t, f, in(quarterly(20, raise)), true, "has not cut its dividend in 3 years")
+}
+
+// TestRegularDividends checks which payments are taken for special ones.
+func TestRegularDividends(t *testing.T) {
+	q := quarterly(12, flat("0.25"))
+	extra, sp := withSpecial(q, 5, "3.00")
+	if reg, spec := regularDividends(extra); len(spec) != 1 || !spec[0].ExDate.Equal(sp.ExDate) || len(reg) != 12 {
+		t.Errorf("extra 3.00: %d regular, specials %v; want 12 and the one ten days after a payment", len(reg), spec)
+	}
+	// Large but on the schedule: one quarter of 3.00 in place of 0.25.
+	big := quarterly(12, flat("0.25"))
+	big[5].Amount = dec("3.00")
+	if _, spec := regularDividends(big); len(spec) != 0 {
+		t.Errorf("3.00 on the schedule taken for special: %v", spec)
+	}
+	// Off the schedule but small: an extra 0.40 is no special.
+	small, _ := withSpecial(q, 5, "0.40")
+	if _, spec := regularDividends(small); len(spec) != 0 {
+		t.Errorf("extra 0.40 taken for special: %v", spec)
+	}
+	// Two payments of 1.00 a year become four of 0.40: none is special.
+	var change []Dividend
+	for i := range 6 {
+		change = append(change, Dividend{ExDate: fdate.AddDate(0, 0, -30-365*2-182*(5-i)), Amount: dec("1.00")})
+	}
+	for i := range 8 {
+		change = append(change, Dividend{ExDate: fdate.AddDate(0, 0, -30-91*(7-i)), Amount: dec("0.40")})
+	}
+	if _, spec := regularDividends(change); len(spec) != 0 {
+		t.Errorf("schedule change taken for specials: %v", spec)
+	}
+	// One payment alone in its window is never special.
+	if _, spec := regularDividends([]Dividend{{ExDate: fdate, Amount: dec("5")}}); len(spec) != 0 {
+		t.Errorf("a lone payment taken for special: %v", spec)
+	}
+}
+
 // TestTrailingDividendCountsTheYearByDate checks the trailing year is the
 // payments of the year to date, whatever the count of payments in the two
 // years before: a semi-annual payer whose latest is half a year old, and
