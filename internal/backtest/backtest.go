@@ -40,8 +40,9 @@ type Config struct {
 	// dates. The zero time leaves that end open. Bars before From are still
 	// read by the rules as history.
 	From, To time.Time
-	// Research is each stock's research data, for the filter rules, keyed
-	// by symbol. A stock with none fails every filter.
+	// Research is each stock's research data, keyed by symbol: for the
+	// filter rules, and for the dividends a holding is paid. A stock with
+	// none fails every filter and is paid no dividends.
 	Research map[string]*research.Data
 }
 
@@ -76,6 +77,19 @@ type Trade struct {
 	Why string
 }
 
+// Payment is one dividend paid on a holding, credited to cash on its
+// ex-date.
+type Payment struct {
+	Date   time.Time // the ex-date, a calendar date at UTC midnight
+	Symbol string
+	// Quantity is the shares held when the ex-date began, and PerShare the
+	// dividend per share, split-adjusted to the bars' basis.
+	Quantity money.Quantity
+	PerShare decimal.Decimal
+	// Value is Quantity times PerShare, rounded to the cent.
+	Value money.Money
+}
+
 // Result is one strategy's back-test.
 type Result struct {
 	Name string
@@ -104,6 +118,14 @@ type Result struct {
 	Runs int
 	// Notes say where the filter rules' data falls short of the replay.
 	Notes []string
+	// Dividends is every dividend paid on the strategy's holdings, and
+	// Payments each one. DividendsCounted is false when none of the
+	// strategy's stocks has research data, so no dividend could be counted.
+	// NoDividendData names the stocks without it.
+	Dividends        money.Money
+	Payments         []Payment
+	DividendsCounted bool
+	NoDividendData   []string
 }
 
 // Report is a back-test of every strategy in a strategy file.
@@ -201,6 +223,10 @@ type sim struct {
 	res      *Result
 
 	peak, sumValue money.Money
+	// dividends are each stock's dividends, split-adjusted, oldest first,
+	// and paidThrough is the day key through which they have been paid.
+	dividends   map[string][]rules.Dividend
+	paidThrough int
 	// fills are the strategy's own fills so far, for a coin fee's tier
 	// (its trailing 30-day volume).
 	fills []filled
@@ -324,7 +350,56 @@ func newSim(cfg Config, def config.StrategyDef) (*sim, error) {
 		res:      &Result{Name: def.Name, Capital: capital},
 	}
 	s.symbols = slices.Compact(s.symbols)
+	s.dividends = map[string][]rules.Dividend{}
+	for _, sym := range s.symbols {
+		if coins.IsSymbol(sym) {
+			continue
+		}
+		if r := cfg.Research[sym]; r != nil {
+			s.dividends[sym] = r.AdjustedDividends()
+			s.res.DividendsCounted = true
+		} else {
+			s.res.NoDividendData = append(s.res.NoDividendData, sym)
+		}
+	}
 	return s, nil
+}
+
+// exKey is a dividend's ex-date as a day key. The ex-date is a calendar
+// date held at UTC midnight, so its UTC date is read, not its Eastern one.
+func exKey(t time.Time) int {
+	y, m, d := t.UTC().Date()
+	return y*10000 + int(m)*100 + d
+}
+
+// payDividends credits to cash every dividend that went ex after the last
+// day paid and on or before date d, on the shares held as d begins: before
+// d's fills, so shares sold at d's open are paid and shares bought on d are
+// not. A dividend is credited on its ex-date, though the company pays it
+// some weeks later.
+func (s *sim) payDividends(d int) {
+	from := s.paidThrough
+	s.paidThrough = d
+	if from == 0 {
+		return // nothing is held before the first day
+	}
+	for _, sym := range s.symbols {
+		p, ok := s.held[sym]
+		if !ok {
+			continue
+		}
+		for _, div := range s.dividends[sym] {
+			k := exKey(div.ExDate)
+			if k <= from || k > d {
+				continue
+			}
+			v := money.FromDecimal(div.Amount.Mul(p.qty.Decimal())).RoundCents()
+			s.cash = s.cash.Add(v)
+			s.res.Dividends = s.res.Dividends.Add(v)
+			s.res.Payments = append(s.res.Payments, Payment{Date: div.ExDate, Symbol: sym, Quantity: p.qty,
+				PerShare: div.Amount, Value: v})
+		}
+	}
 }
 
 // addSeries checks sym's daily bars and adds them to the replay.
@@ -371,6 +446,7 @@ func (s *sim) day(d int) error {
 	}
 	s.res.Days++
 	s.res.Last = s.anyBar(d).Date
+	s.payDividends(d)
 	if err := s.work(d); err != nil {
 		return err
 	}
@@ -683,6 +759,7 @@ func (s *sim) placeBuys(buys []rules.Verdict, inputs []rules.Input, price func(s
 func (s *sim) finish() {
 	r := s.res
 	r.HeldAtEnd = len(s.held)
+	slices.SortStableFunc(r.Payments, func(a, b Payment) int { return a.Date.Compare(b.Date) })
 	r.Return = ratio(r.Final.Sub(r.Capital).Decimal(), r.Capital.Decimal())
 	r.WinRate = ratio(decimal.NewFromInt(int64(r.Wins)), decimal.NewFromInt(int64(r.Sells)))
 	r.AverageValue = money.FromDecimal(ratio(s.sumValue.Decimal(), decimal.NewFromInt(int64(r.Days))))

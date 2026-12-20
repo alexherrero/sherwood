@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -17,6 +18,12 @@ func percent(r decimal.Decimal) string {
 }
 
 func date(t time.Time) string { return t.In(clock.Eastern).Format(clock.DateLayout) }
+
+// payLine is one dividend payment in the trade list.
+func payLine(pay Payment) string {
+	return fmt.Sprintf("    %s %-4s %-6s %s shares at %s = %s (dividend, credited on its ex-date)",
+		pay.Date.UTC().Format(clock.DateLayout), "div", pay.Symbol, pay.Quantity, pay.PerShare.String(), pay.Value.RoundCents())
+}
 
 func plural(n int, one, many string) string {
 	if n == 1 {
@@ -66,11 +73,26 @@ func (r *Report) Write(w io.Writer, trades bool) error {
 		if res.Fees.IsPositive() {
 			p("  Crypto fees:      %s, from the fee table", res.Fees.RoundCents())
 		}
+		switch {
+		case res.DividendsCounted && len(res.NoDividendData) > 0:
+			p("  Dividends:        %s from %s, in the return; not counted for %s, which have no research file",
+				res.Dividends.RoundCents(), plural(len(res.Payments), "payment", "payments"), strings.Join(res.NoDividendData, ", "))
+		case res.DividendsCounted:
+			p("  Dividends:        %s from %s, in the return", res.Dividends.RoundCents(), plural(len(res.Payments), "payment", "payments"))
+		case len(res.NoDividendData) > 0:
+			p("  Dividends:        not counted: no research files")
+		}
 		for _, n := range res.Notes {
 			p("  Filter data:      %s", n)
 		}
 		if trades {
+			pays := res.Payments
 			for _, t := range res.Trades {
+				// A day's dividends are paid before its fills.
+				for len(pays) > 0 && exKey(pays[0].Date) <= dayKey(t.Date) {
+					p("%s", payLine(pays[0]))
+					pays = pays[1:]
+				}
 				when := date(t.Date)
 				if res.Runs > 0 {
 					when = t.Date.In(clock.Eastern).Format("2006-01-02 15:04")
@@ -83,6 +105,9 @@ func (r *Report) Write(w io.Writer, trades bool) error {
 					line += fmt.Sprintf(", profit %s", t.Profit.RoundCents())
 				}
 				p("%s (%s)", line, t.Why)
+			}
+			for _, pay := range pays {
+				p("%s", payLine(pay))
 			}
 		}
 	}

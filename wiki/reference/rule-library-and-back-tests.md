@@ -367,13 +367,14 @@ Checks the file exactly as sherwood does when it starts: the file's shape, the l
 | `-to DATE` | The last date to fetch. Defaults to the last trading date whose session has closed. |
 | `-strategy FILE` | The strategy file whose stocks to fetch. Defaults as for `check-strategy`. |
 | `-token-file FILE` | A file holding your Tiingo token. Defaults to the `SHERWOOD_TIINGO_TOKEN` environment variable. |
-| `-sec-contact CONTACT` | Your name and email, sent to the SEC as it asks, for the SEC figures in the research files. Defaults to the `SHERWOOD_SEC_CONTACT` environment variable. Used only when a strategy has a filter rule. |
+| `-sec-contact CONTACT` | Your name and email, sent to the SEC as it asks, for the SEC figures in the research files. Defaults to the `SHERWOOD_SEC_CONTACT` environment variable. Only the filter rules read the SEC figures. |
+| `-no-research` | Optional. Writes no research files, saving one Tiingo request a stock. The back-test then counts no dividends, and every filter rule fails. |
 | `-crypto-interval FREQ` | Optional. Fetches each coin's intraday bars at this Tiingo frequency, such as `30min` or `1hour`, from Tiingo's crypto endpoint, for an [intraday back-test](#intraday-back-tests). Left out, a coin gets daily bars like a stock. |
 | `-chunk-days N` | With `-crypto-interval`, the days of bars asked for in one request, 1 to 366. Defaults to 90. |
 
 Writes one bars file for every stock and coin in every strategy, from Tiingo, with the same split adjustment sherwood uses on the NAS. Prices are adjusted for splits but not for dividends. A coin's daily bar is its UTC calendar day, every day of the week. The token is never taken as a flag value, and a token file that anyone but you can read is refused. Each stock costs one Tiingo request, and a coin's intraday bars one request per `-chunk-days` days; the free plan allows 50 an hour and 1,000 a day, so five years of 30-minute bars for one coin at the default 90 days is 21 requests. Lower `-chunk-days` if Tiingo returns fewer bars than the range asked for. The first error stops the run and leaves no half-written file.
 
-When a strategy has a filter rule, it also writes a [research file](#research-files) for every stock: one more Tiingo request for its dividends and splits over 25 years, and, with a contact, one SEC request for its figures. Without a contact the files hold no SEC figures, and it says so.
+Unless you give `-no-research`, it also writes a [research file](#research-files) for every stock: one more Tiingo request for its dividends and splits over 25 years, and, with a contact, one SEC request for its figures. So a stock costs two Tiingo requests, and a file of more than 25 stocks needs more than an hour of the free plan: fetch it in parts. Without a contact the files hold no SEC figures, and when a strategy has a filter rule it says so.
 
 ### `sherwood backtest`
 
@@ -419,15 +420,16 @@ Time,Open,High,Low,Close
 
 ## Research files
 
-For the filter rules, the back-tester reads `<SYMBOL>.research.json` from the bars folder when it is there: the stock's dividends and splits, how far back its dividend record reaches, and the SEC facts its figures are worked out from. `fetch-bars` writes it; it is not meant to be written by hand. A stock with no research file fails every filter. The back-test applies the data as the live rules do, as it was known on each day, so a stock is never bought on a filing that came out later.
+For the filter rules and the dividends a holding is paid, the back-tester reads `<SYMBOL>.research.json` from the bars folder when it is there: the stock's dividends and splits, how far back its dividend record reaches, and the SEC facts its figures are worked out from. `fetch-bars` writes it; it is not meant to be written by hand. A stock with no research file fails every filter and is paid no dividends. The back-test applies the data as the live rules do, as it was known on each day, so a stock is never bought on a filing that came out later.
 
 ## How a back-test works
 
 The back-test steps through every date on which any of a strategy's stocks has a bar. On each date, in this order:
 
-1. The orders made after the previous close are worked against the day's prices: sells at the open first, then resting stops, then buys.
-2. Every holding is valued at its latest close.
-3. After the close, the rules run on the prices up to and including that day, and what they say becomes the next day's orders.
+1. Every dividend that went ex since the previous date is added to the cash, on the shares held as the day began. Shares sold at that day's open are paid; shares bought that day are not.
+2. The orders made after the previous close are worked against the day's prices: sells at the open first, then resting stops, then buys.
+3. Every holding is valued at its latest close.
+4. After the close, the rules run on the prices up to and including that day, and what they say becomes the next day's orders.
 
 A signal from one day's close can fill on the next trading day at the earliest, so the back-test never sees a price before it would have happened.
 
@@ -472,19 +474,20 @@ Each strategy trades only its own capital, its `capital` from the file or the `-
 
 For each strategy the report gives:
 
-- **Return:** the final value, cash plus holdings at their last close, against the strategy's capital.
+- **Return:** the final value, cash plus holdings at their last close, against the strategy's capital. The cash includes the dividends paid.
 - **Max drawdown:** the largest fall from an earlier high in the daily value, as a share of that high.
-- **Win rate:** the share of sells, trims and stops included, that sold above the average cost of the shares sold. Holdings still open at the end are not counted.
+- **Win rate:** the share of sells, trims and stops included, that sold above the average cost of the shares sold. Dividends are not part of it. Holdings still open at the end are not counted.
 - **Turnover:** the value bought plus the value sold, halved, over the average daily value. 1.00 means the strategy traded its whole value once.
 - The orders filled and unfilled, the buys blocked for cash, for `max_holdings` or for want of a sizing rule, and the stocks held at the end.
 - **Crypto fees:** the fees the coin fills paid, when there were any.
+- **Dividends:** the dividends paid on the strategy's holdings and how many payments, or `not counted` when none of its stocks has a research file. Stocks without one are named. With `-trades`, each payment is listed by its ex-date, before that day's fills.
 - **Filter data:** for a strategy with filter rules, each stock whose research data starts after the first day replayed, or is missing. Its filters fail until the data starts, so its early days are not a fair test.
 
 Every figure is worked out in exact decimals and rounded to two places in the report. The report itself says it is a replay of past prices, not a forecast and not financial advice.
 
 ### What a back-test leaves out
 
-A back-test only shows how the rules would have behaved on past prices. It does not count dividends, its fills follow sherwood's paper fill model rather than a real market, and a list of stocks chosen today, because they are well known today, makes the past look better than it would have looked at the time. Tuning settings until the past looks best mostly fits the past. Treat the results as a description of the rules, not a promise about the future.
+A back-test only shows how the rules would have behaved on past prices. It pays each dividend in cash on its ex-date, though the company pays it some weeks later, and never reinvests it. Its fills follow sherwood's paper fill model rather than a real market, and a list of stocks chosen today, because they are well known today, makes the past look better than it would have looked at the time. Tuning settings until the past looks best mostly fits the past. Treat the results as a description of the rules, not a promise about the future.
 
 ## Related
 

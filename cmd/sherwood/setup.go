@@ -184,8 +184,9 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 	interval := fs.String("crypto-interval", "", "fetch each coin's intraday bars at this Tiingo frequency, such as 30min or 1hour, for a back-test at run times (default: daily bars)")
 	chunkDays := fs.Int("chunk-days", defaultChunkDays, "days of a coin's intraday bars asked for in one request, with -crypto-interval")
 	secContact := fs.String("sec-contact", "", "your name and email, sent to the SEC as it asks, to fetch the SEC figures the filter rules read (default: env "+envSECContact+")")
+	noResearch := fs.Bool("no-research", false, "write no research files, saving one Tiingo request a stock: the back-test then counts no dividends, and every filter rule fails")
 	fs.Usage = func() {
-		fmt.Fprintln(fs.Output(), "Usage: sherwood fetch-bars -out DIR -from DATE [-to DATE] [-strategy FILE] [-token-file FILE] [-sec-contact CONTACT] [-crypto-interval FREQ [-chunk-days N]]")
+		fmt.Fprintln(fs.Output(), "Usage: sherwood fetch-bars -out DIR -from DATE [-to DATE] [-strategy FILE] [-token-file FILE] [-sec-contact CONTACT] [-no-research] [-crypto-interval FREQ [-chunk-days N]]")
 		fs.PrintDefaults()
 	}
 	if err := fs.Parse(args); err != nil {
@@ -268,14 +269,14 @@ func runFetchBars(ctx context.Context, e env, args []string) error {
 		fmt.Fprintf(e.stdout, "%s: %d bars from %s to %s\n", sym, len(bars), bars[0].DateString(), bars[len(bars)-1].DateString())
 	}
 	fmt.Fprintf(e.stdout, "wrote %d bars files to %s (split-adjusted, not dividend-adjusted)\n", len(symbols), *outDir)
-	if !hasFilters(strategy) {
+	if *noResearch {
 		return nil
 	}
 	contact := *secContact
 	if contact == "" {
 		contact = strings.TrimSpace(e.getenv(envSECContact))
 	}
-	return fetchResearchFiles(ctx, e, source, contact, symbols, to, *outDir)
+	return fetchResearchFiles(ctx, e, source, contact, hasFilters(strategy), symbols, to, *outDir)
 }
 
 // envSECContact can hold fetch-bars' -sec-contact.
@@ -294,20 +295,30 @@ func hasFilters(s *config.Strategy) bool {
 }
 
 // fetchResearchFiles writes each stock's research file beside its bars, for
-// the filter rules in a back-test: its dividends and splits over the long
-// reach, from the price source, and its SEC figures when contact is set.
-// Each stock costs one more price request and, with a contact, one SEC
-// request.
-func fetchResearchFiles(ctx context.Context, e env, source prices.Source, contact string, symbols []string,
-	to time.Time, dir string) error {
+// a back-test's filter rules and the dividends it pays on holdings: its
+// dividends and splits over the long reach, from the price source, and its
+// SEC figures when contact is set. Each stock costs one more price request
+// and, with a contact, one SEC request. filters says whether any strategy
+// has a filter rule, which the SEC figures are for.
+func fetchResearchFiles(ctx context.Context, e env, source prices.Source, contact string, filters bool,
+	symbols []string, to time.Time, dir string) error {
+	if !slices.ContainsFunc(symbols, func(sym string) bool { return !coins.IsSymbol(sym) }) {
+		return nil // coins pay no dividends and have no SEC figures
+	}
 	actions, ok := source.(research.ActionSource)
-	if !ok {
+	switch {
+	case !ok && filters:
 		return errors.New("fetch-bars: the price source gives no dividends")
+	case !ok:
+		fmt.Fprintf(e.stdout, "the price source gives no dividends, so no research files were written and the back-test counts no dividends\n")
+		return nil
 	}
 	var sec *research.EDGAR
 	var companies map[string]research.Company
 	if contact == "" {
-		fmt.Fprintf(e.stdout, "no -sec-contact: the research files hold no SEC figures, so the filters that read them fail every buy\n")
+		if filters {
+			fmt.Fprintf(e.stdout, "no -sec-contact: the research files hold no SEC figures, so the filters that read them fail every buy\n")
+		}
 	} else {
 		if err := config.CheckSECContact(contact); err != nil {
 			return fmt.Errorf("fetch-bars: -sec-contact: %w", err)
@@ -367,7 +378,7 @@ func fetchResearchFiles(ctx context.Context, e env, source prices.Source, contac
 			from.Format(clock.DateLayout), figures)
 		n++
 	}
-	fmt.Fprintf(e.stdout, "wrote %d research files to %s, for the filter rules\n", n, dir)
+	fmt.Fprintf(e.stdout, "wrote %d research files to %s, for the filter rules and the dividends the back-test pays\n", n, dir)
 	return nil
 }
 
