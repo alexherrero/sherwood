@@ -433,6 +433,13 @@ func (b *Book) Charge(strategy string, fee money.Money) {
 	b.cash[strategy] = b.cash[strategy].Sub(fee)
 }
 
+// Credit raises strategy's cash by amount, such as a dividend's part. It
+// changes the account's total cash, so it is written with Write as a new
+// reading.
+func (b *Book) Credit(strategy string, amount money.Money) {
+	b.cash[strategy] = b.cash[strategy].Add(amount)
+}
+
 // MoveCash moves amount of cash from one book to another; either may be the
 // unassigned book. A book's cash may go below zero only as far as it already
 // is: it refuses (ErrNotUnassigned) a move its source cannot cover.

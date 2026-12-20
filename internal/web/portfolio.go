@@ -168,6 +168,7 @@ var sources = map[holdings.Source]string{
 	holdings.SourceFills:     "worked out from sherwood's own fills",
 	holdings.SourceReconcile: "taken from the broker after a reconciliation",
 	holdings.SourcePaper:     "deposited for paper trading",
+	holdings.SourceDividend:  "raised by a dividend paid in cash",
 }
 
 // storedClose is a stock's latest checked closing price, and the source it

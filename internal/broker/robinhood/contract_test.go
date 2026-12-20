@@ -18,7 +18,7 @@ import (
 
 // The contract test runs the adapter against the real Python helper, started
 // by the real supervisor, with only the helper's broker library faked
-// (brokerhelper/tests/fakes.py). It covers all eight helper operations end
+// (brokerhelper/tests/fakes.py). It covers every helper operation end
 // to end: the Go side's arguments are what the helper accepts, the helper's
 // answers are what the adapter reads, and the client reference the Go side
 // computes is the one the helper sends. Every record is made up.
@@ -155,6 +155,19 @@ func TestContractEveryOpAgainstTheRealHelper(t *testing.T) {
 	}
 	if acct, err := a.Account(ctx); err != nil || acct.Cash.String() != "1234.56" || acct.Value.String() != "5678.90" {
 		t.Errorf("account = %+v, %v", acct, err)
+	}
+
+	// dividends: the fake account's three, by record date; another
+	// account's is left out, and reverted reads as voided.
+	divs, err := a.Dividends(ctx, time.Time{})
+	if err != nil {
+		t.Fatalf("dividends: %v", err)
+	}
+	if len(divs) != 3 || divs[0].State != broker.DividendVoided || divs[0].Symbol != "ZZB" ||
+		divs[1].State != broker.DividendPaid || divs[1].Amount.String() != "4.10" || divs[1].Shares.String() != "10" ||
+		!divs[1].PaidAt.Equal(time.Date(2026, 11, 17, 13, 0, 0, 0, time.UTC)) ||
+		divs[2].State != broker.DividendPending || divs[2].Symbol != "ZZA" || !divs[2].PaidAt.IsZero() {
+		t.Errorf("dividends = %+v", divs)
 	}
 
 	// open_orders: sherwood's two open orders come back under their keys,

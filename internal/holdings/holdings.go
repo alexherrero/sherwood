@@ -26,7 +26,7 @@ const Limit = config.MaxStrategies * config.MaxHoldings
 type Source string
 
 // The sources a snapshot may have. The SQL CHECKs in migrations 0010 and
-// 0014 allow exactly these.
+// 0014, then 0018, allow exactly these.
 const (
 	// SourceImport is the read-only import from the broker.
 	SourceImport Source = "import"
@@ -39,10 +39,14 @@ const (
 	// the holdings carried over unchanged. It is never real money: the
 	// live-mode gate stays shut until a broker import comes after it.
 	SourcePaper Source = "paper"
+	// SourceDividend is a dividend paid into the account in cash, with the
+	// holdings carried over unchanged and the cash raised by the payment
+	// (migration 0018, package dividends).
+	SourceDividend Source = "dividend"
 )
 
 func (s Source) valid() bool {
-	return s == SourceImport || s == SourceFills || s == SourceReconcile || s == SourcePaper
+	return s == SourceImport || s == SourceFills || s == SourceReconcile || s == SourcePaper || s == SourceDividend
 }
 
 var (

@@ -28,6 +28,11 @@
 // settlement is one transaction, and an order that has filled is no longer
 // open, so settling a date twice changes nothing the second time.
 //
+// Dividends are paid from the stored dividend records (the research data
+// the primary price source gives) on each ex-date, on the shares the books
+// it works held as the ex-date began, Eastern time: Dividends lists them,
+// and reconciliation records them in the books (package dividends).
+//
 // Paper fills are approximate. Prices are daily, so the paper broker cannot
 // see the order of moves within a day; a stop raised at 09:35 is worked
 // against that day's open as though it had rested since the open.
@@ -41,6 +46,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -69,6 +76,10 @@ type Config struct {
 	// mode the paper broker works the paper_only strategies alone, and
 	// leaves every other order to the live broker.
 	Only func(strategy string) bool
+	// DividendSource names the price source whose stored dividend records
+	// (the research data) the broker pays from; with none it pays no
+	// dividends.
+	DividendSource string
 }
 
 // Broker is the paper broker.
@@ -79,6 +90,7 @@ type Broker struct {
 	policy   money.QuantityPolicy
 	fees     map[string]coins.FeeModel
 	only     func(string) bool
+	divSrc   string
 }
 
 var _ broker.Adapter = (*Broker)(nil)
@@ -101,7 +113,7 @@ func New(cfg Config) (*Broker, error) {
 		return nil, fmt.Errorf("paper: %w", err)
 	}
 	return &Broker{store: cfg.Store, clock: cfg.Clock, calendar: cfg.Calendar, policy: cfg.Policy,
-		fees: cfg.CryptoFees, only: cfg.Only}, nil
+		fees: cfg.CryptoFees, only: cfg.Only, divSrc: cfg.DividendSource}, nil
 }
 
 // works reports whether the broker works strategy's orders.
@@ -562,4 +574,91 @@ func write(ctx context.Context, tx *sql.Tx, bk *holdings.Book, at time.Time, res
 	}
 	res.Holdings, res.Cash = &set, &cash
 	return nil
+}
+
+var _ broker.DividendLister = (*Broker)(nil)
+
+// Dividends lists the dividends the books it works were owed on each stored
+// dividend record whose ex-date began after since and by now: per-share
+// amount times the shares those books held as the ex-date began, Eastern
+// time, rounded to the cent. Each is paid as its ex-date begins, with the
+// ex-date as its record date and paper:<symbol>:<ex-date> as its id.
+func (b *Broker) Dividends(ctx context.Context, since time.Time) ([]broker.Dividend, error) {
+	if b.divSrc == "" {
+		return nil, nil
+	}
+	q := b.store.Reader()
+	now := b.clock.Now()
+	rows, err := q.QueryContext(ctx,
+		`SELECT symbol, ex_date, amount FROM dividends WHERE source = ? AND ex_date >= ? AND ex_date <= ? ORDER BY ex_date, symbol`,
+		b.divSrc, store.FormatDate(clock.DateOf(since)), store.FormatDate(clock.DateOf(now)))
+	if err != nil {
+		return nil, fmt.Errorf("paper: reading dividend records: %w", err)
+	}
+	type record struct {
+		symbol string
+		start  time.Time
+		amount decimal.Decimal
+	}
+	var recs []record
+	for rows.Next() {
+		var sym, ex, amount string
+		if err := rows.Scan(&sym, &ex, &amount); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("paper: reading dividend records: %w", err)
+		}
+		d, err1 := time.ParseInLocation(store.DateLayout, ex, clock.Eastern)
+		a, err2 := decimal.NewFromString(amount)
+		if err := errors.Join(err1, err2); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("paper: %s's dividend on %s: %w", sym, ex, err)
+		}
+		if d.After(since) && !d.After(now) {
+			recs = append(recs, record{sym, d, a})
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, fmt.Errorf("paper: reading dividend records: %w", err)
+	}
+	var out []broker.Dividend
+	for _, r := range recs {
+		shares, err := b.heldAt(ctx, q, r.symbol, r.start)
+		if err != nil {
+			return nil, err
+		}
+		paid := money.FromDecimal(r.amount.Mul(shares.Decimal()).Round(2))
+		if !paid.IsPositive() {
+			continue
+		}
+		ex := store.FormatDate(r.start)
+		out = append(out, broker.Dividend{ID: "paper:" + r.symbol + ":" + ex, Symbol: r.symbol, Amount: paid,
+			Shares: shares, RecordDate: r.start, PaidAt: r.start, State: broker.DividendPaid})
+	}
+	return out, nil
+}
+
+// heldAt is the shares of sym the books it works held at t, by the newest
+// snapshot recorded by then.
+func (b *Broker) heldAt(ctx context.Context, q *sql.DB, sym string, t time.Time) (money.Quantity, error) {
+	set, err := holdings.AsOf(ctx, q, t)
+	if errors.Is(err, holdings.ErrNone) {
+		return money.Quantity{}, nil
+	}
+	if err != nil {
+		return money.Quantity{}, fmt.Errorf("paper: reading the holdings at %s: %w", store.FormatTime(t), err)
+	}
+	books, err := holdings.BooksOf(ctx, q, &set, nil)
+	if err != nil {
+		return money.Quantity{}, fmt.Errorf("paper: reading the books at %s: %w", store.FormatTime(t), err)
+	}
+	var held money.Quantity
+	for _, name := range books.Names() {
+		if !b.works(name) {
+			continue
+		}
+		if h, ok := books.Find(name, sym); ok {
+			held = held.Add(h.Quantity)
+		}
+	}
+	return held, nil
 }

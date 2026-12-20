@@ -8,6 +8,7 @@ import (
 	"errors"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/broker"
 )
@@ -27,6 +28,8 @@ const (
 	PlaceCrypto  Method = "place_crypto"
 	CancelCrypto Method = "cancel_crypto"
 	LookupCrypto Method = "lookup_crypto"
+	// Dividends is the DividendLister's call.
+	Dividends Method = "dividends"
 )
 
 // Call is one call the fake received.
@@ -70,14 +73,34 @@ type Fake struct {
 	Track bool
 
 	// Open, Positions and Acct are what OpenOrders, Holdings and Account
-	// return when no error is scripted for them.
+	// return when no error is scripted for them, and Divs what Dividends
+	// returns, those paid after since and those not yet paid.
 	Open      []broker.Report
 	Positions []broker.Position
 	Acct      broker.Account
+	Divs      []broker.Dividend
 }
 
 var _ broker.Adapter = (*Fake)(nil)
 var _ broker.Health = (*Fake)(nil)
+var _ broker.DividendLister = (*Fake)(nil)
+
+// Dividends records the call and returns the dividends in Divs paid after
+// since or not yet paid, or a scripted error.
+func (f *Fake) Dividends(_ context.Context, since time.Time) ([]broker.Dividend, error) {
+	if a, ok := f.next(Call{Method: Dividends}); ok && a.err != nil {
+		return nil, a.err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var out []broker.Dividend
+	for _, d := range f.Divs {
+		if d.PaidAt.IsZero() || d.PaidAt.After(since) {
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
 
 // Answer scripts the next unscripted call of m (Place, Cancel or Lookup) to
 // return r and err. Answers are used in the order they were scripted.

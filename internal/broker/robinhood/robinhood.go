@@ -39,6 +39,7 @@ const (
 	opHoldings   = "holdings"
 	opCash       = "cash"
 	opAccount    = "account"
+	opDividends  = "dividends"
 	// The crypto calls, against the broker's crypto routes.
 	opCryptoPlace  = "crypto_place"
 	opCryptoCancel = "crypto_cancel"
@@ -521,4 +522,85 @@ func (a *Adapter) Account(ctx context.Context) (broker.Account, error) {
 		return broker.Account{}, badReply(opAccount, "value: %v", err)
 	}
 	return broker.Account{Cash: c, Value: v}, nil
+}
+
+type dividendsReply struct {
+	AsOf      string `json:"as_of"`
+	Dividends []struct {
+		ID         string `json:"id"`
+		Symbol     string `json:"symbol"`
+		Amount     string `json:"amount"`
+		Shares     string `json:"shares"`
+		RecordDate string `json:"record_date"`
+		PaidAt     string `json:"paid_at"`
+		State      string `json:"state"`
+	} `json:"dividends"`
+}
+
+// dividendStates are the helper's dividend states.
+var dividendStates = map[string]broker.DividendState{
+	"paid":       broker.DividendPaid,
+	"reinvested": broker.DividendReinvested,
+	"pending":    broker.DividendPending,
+	"voided":     broker.DividendVoided,
+}
+
+var _ broker.DividendLister = (*Adapter)(nil)
+
+// Dividends lists the account's dividends paid after since, and those not
+// yet paid, from the helper's dividends op. It reads every page of the
+// broker's dividend list, so it gets the holdings call's time limit.
+func (a *Adapter) Dividends(ctx context.Context, since time.Time) ([]broker.Dividend, error) {
+	raw, err := a.call(ctx, opDividends, HoldingsCallTimeout, nil)
+	if err != nil {
+		return nil, err
+	}
+	var w dividendsReply
+	if err := decode(opDividends, raw, &w); err != nil {
+		return nil, err
+	}
+	if w.Dividends == nil {
+		return nil, badReply(opDividends, "no dividend list")
+	}
+	var out []broker.Dividend
+	seen := map[string]bool{}
+	for _, d := range w.Dividends {
+		if d.ID == "" || seen[d.ID] || d.Symbol == "" || strings.TrimSpace(d.Symbol) != d.Symbol {
+			return nil, badReply(opDividends, "a dividend has no id or symbol, or shares an id")
+		}
+		seen[d.ID] = true
+		state, ok := dividendStates[d.State]
+		if !ok {
+			return nil, badReply(opDividends, "%s: an unknown dividend state", d.Symbol)
+		}
+		amount, err := money.ParseMoney(d.Amount)
+		if err != nil || amount.IsNegative() {
+			return nil, badReply(opDividends, "%s: the amount is not a decimal of zero or more", d.Symbol)
+		}
+		shares, err := money.ParseQuantity(d.Shares)
+		if err != nil {
+			return nil, badReply(opDividends, "%s: the shares are not a decimal of zero or more", d.Symbol)
+		}
+		record, err := time.Parse(time.DateOnly, d.RecordDate)
+		if err != nil {
+			return nil, badReply(opDividends, "%s: the record date is not a date", d.Symbol)
+		}
+		var paidAt time.Time
+		switch state {
+		case broker.DividendPaid, broker.DividendReinvested:
+			if paidAt, err = time.Parse(time.RFC3339, d.PaidAt); err != nil {
+				return nil, badReply(opDividends, "%s: a paid dividend has no payment time", d.Symbol)
+			}
+			if !paidAt.After(since) {
+				continue
+			}
+		default:
+			if d.PaidAt != "" {
+				return nil, badReply(opDividends, "%s: an unpaid dividend has a payment time", d.Symbol)
+			}
+		}
+		out = append(out, broker.Dividend{ID: d.ID, Symbol: d.Symbol, Amount: amount, Shares: shares,
+			RecordDate: record, PaidAt: paidAt, State: state})
+	}
+	return out, nil
 }

@@ -111,6 +111,34 @@ INSTRUMENTS = {instrument_url(2): instrument(2, "zza"), instrument_url(1): instr
 ACCOUNTS = [account(ACCOUNT)]
 
 
+def dividend(n: int, inst: int, amount: str, position: str, state: str, record_date: str,
+             paid_at: str | None, number: str = ACCOUNT, withholding: str = "0.00") -> dict:
+    return {
+        "id": f"00000000-0000-0000-0000-0000000001{n:02d}",
+        "url": f"{API}dividends/00000000-0000-0000-0000-0000000001{n:02d}/",
+        "account": f"{API}accounts/{number}/",
+        "instrument": instrument_url(inst),
+        "amount": amount,
+        "rate": "0.4100000000",
+        "position": position,
+        "withholding": withholding,
+        "record_date": record_date,
+        "payable_date": "2026-11-17",
+        "paid_at": paid_at,
+        "state": state,
+        "nra_withholding": "0",
+        "drip_enabled": False,
+    }
+
+
+DIVIDENDS = [
+    dividend(2, 1, "4.10", "10.00000000", "paid", "2026-11-10", "2026-11-17T13:00:00.000000Z"),
+    dividend(1, 2, "1.25", "2.50000000", "pending", "2026-11-20", None),
+    dividend(3, 1, "3.00", "10.00000000", "reverted", "2026-08-10", None),
+    dividend(4, 2, "9.99", "5.00000000", "paid", "2026-11-10", "2026-11-17T13:00:00Z", number=OTHER_ACCOUNT),
+]
+
+
 def portfolio(number: str = ACCOUNT, equity: str = "5678.9000") -> dict:
     return {
         "url": f"{API}portfolios/{number}/",
@@ -372,12 +400,13 @@ LOGIN_REPLY = {
 class FakeLibrary:
     """Stands in for the wrapper. Records each call; ``fail`` makes one raise."""
 
-    def __init__(self, positions=None, accounts=None, instruments=None, login_reply=None, orders=None):
+    def __init__(self, positions=None, accounts=None, instruments=None, login_reply=None, orders=None, dividends=None):
         self.positions_data = copy.deepcopy(POSITIONS if positions is None else positions)
         self.accounts_data = copy.deepcopy(ACCOUNTS if accounts is None else accounts)
         self.instruments_data = copy.deepcopy(INSTRUMENTS if instruments is None else instruments)
         self.login_reply = copy.deepcopy(LOGIN_REPLY if login_reply is None else login_reply)
         self.orders_data = copy.deepcopy(ORDERS if orders is None else orders)
+        self.dividends_data = copy.deepcopy(DIVIDENDS if dividends is None else dividends)
         self.symbol_instruments = copy.deepcopy(SYMBOL_INSTRUMENTS)
         self.portfolio_data = portfolio()
         # What place_order answers; None builds a fresh record from the payload.
@@ -420,6 +449,12 @@ class FakeLibrary:
         self._maybe_fail("instrument")
         self._check(session)
         return copy.deepcopy(self.instruments_data[url])
+
+    def dividends(self, session):
+        self.calls.append(("dividends",))
+        self._maybe_fail("dividends")
+        self._check(session)
+        return copy.deepcopy(self.dividends_data)
 
     def instruments_for(self, session, symbol):
         self.calls.append(("instruments_for", symbol))

@@ -6,11 +6,11 @@ the only one that reads the broker secrets, so the Go application never holds
 them. The Go application starts the helper, watches it, restarts it if it
 exits, and sends it calls over a Unix socket.
 
-The helper offers eleven operations: `ping`; the broker reads `holdings`,
-`cash`, `account`, `lookup`, `open_orders` and `crypto_lookup`; and the calls
-that change something at the broker, `place` and `cancel` for stocks and
-`crypto_place` and `crypto_cancel` for coins. A test holds the list to exactly
-these eleven, and nothing here moves money. It also has a one-time
+The helper offers twelve operations: `ping`; the broker reads `holdings`,
+`cash`, `account`, `dividends`, `lookup`, `open_orders` and `crypto_lookup`;
+and the calls that change something at the broker, `place` and `cancel` for
+stocks and `crypto_place` and `crypto_cancel` for coins. A test holds the list
+to exactly these twelve, and nothing here moves money. It also has a one-time
 login command that you run yourself on the NAS (see below).
 
 Every order reaches the helper only after the Go application's risk check has
@@ -57,6 +57,7 @@ readable and writable by its own user only.
 | `holdings` | `{"as_of": "2026-11-17T21:05:00Z", "holdings": [{"symbol": "ABC", "quantity": "10", "average_cost": "12.34", "opened_on": "2025-03-04"}]}` |
 | `cash` | `{"as_of": "2026-11-17T21:05:00Z", "cash": "1234.56", "buying_power": "1200"}` |
 | `account` | `{"as_of": "2026-11-17T21:05:00Z", "cash": "1234.56", "buying_power": "1200", "value": "5678.9"}` |
+| `dividends` | `{"as_of": "2026-11-17T21:05:00Z", "dividends": [{"id": "...", "symbol": "ABC", "amount": "4.1", "shares": "10", "record_date": "2026-11-10", "paid_at": "2026-11-17T13:00:00Z", "state": "paid"}]}` |
 | `place` | an order report (below) |
 | `cancel` | an order report |
 | `lookup` | an order report |
@@ -73,6 +74,12 @@ trailing zeros. Holdings are sorted by symbol; `opened_on` is the date in New
 York that the broker opened the position, and `as_of` is when the helper read
 it. `cash` may be negative. `account`'s `value` is the account's total value
 (the portfolio's `equity`), which the loss limits are measured against.
+`dividends` lists the account's dividends sorted by record date: `amount` is
+the cash paid in, the broker's amount less any tax withheld; `state` is
+`paid`, `reinvested`, `pending` or `voided` (the broker's voided and reverted),
+and any other state is a bad reply; `paid_at` is empty until it is paid. It
+reads every page of the dividend list (`dividends/`, as robin-stocks 3.4.0's
+`get_dividends` does) plus one request per stock's record.
 `holdings` makes one request per page of positions plus one per position whose
 record has no symbol, and `lookup`, `cancel` and `open_orders` read the
 account's order list page by page, so give them a longer deadline than `ping`.

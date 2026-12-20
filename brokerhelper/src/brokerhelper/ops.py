@@ -5,10 +5,10 @@ Each operation takes the request's ``args`` object and returns the reply's
 exactly once per request: the helper never retries one, whatever goes wrong.
 
 The helper offers ``ping``; the reads ``holdings``, ``cash``, ``account``,
-``lookup``, ``open_orders`` and ``crypto_lookup``; and the calls that change
-something at the broker, ``place`` and ``cancel`` for stocks and
-``crypto_place`` and ``crypto_cancel`` for coins. A test holds the list to
-exactly these eleven. Every order the Go side sends here has already passed
+``dividends``, ``lookup``, ``open_orders`` and ``crypto_lookup``; and the
+calls that change something at the broker, ``place`` and ``cancel`` for
+stocks and ``crypto_place`` and ``crypto_cancel`` for coins. A test holds the
+list to exactly these twelve. Every order the Go side sends here has already passed
 its risk check; the helper checks only that the request is well formed (and,
 for a coin, that it fits the broker's currency pair), and sends each order or
 cancellation to the broker exactly once. A failure is answered with its
@@ -280,6 +280,108 @@ def account(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
         "buying_power": decimal_text(buying_power),
         "value": decimal_text(value),
     }
+
+
+# The broker's dividend states, as sherwood names them. A state not listed
+# is a bad reply, so a new one is never guessed at.
+DIVIDEND_STATES = {
+    "paid": "paid",
+    "reinvested": "reinvested",
+    "pending": "pending",
+    "voided": "voided",
+    "reverted": "voided",
+}
+_DIVIDEND_ID = re.compile(r"^[!-~]{1,128}$")
+_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _paid_at(record: dict[str, Any]) -> str:
+    value = _string(record, "paid_at")
+    try:
+        t = datetime.fromisoformat(value)
+    except ValueError:
+        raise BadReply("paid_at is not a timestamp") from None
+    if t.tzinfo is None:
+        raise BadReply("paid_at has no time zone")
+    return _timestamp(t)
+
+
+def _withheld(record: dict[str, Any], key: str) -> Decimal:
+    if record.get(key) is None:
+        return Decimal(0)
+    d = _decimal(record, key)
+    if d < 0:
+        raise BadReply(f"{key} is negative")
+    return d
+
+
+def dividends(broker: Broker, args: dict[str, Any]) -> dict[str, Any]:
+    """Read the account's dividends, paid and not yet paid.
+
+    Result::
+
+        {"as_of": "2026-11-17T21:05:00Z",
+         "dividends": [{"id": "...", "symbol": "ABC", "amount": "4.1", "shares": "10",
+                        "record_date": "2026-11-10", "paid_at": "2026-11-17T13:00:00Z",
+                        "state": "paid"}, ...]}
+
+    ``amount`` is the cash the dividend paid into the account: the broker's
+    amount less any tax it withheld (``withholding``, ``nra_withholding``).
+    ``state`` is paid, reinvested, pending or voided (the broker's voided and
+    reverted); ``paid_at`` is set for a paid or reinvested one and empty
+    otherwise. A record of another account is left out. Sorted by record
+    date, then id.
+    """
+    if args:
+        raise HelperError(ErrorCode.BAD_REQUEST, "dividends takes no arguments")
+    session, account_number = broker.session()
+    lib = broker.library
+    mine = account_url(account_number)
+    with _broker_call("dividends"):
+        records = lib.dividends(session)
+        as_of = broker.now()
+        symbols: dict[str, str] = {}
+        rows: dict[str, dict[str, str]] = {}
+        for record in records:
+            if not isinstance(record, dict):
+                raise BadReply("a dividend is not an object")
+            if record.get("account", mine) != mine:
+                continue
+            dividend_id = _string(record, "id")
+            if not _DIVIDEND_ID.match(dividend_id):
+                raise BadReply("id is not a short printable string")
+            if dividend_id in rows:
+                raise BadReply("two dividends share one id")
+            state = DIVIDEND_STATES.get(_string(record, "state"))
+            if state is None:
+                raise BadReply("state is not one the helper knows")
+            amount = _decimal(record, "amount")
+            if amount < 0:
+                raise BadReply("amount is negative")
+            amount -= _withheld(record, "withholding") + _withheld(record, "nra_withholding")
+            if amount < 0:
+                raise BadReply("more was withheld than paid")
+            shares = _decimal(record, "position")
+            if shares < 0:
+                raise BadReply("position is negative")
+            record_date = _string(record, "record_date")
+            if not _DATE.match(record_date):
+                raise BadReply("record_date is not a date")
+            paid_at = _paid_at(record) if state in ("paid", "reinvested") else ""
+            url = _string(record, "instrument")
+            if url not in symbols:
+                symbols[url] = _symbol(_field(lib.instrument(session, url), "symbol"))
+            rows[dividend_id] = {
+                "id": dividend_id,
+                "symbol": symbols[url],
+                "amount": decimal_text(amount),
+                "shares": decimal_text(shares),
+                "record_date": record_date,
+                "paid_at": paid_at,
+                "state": state,
+            }
+    ordered = sorted(rows.values(), key=lambda r: (r["record_date"], r["id"]))
+    return {"as_of": _timestamp(as_of), "dividends": ordered}
 
 
 def _the_account(records: Any, account_number: str) -> dict[str, Any]:
@@ -882,6 +984,7 @@ def broker_ops(broker: Broker) -> dict[str, Handler]:
         "holdings": lambda args: holdings(broker, args),
         "cash": lambda args: cash(broker, args),
         "account": lambda args: account(broker, args),
+        "dividends": lambda args: dividends(broker, args),
         "place": lambda args: place(broker, args),
         "cancel": lambda args: cancel(broker, args),
         "lookup": lambda args: lookup(broker, args),

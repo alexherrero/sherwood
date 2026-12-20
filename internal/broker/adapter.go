@@ -87,6 +87,48 @@ type CashReader interface {
 	Cash(ctx context.Context) (money.Money, error)
 }
 
+// DividendLister is what an adapter that can list the account's dividends
+// offers. Reconciliation records each paid one in the books before it
+// compares the cash (package dividends), so a dividend does not halt
+// trading as a cash difference.
+type DividendLister interface {
+	// Dividends lists the dividends paid, or due to be paid, after since.
+	Dividends(ctx context.Context, since time.Time) ([]Dividend, error)
+}
+
+// DividendState is where a dividend stands at the broker.
+type DividendState string
+
+// The dividend states.
+const (
+	// DividendPaid is paid into the account in cash.
+	DividendPaid DividendState = "paid"
+	// DividendPending is announced and not yet paid: it waits.
+	DividendPending DividendState = "pending"
+	// DividendReinvested is paid and bought back into shares, which
+	// changes the holdings: sherwood does not support it, and halts.
+	DividendReinvested DividendState = "reinvested"
+	// DividendVoided was called off, or paid and taken back: nothing
+	// reached the account.
+	DividendVoided DividendState = "voided"
+)
+
+// Dividend is one dividend on a holding.
+type Dividend struct {
+	// ID is the broker's id for the payment.
+	ID     string
+	Symbol string
+	// Amount is the cash paid, in dollars to the cent.
+	Amount money.Money
+	// Shares is the shares it was paid on.
+	Shares money.Quantity
+	// RecordDate is the record date, a calendar date.
+	RecordDate time.Time
+	// PaidAt is when the cash reached the account; zero until it is paid.
+	PaidAt time.Time
+	State  DividendState
+}
+
 // Side is an order's side.
 type Side string
 

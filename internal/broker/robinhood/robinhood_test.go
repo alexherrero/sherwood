@@ -315,6 +315,13 @@ func TestAnswersThatBreakTheContractAreErrors(t *testing.T) {
 		{"cash that is not a decimal", opCash, `{"as_of":"x","cash":"some","buying_power":"1"}`},
 		{"no cash", opCash, `{"as_of":"x","buying_power":"1"}`},
 		{"a value that is not a decimal", opAccount, `{"as_of":"x","cash":"1","buying_power":"1","value":"1e3"}`},
+		{"no dividend list", opDividends, `{"as_of":"x"}`},
+		{"an unknown dividend state", opDividends, dividend(map[string]any{"state": "queued"})},
+		{"a negative dividend", opDividends, dividend(map[string]any{"amount": "-1"})},
+		{"a dividend with no record date", opDividends, dividend(map[string]any{"record_date": ""})},
+		{"a paid dividend with no payment time", opDividends, dividend(map[string]any{"paid_at": ""})},
+		{"a pending dividend with a payment time", opDividends, dividend(map[string]any{"state": "pending"})},
+		{"a dividend with no id", opDividends, dividend(map[string]any{"id": ""})},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -337,6 +344,8 @@ func TestAnswersThatBreakTheContractAreErrors(t *testing.T) {
 				_, err = r.a.Cash(ctx)
 			case opAccount:
 				_, err = r.a.Account(ctx)
+			case opDividends:
+				_, err = r.a.Dividends(ctx, time.Time{})
 			}
 			if !errors.Is(err, ErrBadReply) && !errors.Is(err, broker.ErrBadReply) {
 				t.Fatalf("err = %v, want a bad reply", err)
@@ -552,5 +561,41 @@ func TestNewRefusesAMissingPart(t *testing.T) {
 		if _, err := New(c); err == nil {
 			t.Errorf("a config with no %s was accepted", name)
 		}
+	}
+}
+
+// dividend is the helper's dividends reply with one paid dividend, changed
+// by over.
+func dividend(over map[string]any) string {
+	d := map[string]any{"id": "d-1", "symbol": "ZZA", "amount": "4.1", "shares": "10", "record_date": "2026-03-02",
+		"paid_at": "2026-03-03T13:00:00Z", "state": "paid"}
+	for k, v := range over {
+		d[k] = v
+	}
+	return mustJSON(map[string]any{"as_of": "2026-03-03T15:00:00Z", "dividends": []any{d}})
+}
+
+func TestDividendsReadsTheHelpersListAfterSince(t *testing.T) {
+	ctx := context.Background()
+	r := newRig(t)
+	r.fh.resultNext(opDividends, mustJSON(map[string]any{"as_of": "2026-03-03T15:00:00Z", "dividends": []any{
+		map[string]any{"id": "d-old", "symbol": "ZZA", "amount": "4", "shares": "10", "record_date": "2026-01-02",
+			"paid_at": "2026-01-09T13:00:00Z", "state": "paid"},
+		map[string]any{"id": "d-new", "symbol": "ZZA", "amount": "4.1", "shares": "10", "record_date": "2026-03-02",
+			"paid_at": "2026-03-03T13:00:00Z", "state": "reinvested"},
+		map[string]any{"id": "d-due", "symbol": "ZZB", "amount": "1.25", "shares": "2.5", "record_date": "2026-03-10",
+			"paid_at": "", "state": "pending"},
+	}}))
+	got, err := r.a.Dividends(ctx, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].ID != "d-new" || got[0].State != broker.DividendReinvested || got[0].Amount.String() != "4.10" ||
+		!got[0].PaidAt.Equal(time.Date(2026, 3, 3, 13, 0, 0, 0, time.UTC)) || got[0].RecordDate.Format(time.DateOnly) != "2026-03-02" ||
+		got[1].ID != "d-due" || got[1].State != broker.DividendPending || !got[1].PaidAt.IsZero() || got[1].Shares.String() != "2.5" {
+		t.Errorf("dividends = %+v", got)
+	}
+	if r.fh.count(opDividends) != 1 {
+		t.Errorf("%d dividends calls, want one", r.fh.count(opDividends))
 	}
 }

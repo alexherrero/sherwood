@@ -158,7 +158,8 @@ These checks need the real account, so they are yours. Note what you find for ea
 - [ ] **A fill during the day.** The next 15-minute check settles it by lookup, Orders shows "by reconciliation", and trading doesn't halt.
 - [ ] **A partial fill that grows, if one happens.** Does the broker's app show each execution's own price, or only the average? `settle-order` needs each execution's price. After you record it, Portfolio's average cost and cash match the app, and the next check passes.
 - [ ] **Which cash.** After the first fill, compare the cash on Portfolio with the app's cash, buying power and withdrawable cash. Sherwood reads the broker's cash, not buying power. Does it include unsettled sale proceeds?
-- [ ] **Fees and other cash movements.** After the first sell, did the cash differ by a few cents, from regulatory fees? Dividends, interest and deposits also move cash, and reconciliation halts on any difference. Note whether a small tolerance would be worth adding later.
+- [ ] **Fees and other cash movements.** After the first sell, did the cash differ by a few cents, from regulatory fees? Interest and deposits also move cash, and reconciliation halts on any difference. Note whether a small tolerance would be worth adding later.
+- [ ] **The first dividend.** Dividend reinvestment is off in the broker's app before the first one. When one is paid, the log says `dividend recorded`, the book that held the shares shows the cash on Portfolio, and reconciliation passes. Compare the amount with the app's. The helper's dividend record was written from the library's source, not a real account, so if anything in it is off, reconciliation halts and the log names it.
 - [ ] **Each strategy's daily loss.** After a down day, read a strategy's daily loss line in an approval's risk check. Does the loss match its shares times the fall in each stock's close?
 
 ### The broker connection

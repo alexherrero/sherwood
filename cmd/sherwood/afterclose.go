@@ -90,6 +90,19 @@ func newPriceSources(keys config.PriceKeys) (primary, check prices.Source) {
 	return &prices.Tiingo{Token: keys.TiingoToken}, &prices.TwelveData{Key: keys.TwelveDataAPIKey}
 }
 
+// primaryName is the primary price source's name, or "" when the price keys
+// are not set.
+func primaryName(e env, keys config.PriceKeys) string {
+	build := e.priceSources
+	if build == nil {
+		build = newPriceSources
+	}
+	if primary, _ := build(keys); primary != nil {
+		return primary.Name()
+	}
+	return ""
+}
+
 // registerAfterClose registers the after-close job's attempts. Without both
 // price keys every date would be missing, so the job is left off and start-up
 // says so; once the keys are set, the next start catches up the last few
