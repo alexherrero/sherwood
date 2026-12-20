@@ -12,6 +12,12 @@
 // The calendar is every date on which any of the strategy's stocks has a bar.
 // On each date D in the requested range, in this order:
 //
+//  0. Every dividend that went ex after the previous date and on or before
+//     D is added to the cash, on the shares held as D begins (see
+//     payDividends): shares sold at D's open are paid, shares bought on D
+//     are not. Its amount is split-adjusted to the bars' basis. It is
+//     credited on its ex-date, never reinvested, and a stock with no
+//     research data is paid none.
 //  1. Orders made after the previous date's close are worked against D's bar
 //     with the fill model: sells at the open first, then resting stops on the
 //     holdings that were already held, then buy limits. There is no look-ahead:
@@ -79,12 +85,12 @@
 //
 // # Figures
 //
-//   - Return is the final value (cash plus holdings at their last close)
-//     against the strategy's capital.
+//   - Return is the final value (cash, with the dividends paid, plus
+//     holdings at their last close) against the strategy's capital.
 //   - Maximum drawdown is the largest fall from a previous high in the daily
 //     value, as a share of that high.
 //   - Win rate is the share of sells that made money against the average
-//     cost of the shares sold. A trim and a stop each count as a sell.
+//     cost of the shares sold, dividends aside. A trim and a stop each count as a sell.
 //     Holdings still open at the end are not counted.
 //   - Turnover is the value bought plus the value sold, halved, over the
 //     average daily value: 1.00 means the strategy traded its whole value

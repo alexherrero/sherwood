@@ -75,6 +75,20 @@ func (d *Data) View(date time.Time) *rules.Research {
 	return r
 }
 
+// AdjustedDividends is every dividend in the record, oldest first, split-
+// adjusted to the latest basis as View gives them, so their amounts are
+// per share of the split-adjusted bars.
+func (d *Data) AdjustedDividends() []rules.Dividend {
+	out := make([]rules.Dividend, 0, len(d.Dividends))
+	for _, div := range d.Dividends {
+		out = append(out, rules.Dividend{
+			ExDate: div.ExDate,
+			Amount: div.Amount.DivRound(splitsAfter(d.Splits, div.ExDate), perShareDigits),
+		})
+	}
+	return out
+}
+
 // fundamentals computes the figures as of date, reusing the last result
 // while no new filing has come in.
 func (d *Data) fundamentals(date time.Time) *rules.Fundamentals {

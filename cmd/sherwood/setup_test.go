@@ -531,6 +531,71 @@ strategies:
 	}
 }
 
+// TestFetchBarsWritesResearchFilesForTheDividends checks that a strategy
+// with no filter rules gets research files too, for the dividends the
+// back-test pays, without a word about the SEC contact it does not need,
+// and that -no-research writes none.
+func TestFetchBarsWritesResearchFilesForTheDividends(t *testing.T) {
+	f := writeExamples(t, nil, nil)
+	symbols := []string{"AAPL", "KO", "MSFT"}
+	orig := filepath.Join(f.dir, "orig")
+	if err := os.Mkdir(orig, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeBars(t, orig, symbols...)
+	loaded, err := backtest.LoadCSVDir(orig, symbols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := &actionSource{Source: pricestest.New("tiingo"), by: map[string][]prices.Action{}}
+	for _, sym := range symbols {
+		for _, b := range loaded[sym] {
+			b.Symbol = sym
+			src.Add(b)
+		}
+		day, _ := time.Parse(time.DateOnly, "2024-06-03")
+		src.by[sym] = append(src.by[sym], prices.Action{Date: day, Dividend: decimal.RequireFromString("0.25")})
+	}
+	e := env{priceSources: func(config.PriceKeys) (prices.Source, prices.Source) { return src, nil }}
+	e.getenv = func(k string) string {
+		if k == envTiingoToken {
+			return fakeToken
+		}
+		return ""
+	}
+	out := filepath.Join(f.dir, "bars")
+	stdout, _, err := runCmd(t, e, "fetch-bars", "-strategy", f.strategy, "-out", out, "-from", "2024-01-01", "-to", "2024-12-31")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(stdout, "wrote 3 research files") || strings.Contains(stdout, "sec-contact") {
+		t.Errorf("output:\n%s", stdout)
+	}
+	report, _, err := backtestRun(t, "-strategy", f.strategy, "-bars", out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report, "  Dividends:        ") || strings.Contains(report, "not counted") {
+		t.Errorf("report:\n%s", report)
+	}
+
+	bare := filepath.Join(f.dir, "bare")
+	stdout, _, err = runCmd(t, e, "fetch-bars", "-strategy", f.strategy, "-out", bare, "-from", "2024-01-01", "-to", "2024-12-31", "-no-research")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(stdout, "research files") {
+		t.Errorf("-no-research wrote research files:\n%s", stdout)
+	}
+	report, _, err = backtestRun(t, "-strategy", f.strategy, "-bars", bare)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(report, "  Dividends:        not counted: no research files") {
+		t.Errorf("report with -no-research:\n%s", report)
+	}
+}
+
 // TestFetchBarsWritesResearchFilesForTheFilters checks that a strategy with
 // filter rules gets a research file beside each stock's bars, from the
 // price source's dividends and a stand-in for the SEC, and that the
