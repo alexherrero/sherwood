@@ -86,7 +86,7 @@ Read the results knowing what a back-test leaves out:
 
 - It replays past prices only, and stocks chosen today because they are well known today make the past look better than it would have looked at the time.
 - It does not apply `max_order_value`, `max_stock_share`, the sector limit, the daily order count or the daily loss limit. The risk check on the NAS applies all of them, so it may refuse orders the back-test filled.
-- It does not count dividends, and its fills follow sherwood's paper fill model, not a real market.
+- It pays dividends on the ex-date, weeks before the cash would arrive, and its fills follow sherwood's paper fill model, not a real market.
 
 The [reference](../reference/rule-library-and-back-tests#how-a-back-test-works) explains exactly how orders fill and how each figure is worked out.
 
