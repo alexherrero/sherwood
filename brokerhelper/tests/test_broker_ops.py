@@ -213,3 +213,64 @@ def test_the_session_file_is_read_fresh_on_every_call(lib, tmp_path):
     assert call(lib, tmp_path, "cash")["ok"] is True
     brokerfile.write(tmp_path, fakes.saved_session(expires_at=fakes.NOW - timedelta(seconds=1)))
     assert error_of(call(lib, tmp_path, "cash"))[0] == "login_needed"
+
+
+# --- dividends ----------------------------------------------------------------
+
+
+def test_dividends_lists_this_accounts_dividends_with_their_states(lib, data_dir):
+    reply = call(lib, data_dir, "dividends")
+    assert reply["ok"] is True, reply
+    assert reply["result"] == {
+        "as_of": "2026-11-17T21:05:00Z",
+        "dividends": [
+            {"id": "00000000-0000-0000-0000-000000000103", "symbol": "ZZB", "amount": "3", "shares": "10",
+             "record_date": "2026-08-10", "paid_at": "", "state": "voided"},
+            {"id": "00000000-0000-0000-0000-000000000102", "symbol": "ZZB", "amount": "4.1", "shares": "10",
+             "record_date": "2026-11-10", "paid_at": "2026-11-17T13:00:00Z", "state": "paid"},
+            {"id": "00000000-0000-0000-0000-000000000101", "symbol": "ZZA", "amount": "1.25", "shares": "2.5",
+             "record_date": "2026-11-20", "paid_at": "", "state": "pending"},
+        ],
+    }
+    # One look-up per stock, and the other account's dividend left out.
+    assert sorted(c for c in lib.calls if c[0] == "instrument") == [
+        ("instrument", fakes.instrument_url(1)), ("instrument", fakes.instrument_url(2))]
+
+
+def test_dividends_takes_out_tax_withheld_and_names_reinvestment(data_dir):
+    lib = fakes.FakeLibrary(dividends=[
+        fakes.dividend(1, 1, "4.10", "10", "reinvested", "2026-11-10", "2026-11-17T13:00:00Z", withholding="1.00"),
+    ])
+    reply = call(lib, data_dir, "dividends")
+    assert reply["result"]["dividends"][0]["amount"] == "3.1"
+    assert reply["result"]["dividends"][0]["state"] == "reinvested"
+
+
+@pytest.mark.parametrize(
+    "change, word",
+    [
+        ({"state": "queued"}, "state"),
+        ({"amount": 4.1}, "amount"),
+        ({"amount": "-1"}, "amount"),
+        ({"position": "-1"}, "position"),
+        ({"record_date": "Nov 10"}, "record_date"),
+        ({"paid_at": None}, "paid_at"),
+        ({"paid_at": "2026-11-17T13:00:00"}, "paid_at"),
+        ({"withholding": "5.00"}, "withheld"),
+        ({"id": "has a space"}, "id"),
+    ],
+)
+def test_a_dividend_not_in_the_expected_shape_is_a_bad_reply(data_dir, change, word):
+    record = fakes.dividend(1, 1, "4.10", "10", "paid", "2026-11-10", "2026-11-17T13:00:00Z")
+    record.update(change)
+    code, message = error_of(call(fakes.FakeLibrary(dividends=[record]), data_dir, "dividends"))
+    assert code == "bad_broker_reply"
+    assert word in message
+
+
+def test_dividends_takes_no_arguments_and_passes_on_a_refused_session(lib, data_dir):
+    assert error_of(call(lib, data_dir, "dividends", {"since": "x"}))[0] == "bad_request"
+    lib.fail["dividends"] = BrokerAuthError("refused")
+    assert error_of(call(lib, data_dir, "dividends"))[0] == "login_needed"
+    lib.fail["dividends"] = BrokerCallError("the broker answered HTTP 500")
+    assert error_of(call(lib, data_dir, "dividends")) == ("broker_error", "dividends: the broker answered HTTP 500")

@@ -52,6 +52,9 @@ const liveCallTimeout = 150 * time.Second
 type liveAdapter interface {
 	broker.Adapter
 	broker.Health
+	// Reconciliation records the dividends it lists, so a dividend paid in
+	// cash is not a cash difference.
+	broker.DividendLister
 }
 
 // newLiveAdapter builds the live broker adapter. registerTrading calls it only

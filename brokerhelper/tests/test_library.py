@@ -130,6 +130,19 @@ def test_accounts_and_instruments():
     assert lib.instrument(SESSION, url)["symbol"] == "zza"
 
 
+def test_dividends_follow_every_page_of_the_dividend_list():
+    url = f"{API_ROOT}dividends/"
+    page2 = f"{API_ROOT}dividends/?cursor=abc"
+    lib, http, _ = make(
+        {
+            (url, ()): Response(200, {"results": fakes.DIVIDENDS[:2], "next": page2}),
+            (page2, ()): Response(200, {"results": fakes.DIVIDENDS[2:], "next": None}),
+        }
+    )
+    assert lib.dividends(SESSION) == fakes.DIVIDENDS
+    assert [r["url"] for r in http.requests] == [url, page2]
+
+
 @pytest.mark.parametrize("status", [401, 403])
 def test_a_refused_session_is_an_auth_error(status):
     lib, http, _ = make({(POSITIONS_URL, NONZERO): Response(status, {"detail": "x"})})

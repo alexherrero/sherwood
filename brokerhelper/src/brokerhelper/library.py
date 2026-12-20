@@ -52,6 +52,11 @@ MAX_PAGES = 50
 ORDERS_URL = API_ROOT + "orders/"
 INSTRUMENTS_URL = API_ROOT + "instruments/"
 
+# The dividend list, as robin-stocks 3.4.0's urls.py writes it
+# (dividends_url), read page by page with no query as its get_dividends does.
+# Only read.
+DIVIDENDS_URL = API_ROOT + "dividends/"
+
 # The crypto routes, as robin-stocks 3.4.0's urls.py writes them
 # (crypto_account_url, crypto_currency_pairs_url, order_crypto_url /
 # crypto_orders_url and crypto_cancel_url), reviewed in that version's source.
@@ -221,6 +226,10 @@ class Library(Protocol):
 
     def cancel_order(self, session: Session, order_id: str) -> None:
         """Ask the broker, exactly once, to call off one order by its id."""
+        ...
+
+    def dividends(self, session: Session) -> list[dict[str, Any]]:
+        """Every dividend record the session sees, every page, as the broker sends them."""
         ...
 
     def crypto_accounts(self, session: Session) -> list[dict[str, Any]]:
@@ -400,6 +409,9 @@ class RobinStocks:
         # The broker's answer to a cancel carries nothing the helper needs;
         # only its HTTP status counts.
         self._post(session, cancel_url(order_id), None)
+
+    def dividends(self, session: Session) -> list[dict[str, Any]]:
+        return self._pages(session, DIVIDENDS_URL, None)
 
     def crypto_accounts(self, session: Session) -> list[dict[str, Any]]:
         return self._pages(session, CRYPTO_ACCOUNTS_URL, None)
