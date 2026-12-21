@@ -39,7 +39,7 @@ The [settings reference](../reference/settings-and-strategy-files#limits) lists 
 
 Two things the limits don't cover:
 
-- **Protective stops on what you already hold.** Protective stops skip `max_order_value`, so every holding keeps a stop for all its shares. At the first 09:35 send, sherwood places a resting stop at the broker on each holding its stop rules give a stop to, including holdings you had before sherwood. A stop that triggers sells real shares. Before you go live, look at each holding on Portfolio, where the rules' suggestion says "Stop at" a price, and be sure you want each stop.
+- **Protective stops on what you already hold.** Protective stops skip `max_order_value`, so every holding keeps a stop for all its shares. At the first 09:35 send, sherwood places a resting stop at the broker on each holding its stop rules give a stop to, including holdings you had before sherwood. A stop that triggers sells real shares. Before you go live, look at each holding on Holdings, where the rules' suggestion says "Stop at" a price, and be sure you want each stop.
 - **Orders you placed yourself.** Any order open in the broker's own app, such as a stop of your own, has a reference sherwood doesn't know. Reconciliation names it as a foreign order and halts trading. A stop of your own would also sit beside the one sherwood places. Cancel your own open orders in the broker's app before the first live day.
 
 ## 2. Set live mode in the settings file
@@ -116,7 +116,7 @@ From 09:30 until 15:45, the `open-orders-check` job runs in each slot.
 
 - Activity's Jobs list shows it succeeding, with the start times moving on every 15 minutes.
 - The log says `open orders agree with the broker`.
-- When a resting order fills during the day, the next check finds it, and Orders shows the fill "by reconciliation". Portfolio's holdings and cash move with it.
+- When a resting order fills during the day, the next check finds it, and Orders shows the fill "by reconciliation". Holdings' holdings and cash move with it.
 - When an order that had already partly filled fills further, the next check halts with `reconciliation`, because the broker gives only an average price for the whole order. Read the new shares' price in the broker's app and record them with `sherwood settle-order`, as in [A partial fill that grows](../operational/runbook#a-partial-fill-that-grows), then reset.
 
 You don't need to watch every slot. A notification reaches you if a check halts trading or fails.
@@ -124,7 +124,7 @@ You don't need to watch every slot. A notification reaches you if a check halts 
 ### After the close
 
 - The after-close run fetches prices, runs the rules and proposes the next day's orders, then reconciles with the broker. In Activity's Jobs list it should succeed.
-- Compare Portfolio with the broker's app: every holding, the shares, the cash, and each fill's price on Orders.
+- Compare Holdings with the broker's app: every holding, the shares, the cash, and each fill's price on Orders.
 - Read the checklist below and note what you found.
 
 ## 6. How to stop
@@ -156,10 +156,10 @@ These checks need the real account, so they are yours. Note what you find for ea
 
 - [ ] **Fill prices.** After the first fill, the price on Orders matches the broker's app, to the cent.
 - [ ] **A fill during the day.** The next 15-minute check settles it by lookup, Orders shows "by reconciliation", and trading doesn't halt.
-- [ ] **A partial fill that grows, if one happens.** Does the broker's app show each execution's own price, or only the average? `settle-order` needs each execution's price. After you record it, Portfolio's average cost and cash match the app, and the next check passes.
-- [ ] **Which cash.** After the first fill, compare the cash on Portfolio with the app's cash, buying power and withdrawable cash. Sherwood reads the broker's cash, not buying power. Does it include unsettled sale proceeds?
+- [ ] **A partial fill that grows, if one happens.** Does the broker's app show each execution's own price, or only the average? `settle-order` needs each execution's price. After you record it, Holdings' average cost and cash match the app, and the next check passes.
+- [ ] **Which cash.** After the first fill, compare the cash on Holdings with the app's cash, buying power and withdrawable cash. Sherwood reads the broker's cash, not buying power. Does it include unsettled sale proceeds?
 - [ ] **Fees and other cash movements.** After the first sell, did the cash differ by a few cents, from regulatory fees? Interest and deposits also move cash, and reconciliation halts on any difference. Note whether a small tolerance would be worth adding later.
-- [ ] **The first dividend.** Dividend reinvestment is off in the broker's app before the first one. When one is paid, the log says `dividend recorded`, the book that held the shares shows the cash on Portfolio, and reconciliation passes. Compare the amount with the app's. The helper's dividend record was written from the library's source, not a real account, so if anything in it is off, reconciliation halts and the log names it.
+- [ ] **The first dividend.** Dividend reinvestment is off in the broker's app before the first one. When one is paid, the log says `dividend recorded`, the book that held the shares shows the cash on Holdings, and reconciliation passes. Compare the amount with the app's. The helper's dividend record was written from the library's source, not a real account, so if anything in it is off, reconciliation halts and the log names it.
 - [ ] **Each strategy's daily loss.** After a down day, read a strategy's daily loss line in an approval's risk check. Does the loss match its shares times the fall in each stock's close?
 
 ### The broker connection

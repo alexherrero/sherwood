@@ -137,9 +137,9 @@ You record them by hand, with the prices the broker's app shows:
 
    `TOTAL` is the order's filled shares in all, as the broker's app shows them, not just the new ones. `PRICE` is the new shares' price in dollars and cents. If the new shares filled at more than one price, run it once per execution, in order, each time with the running total.
 5. Read what it prints. It records the new shares as a fill by the operator, moves the order to filled when every share has filled, and moves the holdings and cash with it, as a new snapshot with the source `fills`. It calls no broker and resets nothing.
-6. Compare Portfolio with the broker's app: the shares, the average cost and the cash. Then reset the switch with a reason that names the order. The next check looks the order up, finds its fills match, and settles the rest of its state, such as cancelled when the broker ended it with part unfilled.
+6. Compare Holdings with the broker's app: the shares, the average cost and the cash. Then reset the switch with a reason that names the order. The next check looks the order up, finds its fills match, and settles the rest of its state, such as cancelled when the broker ended it with part unfilled.
 
-`settle-order` refuses, and writes nothing, when the order number or key is not an order's, when the order's state can't take a fill (it never reached the broker, or it has ended), when the total is no more than sherwood has recorded or more than the order's shares, when the price is zero or finer than a cent, when a limit buy's price is above its limit, or when a sell would take more shares than sherwood holds. It works for any order with a fill sherwood couldn't record, including an `unknown` order the broker filled with no price. It does not re-baseline anything else: if Portfolio and the broker's app still differ afterwards, use [When you see a reconciliation halt](#when-you-see-a-reconciliation-halt).
+`settle-order` refuses, and writes nothing, when the order number or key is not an order's, when the order's state can't take a fill (it never reached the broker, or it has ended), when the total is no more than sherwood has recorded or more than the order's shares, when the price is zero or finer than a cent, when a limit buy's price is above its limit, or when a sell would take more shares than sherwood holds. It works for any order with a fill sherwood couldn't record, including an `unknown` order the broker filled with no price. It does not re-baseline anything else: if Holdings and the broker's app still differ afterwards, use [When you see a reconciliation halt](#when-you-see-a-reconciliation-halt).
 
 ### When you see a reconciliation halt
 
@@ -310,7 +310,7 @@ The change of mode ends the live-mode confirmation. To go live again later, set 
 
 ## Stale feed or failed upload
 
-The research feed comes from a job on your Mac, set up as in [Set up the research job](../how-to/set-up-the-research-job). A feed stays fresh for 36 hours, the threshold set by `feed.StaleAfter` in the code. After that, Portfolio's AI Ideas shows a quiet note saying when the latest one arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations. You get no notification, and nothing else changes: the rules still run, the risk check still applies, buys still wait for your approval, and protective stops still work.
+The research feed comes from a job on your Mac, set up as in [Set up the research job](../how-to/set-up-the-research-job). A feed stays fresh for 36 hours, the threshold set by `feed.StaleAfter` in the code. After that, Holdings' AI Ideas shows a quiet note saying when the latest one arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations. You get no notification, and nothing else changes: the rules still run, the risk check still applies, buys still wait for your approval, and protective stops still work.
 
 To bring the feed back:
 

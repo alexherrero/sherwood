@@ -302,7 +302,7 @@ A missing limit gives `limits.<name> is missing`, for example `limits.max_order_
 
 Limits can move in only one direction from the phone, and that is on purpose.
 
-- **Tightening from the phone.** The phone app's Settings screen shows each risk check limit with the strategy file's value and the value in force, and a form to tighten one: `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit`, `max_sector_share` (which may be set from the phone even when the file leaves it out) and `max_limit_distance` (never below `buy_limit_margin`). A tightened `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit` or `max_sector_share` caps every strategy above its new value, including one that sets its own. Settings' Strategies card tightens one strategy's limits alone, `daily_loss_limit` and `max_sector_share` included, recorded as `strategies.<name>.<limit>`. Only an approval device can tighten a limit. A tightened limit applies at once, to the proposal, the approval check and the 09:35 send alike, and is recorded in the database with its time, its old and new values, and the source `phone`. A value that is not tighter than the one in force is refused. The strategy file itself is not changed. `buy_limit_margin`, `fractional_shares`, `price_cross_check_tolerance` and `min_paper_weeks` are shown but change only in the file.
+- **Tightening from the phone.** The phone app's Settings screen shows each risk check limit with the strategy file's value and the value in force, and a form to tighten one: `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit`, `max_sector_share` (which may be set from the phone even when the file leaves it out) and `max_limit_distance` (never below `buy_limit_margin`). A tightened `max_stock_share`, `max_order_value`, `max_orders_per_day`, `daily_loss_limit` or `max_sector_share` caps every strategy above its new value, including one that sets its own. A strategy's own page tightens its limits alone, `daily_loss_limit` and `max_sector_share` included, recorded as `strategies.<name>.<limit>`. Only an approval device can tighten a limit. A tightened limit applies at once, to the proposal, the approval check and the 09:35 send alike, and is recorded in the database with its time, its old and new values, and the source `phone`. A value that is not tighter than the one in force is refused. The strategy file itself is not changed. `buy_limit_margin`, `fractional_shares`, `price_cross_check_tolerance` and `min_paper_weeks` are shown but change only in the file.
 - **Loosening at the NAS.** To loosen a limit, edit the strategy file on the NAS and restart sherwood. A loosening is therefore always a deliberate act at the NAS, never a tap on the phone. The edit gives the file a new hash, so later signals show the new version. At start-up, sherwood records the new hash and every limit the edit changed, with the source `nas`, and the tightenings made from the phone under the earlier file stop applying: the limits in force are the new file's until you tighten one again.
 
 ### `watchlist`
@@ -315,7 +315,7 @@ The stocks the rules may buy besides the ones you already hold. A buy of a stock
 
 #### Adding a stock from AI Ideas
 
-Portfolio's AI Ideas segment has an **Add to watchlist** button on each candidate case. Only an approval device can use it. The tap adds the stock to the **watchlist in force**: the file's watchlist plus the stocks added from the app. It does not change the file. The addition is recorded in the database with its time and the source `phone`, and Settings lists it under recent changes.
+Holdings' AI Ideas segment has an **Add to watchlist** button on each candidate case. Only an approval device can use it. The tap adds the stock to the **watchlist in force**: the file's watchlist plus the stocks added from the app. It does not change the file. The addition is recorded in the database with its time and the source `phone`, and Settings lists it under recent changes.
 
 - The tap itself makes no order and no signal. From the next evening's run, the stock's prices are fetched, the research export lists it as watched, and the risk check counts it as watched.
 - Only a strategy that sets [`include_watchlist: true`](#strategies) runs its rules over it. Any buy those rules make is proposed, risk-checked and waits for your approval like any other. A strategy without `include_watchlist` never signals on it.
@@ -357,7 +357,7 @@ sectors:
 |---|---|---|
 | mapping of symbol to class | no | Well-formed symbols; each class `stock`, `etf` or `bond_etf` |
 
-What kind of security each symbol is. A symbol you leave out is a stock. Sherwood trades every class the same way: the same prices, sessions, orders, rules and risk check. The class shows as a tag in Portfolio, Stock Detail and the strategy page, and as `class` in the research export. "Bonds" here means bond ETFs, which trade like stocks; individual bonds aren't supported.
+What kind of security each symbol is. A symbol you leave out is a stock. Sherwood trades every class the same way: the same prices, sessions, orders, rules and risk check. The class shows as a tag in Holdings, Stock Detail and the strategy page, and as `class` in the research export. "Bonds" here means bond ETFs, which trade like stocks; individual bonds aren't supported.
 
 An ETF or bond ETF with no entry under `sectors` counts under its class name (`etf` or `bond_etf`) for the sector limit, so you don't have to give a fund a sector. Give it one when you want it counted with a sector you already use.
 
@@ -427,7 +427,7 @@ Each strategy's `limits` block holds the limits the risk check applies to it alo
 ```
 
 - **`max_holdings`** is the most stocks the strategy's book may hold after a buy fills, counting its open buys. The ceiling is 50 for every strategy, so the account holds at most 500. Errors: `strategy "example-trend": limits.max_holdings is missing; each strategy sets its own, from 1 to 50`, `strategy "example-trend": limits.max_holdings is 51, but it must be from 1 to 50`.
-- **`max_loss_from_peak`** pauses the strategy. After each close sherwood values the strategy's book (its cash plus its shares at that close) and records its highest value. When the book falls this share below that peak, the strategy pauses: its buys are refused with the figures as the reason, its stops and other sells carry on, and you get a "A strategy paused" alert. Settings shows the pause; resume it there on an approval device, with a reason. A resume starts the peak again from the next close.
+- **`max_loss_from_peak`** pauses the strategy. After each close sherwood values the strategy's book (its cash plus its shares at that close) and records its highest value. When the book falls this share below that peak, the strategy pauses: its buys are refused with the figures as the reason, its stops and other sells carry on, and you get a "A strategy paused" alert. Settings and the strategy's page show the pause; resume it from the strategy's page on an approval device, with a reason. A resume starts the peak again from the next close.
 - **`daily_loss_limit`** and **`max_sector_share`** work as at the top level, measured against this strategy's book alone. A strategy that stops for its daily loss stops alone.
 - The `sectors` map, the watchlist, the limit price, the same-day rule, the stop switch and the market hours stay file-wide; a strategy cannot set them.
 
@@ -560,7 +560,7 @@ This is paper money. Live mode stays off until you import your real holdings and
 Type yes to record it:
 ```
 
-The reading is recorded with the source `paper`, and Portfolio says the figures were "deposited for paper trading". It refuses, and records nothing, in live mode, after anything has been imported from the broker, and for an amount that is not dollars above zero with at most two decimal places. The paper record's weeks start at the first deposit, as they would at a first import.
+The reading is recorded with the source `paper`, and Holdings says the figures were "deposited for paper trading". It refuses, and records nothing, in live mode, after anything has been imported from the broker, and for an amount that is not dollars above zero with at most two decimal places. The paper record's weeks start at the first deposit, as they would at a first import.
 
 ### `rules`
 

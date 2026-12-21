@@ -119,7 +119,7 @@ The script prints a dated line as each step starts. The research step takes a fe
 }
 ```
 
-The script ends with `done`. Open Portfolio on your phone and tap AI Ideas: it should say when the feed arrived and how many items were kept, and show the new candidates with their sources. Portfolio should show a note under each holding, and an approval card for a signal should show the feed's explanation beside the rule's reason.
+The script ends with `done`. Open Holdings on your phone and tap AI Ideas: it should say when the feed arrived and how many items were kept, and show the new candidates with their sources. Portfolio should show a note under each holding, and an approval card for a signal should show the feed's explanation beside the rule's reason.
 
 Read a few items against their sources. If anything tells you what to do, such as "buy", "sell" or a target price, the session broke the skill's one rule. Note it and look into it before you leave the job running.
 
