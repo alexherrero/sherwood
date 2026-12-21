@@ -97,3 +97,6 @@ Operator checks still open: the first live session, run by the operator only. Th
 Known gap: a partial fill that grows cannot be cleared by a reset, because no command settles an order by hand. A hand-settle command is a follow-up.
 
 The plan is archived to .harness/PLAN.archive.20261122-live-trading.md. All six parts of the rewrite are complete, and no plan is active.
+
+## 2026-12-20 — Plan done: dividends paid into the books
+v2.9.0 (PR #191, f8e90ab). Migration 0018; internal/dividends.Record; reconciliation records paid dividends before comparing cash (live: helper op `dividends`; paper: stored records on the ex-date); paper_only dividends left out of live cash comparison; reinvested halts. Deployed to the NAS 2026-12-20 01:40 ET.
