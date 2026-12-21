@@ -47,6 +47,7 @@ type fixture struct {
 	stop    *halt.Switch
 	checker *fakeChecker // the risk check approvals run
 	changes atomic.Int32 // how many times the test actions ran
+	next    string       // where the last hand order or Propose now redirected
 }
 
 func newFixture(t *testing.T) *fixture {

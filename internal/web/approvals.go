@@ -153,7 +153,7 @@ func loadApprovals(s *Server, r *http.Request) (any, error) {
 	if res, ok := approvalResults[r.URL.Query().Get("result")]; ok {
 		d.Result = &res
 	} else if r.URL.Query().Get("result") == "proposed" {
-		d.Result = s.proposals.take()
+		d.Result = s.proposals.take(r.URL.Query().Get(noticeParam))
 	}
 	waiting, err := orders.InState(ctx, tx, orders.AwaitingApproval)
 	if err != nil {
@@ -291,6 +291,13 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 		if !now.Before(sendTime(o)) {
 			return "late", nil, nil
 		}
+		if why, err := s.oversold(ctx, tx, o); err != nil || why != "" {
+			if err != nil {
+				return "", nil, err
+			}
+			return "blocked", &orders.Change{To: orders.Blocked, Actor: orders.Risk,
+				Reason: "Refused when you approved it on the approval device " + device.String() + ": " + why}, nil
+		}
 		snap, err := s.snapshot(ctx, tx, o, now)
 		if err != nil {
 			return "", nil, err
@@ -309,6 +316,30 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 			Reason:  "You approved it on the approval device " + device.String() + ". The risk check passed again.",
 			Verdict: v.String()}, nil
 	})
+}
+
+// oversold says why an ordinary sell would take the strategy's sells for
+// its session past the shares its book holds, or "" when it would not. The
+// risk check measures each order alone; once an order can be placed by hand,
+// two sells of one stock can each pass it, so approval adds them up.
+func (s *Server) oversold(ctx context.Context, tx *sql.Tx, o orders.Order) (string, error) {
+	if o.Side != signals.SideSell || o.Protective() {
+		return "", nil
+	}
+	books, err := holdings.CurrentBooks(ctx, tx)
+	if err != nil && !errors.Is(err, holdings.ErrNone) {
+		return "", err
+	}
+	own, _ := books.Find(o.Strategy, o.Symbol)
+	selling, err := sellsUnder(ctx, tx, o.Strategy, o.Symbol, o.Date, o.ID)
+	if err != nil {
+		return "", err
+	}
+	if selling.Add(o.Quantity).Cmp(own.Quantity) <= 0 {
+		return "", nil
+	}
+	return fmt.Sprintf("%s holds %s shares of %s, and %s are already in approved sells for %s, so this sell of %s would sell more than it holds.",
+		o.Strategy, own.Quantity, o.Symbol, selling, o.Date.Format("Mon 2 Jan"), o.Quantity), nil
 }
 
 // decline declines a waiting order.

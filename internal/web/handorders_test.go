@@ -73,8 +73,10 @@ func (f *fixture) placeHand(strategy, addr, token string, fields ...string) *htt
 	for i := 0; i+1 < len(fields); i += 2 {
 		form.Set(fields[i], fields[i+1])
 	}
-	return f.do(req{method: http.MethodPost, path: strategiesPath + "/" + strategy + "/order", form: form, cookie: c,
+	w := f.do(req{method: http.MethodPost, path: strategiesPath + "/" + strategy + "/order", form: form, cookie: c,
 		headers: fromAddr(addr)})
+	f.next = w.Header().Get("Location")
+	return w
 }
 
 func (f *fixture) ordersFor(day string) []orders.Order {
@@ -98,7 +100,7 @@ func (f *fixture) phonePage(path string) string {
 
 func wantBack(t *testing.T, w *httptest.ResponseRecorder, page string) {
 	t.Helper()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != page+"?result=hand" {
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), page+"?result=hand&n=") {
 		t.Fatalf("status %d, Location %q; want 303 to %s?result=hand", w.Code, w.Header().Get("Location"), page)
 	}
 }
@@ -132,39 +134,78 @@ func TestAHandBuyByDollarsIsPlacedAndApproved(t *testing.T) {
 	if strings.Join(actors, " ") != "operator:proposed risk:awaiting_approval operator:approved" {
 		t.Errorf("history %q", actors)
 	}
-	wantIn(t, f.page(handPage+"?result=hand"), "Placed and approved: buy 9 AAPL for test-hold.", "at a limit of 10.10")
+	wantIn(t, f.page(f.next), "Placed and approved: buy 9 AAPL for test-hold.", "at a limit of 10.10")
 
 	wantBack(t, f.placeHand("test-hold", phoneAddr, "token-1", handSide, "buy", handSymbol, "AAPL", handAmount, "100"), handPage)
 	if n := len(f.ordersFor("2026-11-17")); n != 1 {
 		t.Errorf("%d orders after the form was sent twice, want 1", n)
 	}
-	wantIn(t, f.page(handPage+"?result=hand"), "That order was already placed.")
+	wantIn(t, f.page(f.next), "That order was already placed.")
 }
 
 // TestHandOrdersBySharesAddAndSell checks a share buy of a held stock is an
-// add, a part sell is a trim, a whole sell is a sell, and a sell of more
-// than the book holds is refused.
+// add, a part sell is a trim, a sell of more than the book holds is refused,
+// and selling all sells only what the session's sells do not already cover.
 func TestHandOrdersBySharesAddAndSell(t *testing.T) {
 	f := handFixture(t, true, nil)
 	wantIn(t, f.phonePage(handPage), "KO · 5 sh")
 	f.placeHand("test-hold", phoneAddr, "t-add", handSide, "buy", handSymbol, "KO", handShares, "2")
+	f.placeHand("test-hold", phoneAddr, "t-more", handSide, "sell", handSymbol, "KO", handShares, "6")
+	wantIn(t, f.page(f.next), "Not placed.", "test-hold holds 5 shares of KO, fewer than the 6 asked.")
 	f.placeHand("test-hold", phoneAddr, "t-trim", handSide, "sell", handSymbol, "KO", handShares, "2")
-	f.placeHand("test-hold", phoneAddr, "t-sell", handSide, "sell", handSymbol, "KO", handAll, "1")
+	f.placeHand("test-hold", phoneAddr, "t-over", handSide, "sell", handSymbol, "KO", handShares, "4")
+	wantIn(t, f.page(f.next), "2 are already in sells for Tue 17 Nov, so 3 are left to sell, fewer than the 4 asked.")
+	f.placeHand("test-hold", phoneAddr, "t-rest", handSide, "sell", handSymbol, "KO", handAll, "1")
+	f.placeHand("test-hold", phoneAddr, "t-again", handSide, "sell", handSymbol, "KO", handAll, "1")
+	wantIn(t, f.page(f.next), "test-hold&#39;s 5 shares of KO are already in sells for Tue 17 Nov.")
+	f.placeHand("test-hold", phoneAddr, "t-none", handSide, "sell", handSymbol, "AAPL", handAll, "1")
+	wantIn(t, f.page(f.next), "test-hold holds no AAPL to sell.")
 	var got []string
 	for _, o := range f.ordersFor("2026-11-17") {
 		got = append(got, string(o.Kind)+" "+o.Quantity.String()+" "+string(o.State))
 	}
-	want := "add 2 approved|trim 2 approved|sell 5 approved"
-	if strings.Join(got, "|") != want {
+	if want := "add 2 approved|trim 2 approved|sell 3 approved"; strings.Join(got, "|") != want {
 		t.Errorf("orders %q, want %q", got, want)
 	}
-	f.placeHand("test-hold", phoneAddr, "t-more", handSide, "sell", handSymbol, "KO", handShares, "6")
-	wantIn(t, f.page(handPage+"?result=hand"), "Not placed.", "test-hold holds 5 shares of KO, fewer than the 6 asked.")
-	f.placeHand("test-hold", phoneAddr, "t-none", handSide, "sell", handSymbol, "AAPL", handAll, "1")
-	wantIn(t, f.page(handPage+"?result=hand"), "test-hold holds no AAPL to sell.")
-	if n := len(f.ordersFor("2026-11-17")); n != 3 {
-		t.Errorf("%d orders, want the 3 placed", n)
+}
+
+// TestApprovingASellPastTheBookBlocksIt checks approval adds up the
+// strategy's sells: a rule's sell of all 5 shares, approved after a hand
+// sell of 2, would sell 7 of 5, so it is blocked.
+func TestApprovingASellPastTheBookBlocksIt(t *testing.T) {
+	f := handFixture(t, true, nil)
+	ctx := context.Background()
+	var rule orders.Order
+	if err := orders.Update(ctx, f.store, func(tx *sql.Tx) error {
+		o, _, err := orders.Create(ctx, tx, orders.New{Strategy: "test-hold", Symbol: "KO", Date: date(t, "2026-11-17"),
+			Kind: signals.KindSell, Quantity: money.MustParseQuantity("5"), Reason: "Made-up rule: KO fell below its line",
+			StrategyHash: strings.Repeat("a", 64)}, orders.Proposer, f.clock.Now())
+		if err != nil {
+			return err
+		}
+		rule, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.AwaitingApproval, Actor: orders.Risk,
+			At: f.clock.Now(), Reason: "The risk check passed."})
+		return err
+	}); err != nil {
+		t.Fatal(err)
 	}
+	f.placeHand("test-hold", phoneAddr, "t-hand", handSide, "sell", handSymbol, "KO", handShares, "2")
+	wantApprovals(t, f.act(approvePath, rule.ID, fromAddr(phoneAddr)), "blocked")
+	if o := f.order(rule.ID); o.State != orders.Blocked ||
+		!strings.Contains(f.lastEvent(rule.ID).Reason, "2 are already in approved sells for Tue 17 Nov, so this sell of 5 would sell more than it holds") {
+		t.Errorf("rule's sell %s: %q", o.State, f.lastEvent(rule.ID).Reason)
+	}
+}
+
+// TestAHandOrdersNoticeShowsOnlyOnItsOwnPage checks one action's outcome
+// never shows on another page.
+func TestAHandOrdersNoticeShowsOnlyOnItsOwnPage(t *testing.T) {
+	f := handFixture(t, false, nil)
+	f.placeHand("test-hold", phoneAddr, "t", handSide, "buy", handSymbol, "AAPL", handShares, "1")
+	if b := f.page(strategiesPath + "/example-trend?result=hand"); strings.Contains(b, "Placed and approved") {
+		t.Error("the outcome showed on another strategy's page")
+	}
+	wantIn(t, f.page(f.next), "Placed and approved: buy 1 AAPL for test-hold.")
 }
 
 // TestHandOrdersThatCannotBePlaced checks the refusals that record nothing.
@@ -182,7 +223,7 @@ func TestHandOrdersThatCannotBePlaced(t *testing.T) {
 		{[]string{handSide, "hold", handSymbol, "AAPL"}, "Choose to buy or to sell."},
 	} {
 		wantBack(t, f.placeHand("test-hold", phoneAddr, "t", c.fields...), handPage)
-		wantIn(t, f.page(handPage+"?result=hand"), c.want, "Nothing was recorded.")
+		wantIn(t, f.page(f.next), c.want, "Nothing was recorded.")
 	}
 	wantBack(t, f.placeHand("example-gone", phoneAddr, "t", handSide, "buy", handSymbol, "AAPL", handAmount, "50"),
 		strategiesPath+"/example-gone")
@@ -197,7 +238,7 @@ func TestAScheduledStrategyTakesNoHandOrder(t *testing.T) {
 		t.Error("the card shows for a strategy with its own runs")
 	}
 	f.placeHand("test-coin", phoneAddr, "t", handSide, "buy", handSymbol, "AAPL", handAmount, "50")
-	wantIn(t, f.page(strategiesPath+"/test-coin?result=hand"), "test-coin trades at its own runs")
+	wantIn(t, f.page(f.next), "test-coin trades at its own runs")
 }
 
 func TestARiskRefusalBlocksTheHandOrder(t *testing.T) {
@@ -208,7 +249,7 @@ func TestARiskRefusalBlocksTheHandOrder(t *testing.T) {
 	if len(list) != 1 || list[0].State != orders.Blocked {
 		t.Fatalf("orders %+v, want one blocked", list)
 	}
-	wantIn(t, f.page(handPage+"?result=hand"), "Not placed: the risk check refused it.", "recorded as blocked")
+	wantIn(t, f.page(f.next), "Not placed: the risk check refused it.", "recorded as blocked")
 }
 
 // TestTheDailyCapCountsHandOrders checks, with the real risk check, that
@@ -225,7 +266,7 @@ func TestTheDailyCapCountsHandOrders(t *testing.T) {
 	if strings.Join(got, "|") != "AAPL approved|KO approved|MSFT approved|AAPL blocked" {
 		t.Fatalf("orders %q, want the fourth blocked", got)
 	}
-	body := f.page(handPage + "?result=hand")
+	body := f.page(f.next)
 	wantIn(t, body, "Not placed: the risk check refused it.", "3 orders were already sent or approved today; the limit is 3 a day.")
 }
 

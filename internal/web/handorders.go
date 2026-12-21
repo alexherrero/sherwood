@@ -161,8 +161,8 @@ func (s *Server) placeHand(w http.ResponseWriter, r *http.Request) {
 		n = notice{Class: "notice--warning", Title: "Not placed.",
 			Body: "Sherwood could not record the order, so nothing was changed. Try again."}
 	}
-	s.hands.set(n)
-	http.Redirect(w, r, strategiesPath+"/"+url.PathEscape(rq.strategy)+"?result=hand", http.StatusSeeOther)
+	id := s.hands.set(n)
+	http.Redirect(w, r, strategiesPath+"/"+url.PathEscape(rq.strategy)+"?result=hand&"+noticeParam+"="+id, http.StatusSeeOther)
 }
 
 // hand works out, checks and records one hand order, and words what
@@ -272,7 +272,16 @@ func (s *Server) handOrder(ctx context.Context, tx *sql.Tx, rq handRequest, sess
 		if own.Quantity.IsZero() {
 			return orders.New{}, refused("%s holds no %s to sell.", rq.strategy, rq.symbol)
 		}
-		q := own.Quantity
+		selling, err := sellsUnder(ctx, tx, rq.strategy, rq.symbol, session, 0)
+		if err != nil {
+			return orders.New{}, err
+		}
+		free, err := own.Quantity.Sub(selling)
+		if err != nil || free.IsZero() {
+			return orders.New{}, refused("%s's %s shares of %s are already in sells for %s.", rq.strategy, own.Quantity,
+				rq.symbol, session.Format("Mon 2 Jan"))
+		}
+		q := free
 		if !rq.all {
 			if q, err = money.ParseQuantity(rq.shares); err != nil || q.IsZero() {
 				return orders.New{}, refused("Give the shares to sell, or choose to sell them all.")
@@ -280,13 +289,22 @@ func (s *Server) handOrder(ctx context.Context, tx *sql.Tx, rq handRequest, sess
 			if err := policy.Check(q); err != nil {
 				return orders.New{}, refused("%s shares: %s.", q, err.Error())
 			}
-			if q.Cmp(own.Quantity) > 0 {
-				return orders.New{}, refused("%s holds %s shares of %s, fewer than the %s asked.", rq.strategy, own.Quantity, rq.symbol, q)
+			if q.Cmp(free) > 0 {
+				if selling.IsZero() {
+					return orders.New{}, refused("%s holds %s shares of %s, fewer than the %s asked.", rq.strategy, own.Quantity, rq.symbol, q)
+				}
+				return orders.New{}, refused("%s holds %s shares of %s and %s are already in sells for %s, so %s are left to sell, fewer than the %s asked.",
+					rq.strategy, own.Quantity, rq.symbol, selling, session.Format("Mon 2 Jan"), free, q)
 			}
 		}
 		n.Kind, n.Quantity = signals.KindSell, q
 		n.Reason = fmt.Sprintf("%s: sells all %s shares at the open", placed, q)
-		if !q.Equal(own.Quantity) {
+		switch {
+		case q.Equal(own.Quantity):
+		case q.Equal(free):
+			n.Reason = fmt.Sprintf("%s: sells the last %s of %s shares at the open; sells for %s already cover the rest",
+				placed, q, own.Quantity, session.Format("Mon 2 Jan"))
+		default:
 			n.Kind = signals.KindTrim
 			n.Reason = fmt.Sprintf("%s: sells %s of %s shares at the open", placed, q, own.Quantity)
 		}
@@ -347,4 +365,39 @@ func (s *Server) handOrder(ctx context.Context, tx *sql.Tx, rq handRequest, sess
 	n.Reason = fmt.Sprintf("%s: buys %s; limit %s is the latest checked close of %s plus %s", placed, sized, limit,
 		closePrice, margin.Mul(decimal.NewFromInt(100)).String()+"%")
 	return n, nil
+}
+
+// sellsUnder is the shares of symbol that the strategy's ordinary sells for
+// the session already cover: those approved, sent, or in an unclear state, less what a partly filled one has already filled
+// (the book no longer holds those). Protective stops are left out: they
+// rest over the whole holding and are resized when it changes. except
+// leaves one order out.
+func sellsUnder(ctx context.Context, tx *sql.Tx, strategy, symbol string, session time.Time, except int64) (money.Quantity, error) {
+	list, err := orders.ForDate(ctx, tx, session)
+	if err != nil {
+		return money.Quantity{}, err
+	}
+	var total money.Quantity
+	for _, o := range list {
+		if o.ID == except || o.Strategy != strategy || o.Symbol != symbol || o.Side != signals.SideSell || o.Protective() {
+			continue
+		}
+		switch o.State {
+		case orders.Approved, orders.Submitted, orders.Accepted, orders.Unknown:
+			total = total.Add(o.Quantity)
+		case orders.PartiallyFilled:
+			left := o.Quantity
+			fills, err := orders.Fills(ctx, tx, o.ID)
+			if err != nil {
+				return money.Quantity{}, err
+			}
+			for _, f := range fills {
+				if left, err = left.Sub(f.Quantity); err != nil {
+					return money.Quantity{}, err
+				}
+			}
+			total = total.Add(left)
+		}
+	}
+	return total, nil
 }

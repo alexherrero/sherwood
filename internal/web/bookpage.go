@@ -147,7 +147,7 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		return d, nil
 	}
 	if r.URL.Query().Get("result") == "hand" {
-		d.Result = s.hands.take()
+		d.Result = s.hands.take(r.URL.Query().Get(noticeParam))
 	}
 	if s.fromApprovalDevice(r) {
 		if d.Hand, err = s.handCard(name, b.Holdings(name), s.clock.Now()); err != nil {

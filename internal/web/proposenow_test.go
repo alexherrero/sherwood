@@ -99,7 +99,9 @@ func (f *fixture) allOrders() []orders.Order {
 func (f *fixture) proposeNow(addr string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	c, token := f.session()
-	return f.postSwitch(proposePath, token, c, fromAddr(addr))
+	w := f.postSwitch(proposePath, token, c, fromAddr(addr))
+	f.next = w.Header().Get("Location")
+	return w
 }
 
 // TestProposeNowProposesTheLatestSignalsBuys checks Propose now turns the
@@ -111,7 +113,7 @@ func TestProposeNowProposesTheLatestSignalsBuys(t *testing.T) {
 	f.runRules()
 	wantIn(t, f.page(approvalsPath), "Propose now", "the signals recorded for Mon 16 Nov into orders for Tue 17 Nov")
 
-	if w := f.proposeNow(phoneAddr); w.Code != http.StatusSeeOther || w.Header().Get("Location") != approvalsPath+"?result=proposed" {
+	if w := f.proposeNow(phoneAddr); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), approvalsPath+"?result=proposed&n=") {
 		t.Fatalf("status %d, Location %q", w.Code, w.Header().Get("Location"))
 	}
 	list := f.allOrders()
@@ -123,11 +125,11 @@ func TestProposeNowProposesTheLatestSignalsBuys(t *testing.T) {
 			t.Errorf("order %+v, want a test-hold buy waiting for approval", o)
 		}
 	}
-	body := f.page(approvalsPath + "?result=proposed")
+	body := f.page(f.next)
 	wantIn(t, body, "Proposed 2 orders for the session of Tue 17 Nov.", "2 waiting for your approval",
 		"Approve them below before 9:35 am ET on Tue 17 Nov.")
 	// The outcome is shown once.
-	if b := f.page(approvalsPath + "?result=proposed"); strings.Contains(b, "Proposed 2 orders") {
+	if b := f.page(f.next); strings.Contains(b, "Proposed 2 orders") {
 		t.Error("the outcome was shown twice")
 	}
 
@@ -135,7 +137,7 @@ func TestProposeNowProposesTheLatestSignalsBuys(t *testing.T) {
 	if n := len(f.allOrders()); n != 2 {
 		t.Errorf("%d orders after a second press, want 2", n)
 	}
-	wantIn(t, f.page(approvalsPath+"?result=proposed"), "Those orders were already proposed.", "2 already proposed earlier")
+	wantIn(t, f.page(f.next), "Those orders were already proposed.", "2 already proposed earlier")
 }
 
 // TestProposeNowProposesNothingForASessionThatHasOpened checks the guard
@@ -149,7 +151,7 @@ func TestProposeNowProposesNothingForASessionThatHasOpened(t *testing.T) {
 	if n := len(f.allOrders()); n != 0 {
 		t.Errorf("%d orders, want none", n)
 	}
-	wantIn(t, f.page(approvalsPath+"?result=proposed"), "No orders were made.", "has already opened")
+	wantIn(t, f.page(f.next), "No orders were made.", "has already opened")
 }
 
 func TestProposeNowWithNoSignals(t *testing.T) {
@@ -158,7 +160,7 @@ func TestProposeNowWithNoSignals(t *testing.T) {
 		t.Error("the card shows with no signals recorded")
 	}
 	f.proposeNow(phoneAddr)
-	wantIn(t, f.page(approvalsPath+"?result=proposed"), "Nothing to propose.")
+	wantIn(t, f.page(f.next), "Nothing to propose.")
 }
 
 func TestProposeNowNeedsAnApprovalDevice(t *testing.T) {

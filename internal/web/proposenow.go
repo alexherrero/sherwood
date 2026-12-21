@@ -31,27 +31,52 @@ type proposeNow struct {
 	SignalDate, Session string
 }
 
-// lastNotice is an action's outcome, shown once on the page it
-// redirects to.
+// lastNotice holds actions' outcomes until the page each one redirects to
+// shows it, once. Each outcome has its own random id, carried in the
+// redirect, so one action's outcome never shows on another's page.
 type lastNotice struct {
-	mu   sync.Mutex
-	last *notice
+	mu    sync.Mutex
+	byID  map[string]notice
+	order []string
 }
 
-func (p *lastNotice) set(n notice) {
+// maxNotices is how many outcomes are kept waiting to be shown.
+const maxNotices = 32
+
+// set keeps n and returns its id, dropping the oldest outcome when full.
+func (p *lastNotice) set(n notice) string {
+	id, err := handTokenOf()
+	if err != nil {
+		return ""
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.last = &n
+	if p.byID == nil {
+		p.byID = map[string]notice{}
+	}
+	p.byID[id] = n
+	p.order = append(p.order, id)
+	if len(p.order) > maxNotices {
+		delete(p.byID, p.order[0])
+		p.order = p.order[1:]
+	}
+	return id
 }
 
-// take returns the last outcome and forgets it.
-func (p *lastNotice) take() *notice {
+// take returns the outcome with id and forgets it, or nil.
+func (p *lastNotice) take(id string) *notice {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	n := p.last
-	p.last = nil
-	return n
+	n, ok := p.byID[id]
+	if !ok {
+		return nil
+	}
+	delete(p.byID, id)
+	return &n
 }
+
+// noticeParam carries an outcome's id in a redirect.
+const noticeParam = "n"
 
 // newProposer builds the proposer Propose now runs. Nothing is notified:
 // you are on the phone that asked.
@@ -117,8 +142,8 @@ func (s *Server) propose(w http.ResponseWriter, r *http.Request) {
 		n = notice{Class: "notice--warning", Title: "Nothing was proposed.",
 			Body: "Sherwood could not make the orders: " + err.Error()}
 	}
-	s.proposals.set(n)
-	backToApprovals(w, r, "proposed")
+	id := s.proposals.set(n)
+	http.Redirect(w, r, approvalsPath+"?result=proposed&"+noticeParam+"="+id, http.StatusSeeOther)
 }
 
 // proposeOnce proposes from the latest recorded signals and words the
