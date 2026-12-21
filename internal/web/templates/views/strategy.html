@@ -10,6 +10,12 @@
 <p>Its buys are refused until you resume it; its stops keep working. <a href="/settings#strategies">Resume it in Settings</a></p>
 </section>
 {{- end}}
+{{with .Result -}}
+<section class="notice {{.Class}}" role="status" aria-label="Order result">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
+{{- end}}
 <section class="card stock-price" aria-labelledby="book-value">
 <div class="summary-top">
 <p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Cash and shares at the latest checked closes</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
@@ -65,6 +71,49 @@
 <p class="card-body">No stocks held.</p>
 {{- end}}
 </section>
+{{with .Hand -}}
+<section class="card" aria-labelledby="hand-order">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="hand-order">Place an order by hand</h2>
+</div>
+<div class="card-body">
+<p class="field-hint">An order placed now is for {{.Session}}. {{.GoesOut}}. It is paid from or sold out of {{$.Data.Name}}'s book, passes the risk check now and again just before it goes, and counts toward the day's order limit. Placing it approves it.</p>
+</div>
+<form class="card-body stack" method="post" action="{{$.Data.Href}}/order">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="hand" value="{{.Token}}">
+<input type="hidden" name="side" value="buy">
+<h3 class="field-label">Buy</h3>
+<label class="field-label" for="hand-buy-symbol">Stock symbol</label>
+<input class="field-input" id="hand-buy-symbol" name="symbol" autocapitalize="characters" autocomplete="off" required>
+<label class="field-label" for="hand-buy-amount">Dollars to spend</label>
+<input class="field-input" id="hand-buy-amount" name="amount" inputmode="decimal" placeholder="250.00">
+<label class="field-label" for="hand-buy-shares">Or shares</label>
+<input class="field-input" id="hand-buy-shares" name="shares" inputmode="decimal">
+<p class="field-hint">A day limit buy, the limit a small margin above the latest checked close. Dollars buy as many shares as they cover at the limit.</p>
+<div class="button-row"><button type="submit" class="button button--primary">Place buy</button></div>
+</form>
+{{if .Held -}}
+<form class="card-body stack" method="post" action="{{$.Data.Href}}/order">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="hand" value="{{.Token}}">
+<input type="hidden" name="side" value="sell">
+<h3 class="field-label">Sell</h3>
+<label class="field-label" for="hand-sell-symbol">Holding</label>
+<select class="field-input" id="hand-sell-symbol" name="symbol" required>
+{{- range .Held}}
+<option value="{{.Symbol}}">{{.Symbol}} · {{.Shares}} sh</option>
+{{- end}}
+</select>
+<label class="field-label" for="hand-sell-shares">Shares</label>
+<input class="field-input" id="hand-sell-shares" name="shares" inputmode="decimal">
+<label class="field-label" for="hand-sell-all"><input type="checkbox" id="hand-sell-all" name="all" value="1"> Sell them all</label>
+<p class="field-hint">Sold at the open.</p>
+<div class="button-row"><button type="submit" class="button button--destructive">Place sell</button></div>
+</form>
+{{- end}}
+</section>
+{{- end}}
 {{if .Limits -}}
 <section class="card" aria-labelledby="limits">
 <div class="card-head">

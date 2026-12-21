@@ -648,3 +648,30 @@ func TestSchemaRefusesUnrecordedChanges(t *testing.T) {
 		t.Errorf("verdict update: %v", err)
 	}
 }
+
+// TestAHandOrdersKeyIsItsOwn checks a hand order's key differs from the
+// rule's order for the same stock and day and from another form's, and that
+// a hand order cannot go out at a strategy's run.
+func TestAHandOrdersKeyIsItsOwn(t *testing.T) {
+	rule := newOrder(signals.KindBuy, 1)
+	hand := rule
+	hand.Hand = "form-1"
+	other := rule
+	other.Hand = "form-2"
+	if rule.Key() == hand.Key() || hand.Key() == other.Key() {
+		t.Errorf("keys rule %s, hand %s, other hand %s; want three", rule.Key(), hand.Key(), other.Key())
+	}
+	if hand.Key() != HandKey(rule.Strategy, rule.Symbol, rule.Kind, rule.Date, "form-1") {
+		t.Error("Key is not HandKey for a hand order")
+	}
+	s := openStore(t)
+	create(t, s, rule)
+	if o := create(t, s, hand); o.Key != hand.Key() {
+		t.Errorf("hand order key %s, want %s", o.Key, hand.Key())
+	}
+	run := t0
+	hand.SendAt, hand.Run = &run, &run
+	if err := hand.check(); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a hand order sent at a run: err = %v, want ErrInvalid", err)
+	}
+}

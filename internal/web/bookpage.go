@@ -36,6 +36,11 @@ type bookPage struct {
 	Orders   []bookOrder
 	// FilterHref is Portfolio narrowed to this book.
 	FilterHref string
+	// Hand is the hand order card, shown on an approval device for a
+	// strategy that takes hand orders; nil otherwise.
+	Hand *handForm
+	// Result is the last hand order's outcome, shown once.
+	Result *notice
 }
 
 // PageTitle names the page after the strategy.
@@ -140,6 +145,14 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 	}
 	if d.Unassigned {
 		return d, nil
+	}
+	if r.URL.Query().Get("result") == "hand" {
+		d.Result = s.hands.take()
+	}
+	if s.fromApprovalDevice(r) {
+		if d.Hand, err = s.handCard(name, b.Holdings(name), s.clock.Now()); err != nil {
+			return nil, err
+		}
 	}
 	recent, err := orders.RecentFor(ctx, tx, name, recentOrders)
 	if err != nil {

@@ -31,21 +31,21 @@ type proposeNow struct {
 	SignalDate, Session string
 }
 
-// proposed is the last Propose now's outcome, shown once on the page it
+// lastNotice is an action's outcome, shown once on the page it
 // redirects to.
-type proposed struct {
+type lastNotice struct {
 	mu   sync.Mutex
 	last *notice
 }
 
-func (p *proposed) set(n notice) {
+func (p *lastNotice) set(n notice) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.last = &n
 }
 
 // take returns the last outcome and forgets it.
-func (p *proposed) take() *notice {
+func (p *lastNotice) take() *notice {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	n := p.last

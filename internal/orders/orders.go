@@ -2,7 +2,10 @@ package orders
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -140,14 +143,36 @@ type New struct {
 	// Run is the run that made a scheduled order; its key carries it (see
 	// signals.RunKey). It is set exactly when SendAt is.
 	Run *time.Time
+	// Hand is set for an order you placed by hand: the one-time token of the
+	// form you placed it from. Its key is a hand key (HandKey), so posting
+	// the form twice finds the first order, and a hand order never takes the
+	// key of a rule's order for the same stock and day.
+	Hand string
 }
 
-// Key is the order's idempotency key: its signal's key.
+// Key is the order's idempotency key: its signal's key, or for an order
+// placed by hand its hand key.
 func (n New) Key() string {
+	if n.Hand != "" {
+		return HandKey(n.Strategy, n.Symbol, n.Kind, n.Date, n.Hand)
+	}
 	if n.Run != nil {
 		return signals.RunKey(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date, *n.Run)
 	}
 	return signals.Key(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date)
+}
+
+// HandKey is the key of an order placed by hand: a SHA-256 over "hand", the
+// strategy, stock, side, kind and trading date, and the form's one-time
+// token.
+func HandKey(strategy, symbol string, kind signals.Kind, date time.Time, token string) string {
+	b, err := json.Marshal([]string{"hand", strategy, symbol, string(kind.Side()), string(kind),
+		clock.DateOf(date).Format(clock.DateLayout), token})
+	if err != nil {
+		panic("orders: encoding a key: " + err.Error()) // a slice of strings always encodes
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }
 
 // Type is how the order is sent: TypeFor its kind, except that a trim or
@@ -194,6 +219,12 @@ func (n New) check() error {
 		return fmt.Errorf("%w: no reason", ErrInvalid)
 	case !hashText.MatchString(n.StrategyHash):
 		return fmt.Errorf("%w: strategy hash %q is not hex SHA-256", ErrInvalid, n.StrategyHash)
+	}
+	if len(n.Hand) > 200 {
+		return fmt.Errorf("%w: a hand order's token is too long", ErrInvalid)
+	}
+	if n.Hand != "" && n.SendAt != nil {
+		return fmt.Errorf("%w: an order placed by hand goes out at the 09:35 send", ErrInvalid)
 	}
 	if (n.SendAt == nil) != (n.Run == nil) {
 		return fmt.Errorf("%w: a scheduled order needs both the run that made it and the run it goes out at", ErrInvalid)
