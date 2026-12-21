@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +26,18 @@ import (
 // when value is "".
 func (f *fixture) bookValue(strategy, date, value, peak, skipped string) {
 	f.t.Helper()
+	f.bookValueRun("after-close", strategy, date, value, peak, skipped)
+}
+
+// bookValueRun is bookValue for the named run.
+func (f *fixture) bookValueRun(run, strategy, date, value, peak, skipped string) {
+	f.t.Helper()
 	var cash, held, v, pk any
 	if skipped == "" {
 		cash, held, v, pk = value, "0.00", value, peak
 	}
 	if _, err := f.store.Writer().Exec(`INSERT INTO book_values (strategy, trading_date, run, at, cash, holdings_value, value, peak, skipped)
-		VALUES (?, ?, 'after-close', ?, ?, ?, ?, ?, ?)`, strategy, date, store.FormatTime(f.clock.Now()), cash, held, v, pk, skipped); err != nil {
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, strategy, date, run, store.FormatTime(f.clock.Now()), cash, held, v, pk, skipped); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -343,4 +353,66 @@ func TestMyStocksFiltersByStrategy(t *testing.T) {
 	unknown := f.page("/portfolio?book=%3Cb%3Enope")
 	wantIn(t, unknown, "No strategy named &lt;b&gt;nope.", "Showing the whole portfolio instead.",
 		`<a href="/portfolio" aria-current="true">All</a>`, "10 sh")
+}
+
+// A later run on the same date decides that date: valued then skipped is
+// not known, skipped then valued is.
+func TestTheAccountLineFollowsTheNewestRunOfADate(t *testing.T) {
+	d := func(s string) time.Time { return date(t, s) }
+	m := money.MustParseMoney
+	rows := []strategyRow{
+		{Name: "a", series: []point{{d("2026-11-13"), m("100.00")}, {d("2026-11-16"), m("110.00")}}, skips: []time.Time{d("2026-11-16")}},
+		{Name: "b", series: []point{{d("2026-11-13"), m("100.00")}, {d("2026-11-16"), m("100.00")}}},
+	}
+	if got := totalSeries(rows); len(got) != 1 {
+		t.Errorf("a's newest 16 Nov record is skipped, so 16 Nov has no total; got %d totals", len(got))
+	}
+
+	f, _ := newTradingFixture(t)
+	f.bookValue("example-trend", "2026-11-13", "100.00", "100.00", "")
+	f.bookValue("example-trend", "2026-11-16", "", "", "no checked close for KO")
+	f.bookValueRun("after-close-retry-1", "example-trend", "2026-11-16", "110.00", "110.00", "")
+	f.bookValue("example-pullback", "2026-11-13", "100.00", "100.00", "")
+	f.bookValue("example-pullback", "2026-11-16", "100.00", "100.00", "")
+	f.bookValueRun("after-close-retry-1", "example-pullback", "2026-11-16", "", "", "no checked close for KO")
+	tx, err := f.store.Reader().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	got, _, err := f.srv.strategyRows(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range got {
+		want := 0
+		if row.Name == "example-pullback" {
+			want = 1
+		}
+		if len(row.skips) != want {
+			t.Errorf("%s skips %v, want %d", row.Name, row.skips, want)
+		}
+	}
+}
+
+// A strategy name with a slash or a space still links to its own page.
+func TestAStrategysLinksEscapeItsName(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "strategy.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf, err := config.ParseStrategy(bytes.ReplaceAll(b, []byte("example-pullback"), []byte("50/50 pullback")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, cfg *Config) { cfg.Strategy = sf })
+	for _, page := range []string{"/settings", "/"} {
+		m := regexp.MustCompile(`href="(/strategies/50[^"]*)"`).FindStringSubmatch(f.page(page))
+		if m == nil {
+			t.Fatalf("%s: no link to the strategy page", page)
+		}
+		if w := f.do(req{method: http.MethodGet, path: m[1]}); w.Code != http.StatusOK {
+			t.Errorf("%s links to %q, which answers %d", page, m[1], w.Code)
+		}
+	}
 }

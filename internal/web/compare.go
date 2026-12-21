@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -139,7 +140,7 @@ type strategyRow struct {
 	WinRate, WinOf string
 
 	// series is the book's valued records, one per date, and skips the
-	// dates of the records that were skipped.
+	// dates whose newest record was skipped.
 	series []point
 	skips  []time.Time
 }
@@ -249,7 +250,7 @@ func totalSeries(rows []strategyRow) []point {
 				last = &row.series[i]
 			}
 			for _, sk := range row.skips {
-				if !sk.After(d) && (last == nil || sk.After(last.date)) {
+				if !sk.After(d) && (last == nil || !sk.Before(last.date)) {
 					known = false
 				}
 			}
@@ -307,7 +308,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 	var end time.Time
 	rows := make([]strategyRow, len(names))
 	for i, name := range names {
-		row := strategyRow{Name: name, Href: strategiesPath + "/" + name, Holdings: len(held.Holdings(name)),
+		row := strategyRow{Name: name, Href: strategiesPath + "/" + url.PathEscape(name), Holdings: len(held.Holdings(name)),
 			Trades: trades[name], Crypto: crypto[name]}
 		row.WinRate, row.WinOf = winWords(wins[name], sells[name])
 		if hasBooks {
@@ -329,8 +330,15 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 				end = v.Date
 			}
 			if v.Skipped != "" {
-				row.skips = append(row.skips, v.Date)
+				if n := len(row.skips); n == 0 || !row.skips[n-1].Equal(v.Date) {
+					row.skips = append(row.skips, v.Date)
+				}
 				continue
+			}
+			// A later run valuing the book again on the same date answers
+			// that date's skip.
+			if n := len(row.skips); n > 0 && row.skips[n-1].Equal(v.Date) {
+				row.skips = row.skips[:n-1]
 			}
 			if n := len(row.series); n > 0 && row.series[n-1].date.Equal(v.Date) {
 				row.series[n-1].value = v.Value

@@ -105,7 +105,7 @@
 </div>
 <ul class="rows">
 {{- range .Strategies}}
-<li><a class="row row-link" href="/strategies/{{.Name}}"><span class="row-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}<span class="row-meta">Capital {{.Capital}}{{if .Waiting}}. {{.Waiting}}{{else if .Given}}; given {{.Given}} so far, and sherwood fund-books on the NAS moves the difference{{end}}.</span>{{if .Paused}}<span class="row-meta">Paused {{.PausedAt}}. {{.Paused}}</span>{{end}}</span><span class="row-value">Limits<span aria-hidden="true"> ›</span></span></a></li>
+<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}<span class="row-meta">Capital {{.Capital}}{{if .Waiting}}. {{.Waiting}}{{else if .Given}}; given {{.Given}} so far, and sherwood fund-books on the NAS moves the difference{{end}}.</span>{{if .Paused}}<span class="row-meta">Paused {{.PausedAt}}. {{.Paused}}</span>{{end}}</span><span class="row-value">Limits<span aria-hidden="true"> ›</span></span></a></li>
 {{- end}}
 </ul>
 </section>

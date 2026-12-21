@@ -52,6 +52,8 @@ var strategyResults = map[string]pushResult{
 // strategyView is one strategy's limits and pause.
 type strategyView struct {
 	Name string
+	// Href is the strategy's page.
+	Href string
 	// Capital is the strategy's capital in the strategy file; Given is the
 	// capital it has been given, when that differs. Waiting says why a
 	// strategy never given its capital is still waiting, or is "".
@@ -105,7 +107,7 @@ func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx) ([]strategyView
 	out := make([]strategyView, 0, len(s.strategy.Strategies))
 	for _, def := range s.strategy.Strategies {
 		a := applied[def.Name]
-		v := strategyView{Name: def.Name, Capital: cents(def.Capital)}
+		v := strategyView{Name: def.Name, Href: strategiesPath + "/" + url.PathEscape(def.Name), Capital: cents(def.Capital)}
 		switch g := given[def.Name]; {
 		case !g.Funded:
 			v.Waiting = fmt.Sprintf("The unassigned book has %s of cash, short of it, so the strategy makes no buys. "+
