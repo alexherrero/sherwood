@@ -66,6 +66,8 @@ type approvalsData struct {
 	// Result is the outcome of the last action, if any.
 	Result *notice
 	Cards  []approvalCard
+	// Propose is the Propose now card, or nil when no signals are recorded.
+	Propose *proposeNow
 }
 
 // approvalCard is one order waiting for approval. Every figure is text
@@ -134,6 +136,7 @@ func actionOf(k signals.Kind) (string, string) {
 func (s *Server) mountApprovals() {
 	s.HandleChange(approvePath, http.HandlerFunc(s.approve), ApprovalDevicesOnly)
 	s.HandleChange(declinePath, http.HandlerFunc(s.decline), ApprovalDevicesOnly)
+	s.HandleChange(proposePath, http.HandlerFunc(s.propose), ApprovalDevicesOnly)
 }
 
 // loadApprovals reads every order waiting for approval and runs the risk
@@ -149,12 +152,17 @@ func loadApprovals(s *Server, r *http.Request) (any, error) {
 	d := approvalsData{}
 	if res, ok := approvalResults[r.URL.Query().Get("result")]; ok {
 		d.Result = &res
+	} else if r.URL.Query().Get("result") == "proposed" {
+		d.Result = s.proposals.take()
 	}
 	waiting, err := orders.InState(ctx, tx, orders.AwaitingApproval)
 	if err != nil {
 		return nil, err
 	}
 	now := s.clock.Now()
+	if d.Propose, err = s.proposeCard(ctx, tx, now); err != nil {
+		return nil, err
+	}
 	for _, o := range waiting {
 		c, err := s.card(ctx, tx, o, now)
 		if err != nil {
