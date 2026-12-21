@@ -135,6 +135,10 @@ type Server struct {
 	liveTrading   bool
 	schedule      NextRunner
 	feedToken     secret.Secret
+	// proposals holds the last Propose now's outcome.
+	proposals lastNotice
+	// hands holds the last hand order's outcome.
+	hands lastNotice
 	// machine holds the mux patterns registered with HandleMachine.
 	machine map[string]bool
 	mux     *http.ServeMux
@@ -203,6 +207,7 @@ func New(cfg Config) (*Server, error) {
 	s.mountPush()
 	s.mountStopSwitch()
 	s.mountApprovals()
+	s.mountHand()
 	s.mountLimits()
 	s.mountStrategies()
 	s.mountLive()

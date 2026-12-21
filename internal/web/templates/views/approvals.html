@@ -99,5 +99,23 @@
 <p class="empty-body">Buys and ordinary sells the rules propose after the close show here, with the rule's reason and the risk check's verdict.</p>
 </section>
 {{- end}}
+{{with .Propose -}}
+<section class="card" aria-labelledby="propose-now">
+<div class="card-head">
+<h2 class="card-title" id="propose-now">Propose now</h2>
+</div>
+<div class="card-body">
+<p>Turn the signals recorded for {{.SignalDate}} into orders for {{.Session}}, as the after-close run does. Use it when that run made no orders, such as for a strategy added after it ran.</p>
+<p class="field-hint">It does not run the rules again. Each order passes the risk check and waits here for your approval. Orders already proposed are left as they are, and nothing is proposed for a session that has already opened.</p>
+</div>
+<div class="card-foot button-row">
+<form method="post" action="/approvals/propose">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<button type="submit" class="button button--primary">Propose now</button>
+</form>
+</div>
+<p class="card-foot field-hint">Only an approval device can propose.</p>
+</section>
+{{- end}}
 {{- end}}
 {{- end}}
