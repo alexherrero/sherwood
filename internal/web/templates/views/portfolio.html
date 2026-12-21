@@ -1,7 +1,7 @@
 {{define "content" -}}
 {{with .Data -}}
 <header class="page-head">
-<h1>Portfolio</h1>
+<h1>Holdings</h1>
 </header>
 {{if .Imported -}}
 {{if .OverLimit -}}
@@ -22,12 +22,10 @@
 <p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
 {{- end}}
 <p class="field-hint">Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
-<p class="card-foot"><a href="/strategies">Compare strategies<span aria-hidden="true"> ›</span></a></p>
 </section>
 {{- else if .HasCash -}}
 <section class="card portfolio-summary" aria-label="Summary">
 <p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
-<p class="card-foot"><a href="/strategies">Compare strategies<span aria-hidden="true"> ›</span></a></p>
 </section>
 {{- end}}
 <nav class="segments" aria-label="Show">
@@ -48,13 +46,13 @@
 {{if not .HasUpload -}}
 <section class="notice" aria-label="Research feed">
 <p class="notice-title"><strong>No research feed has arrived yet.</strong></p>
-<p>The research job on the Mac uploads one each night. Until then, Portfolio and Approvals show the rules' own reasons. Trading does not use the feed, so nothing else changes.</p>
+<p>The research job on the Mac uploads one each night. Until then, Holdings and Approvals show the rules' own reasons. Trading does not use the feed, so nothing else changes.</p>
 </section>
 {{- else -}}
 {{if .Stale -}}
 <section class="notice" aria-label="Research feed">
 <p class="notice-title"><strong>The research feed is out of date.</strong></p>
-<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Portfolio and Approvals show the rules' own reasons until a new one arrives. Trading does not use the feed, so nothing else changes.</p>
+<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Holdings and Approvals show the rules' own reasons until a new one arrives. Trading does not use the feed, so nothing else changes.</p>
 </section>
 {{- end}}
 <p class="field-hint">The latest feed arrived {{.Arrived}}. {{.Accepted}} {{if eq .Accepted 1}}item was{{else}}items were{{end}} kept{{if .Dropped}} and {{.Dropped}} dropped{{end}}. An AI wrote these from public web pages. It can be wrong, so check the sources. Nothing here can place or approve an order.</p>

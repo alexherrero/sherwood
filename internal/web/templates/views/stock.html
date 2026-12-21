@@ -1,7 +1,7 @@
 {{define "content" -}}
 {{with .Data -}}
 <header class="page-head stock-head">
-<a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Portfolio</a>
+<a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Holdings</a>
 <h1>{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}</h1>
 </header>
 {{if not .HasPrice -}}
@@ -57,7 +57,7 @@
 {{with .Position.Books -}}
 <ul class="rows" aria-label="By strategy">
 {{- range .}}
-<li class="row"><span class="row-label">{{.Name}}<span class="row-meta">{{.Shares}} sh at {{.AverageCost}}{{if .Priced}} · {{.Value}}{{end}}</span></span>{{if .Priced}}<span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span>{{end}}</li>
+<li class="row"><span class="row-label">{{.Name}}<span class="row-meta">{{.Shares}} sh at {{.AverageCost}}{{if .Priced}} · {{.Value}}{{end}}</span>{{if .Buy}}<span class="row-actions"><a href="{{.Buy}}">Buy more<span class="visually-hidden"> for {{.Name}}</span></a> <a href="{{.Sell}}">Sell<span class="visually-hidden"> from {{.Name}}</span></a></span>{{end}}</span>{{if .Priced}}<span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span>{{end}}</li>
 {{- end}}
 </ul>
 {{- end}}

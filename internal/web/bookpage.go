@@ -12,8 +12,9 @@ import (
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
-// bookPageView is one strategy's page, under Portfolio.
-var bookPageView = view{path: strategiesPath + "/{name}", name: "Strategy", content: "strategy", tab: "/portfolio", load: loadBookPage}
+// bookPageView is one strategy's page, under Home, which lists the
+// strategies.
+var bookPageView = view{path: strategiesPath + "/{name}", name: "Strategy", content: "strategy", tab: "/", load: loadBookPage}
 
 // recentOrders is how many of a strategy's orders its page lists.
 const recentOrders = 10
@@ -41,6 +42,10 @@ type bookPage struct {
 	Hand *handForm
 	// Result is the last hand order's outcome, shown once.
 	Result *notice
+	// Action is the outcome of a tighten or resume on this page.
+	Action *pushResult
+	// PausedAt says when a paused strategy paused, and PausedWhy why.
+	PausedAt, PausedWhy string
 }
 
 // PageTitle names the page after the strategy.
@@ -90,13 +95,7 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 
 	rg := compareRangeOf(r)
 	d.RangeWords = compareRangeWords[rg.key]
-	for _, cr := range compareRanges {
-		href := d.Href
-		if cr.key != compareRanges[1].key {
-			href += "?range=" + cr.key
-		}
-		d.Ranges = append(d.Ranges, activityFilter{Name: cr.name, Href: href, Current: cr.key == rg.key})
-	}
+	d.Ranges = rangeLinks(d.Href, rg)
 	if !end.IsZero() {
 		in := inRange(d.series, rg.since(end))
 		if len(in) > 1 && d.Valued {
@@ -139,8 +138,11 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		}
 		for _, v := range views {
 			if v.Name == name {
-				d.Limits = v.Limits
+				d.Limits, d.PausedAt, d.PausedWhy = v.Limits, v.PausedAt, v.Paused
 			}
+		}
+		if res, ok := strategyResults[r.URL.Query().Get(strategyField)]; ok {
+			d.Action = &res
 		}
 	}
 	if d.Unassigned {
@@ -152,6 +154,9 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 	if s.fromApprovalDevice(r) {
 		if d.Hand, err = s.handCard(name, b.Holdings(name), s.clock.Now()); err != nil {
 			return nil, err
+		}
+		if d.Hand != nil {
+			d.Hand.prefill(r.URL.Query().Get(handSymbolParam), r.URL.Query().Get(handSideParam))
 		}
 	}
 	recent, err := orders.RecentFor(ctx, tx, name, recentOrders)

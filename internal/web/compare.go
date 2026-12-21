@@ -19,33 +19,56 @@ import (
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
-// The Strategies page compares the strategies by the values their books
-// were recorded at after each run (books.RecordValues), and each strategy
-// has a page of its own under strategiesPath.
+// Home compares the strategies by the values their books were recorded at
+// after each run (books.RecordValues), and each strategy has a page of its
+// own under strategiesPath. The old Strategies page at strategiesPath itself
+// forwards to Home.
 const strategiesPath = "/strategies"
 
-// compareRanges are the Strategies chart's ranges; the last, All, has no
-// limit. The default is three months.
+// compareRanges are the comparison chart's ranges; the last, All, has no
+// limit. The default is compareDefault.
 var compareRanges = []stockRange{
+	{key: "1w", name: "1W", days: -7},
 	{key: "1m", name: "1M", months: -1},
 	{key: "3m", name: "3M", months: -3},
 	{key: "1y", name: "1Y", years: -1},
 	{key: "all", name: "All"},
 }
 
-// compareRangeWords say each range in full, for the chart's text.
-var compareRangeWords = map[string]string{"1m": "the past month", "3m": "the past three months",
-	"1y": "the past year", "all": "the whole record"}
+// compareDefault is the range shown when none is asked for: three months.
+const compareDefault = "3m"
 
-// compareRangeOf reads the range parameter; anything else is three months.
+// compareRangeWords say each range in full, for the chart's text.
+var compareRangeWords = map[string]string{"1w": "the past week", "1m": "the past month",
+	"3m": "the past three months", "1y": "the past year", "all": "the whole record"}
+
+// compareRangeOf reads the range parameter; anything else is the default.
 func compareRangeOf(r *http.Request) stockRange {
 	k := r.URL.Query().Get("range")
+	var def stockRange
 	for _, cr := range compareRanges {
 		if cr.key == k {
 			return cr
 		}
+		if cr.key == compareDefault {
+			def = cr
+		}
 	}
-	return compareRanges[1]
+	return def
+}
+
+// rangeLinks are the range segments for the page at base, the default
+// range's link carrying no parameter.
+func rangeLinks(base string, rg stockRange) []activityFilter {
+	var out []activityFilter
+	for _, cr := range compareRanges {
+		href := base
+		if cr.key != compareDefault {
+			href += "?range=" + cr.key
+		}
+		out = append(out, activityFilter{Name: cr.name, Href: href, Current: cr.key == rg.key})
+	}
+	return out
 }
 
 // since is the first date the range covers, counted back from end; the zero
@@ -57,7 +80,8 @@ func (sr stockRange) since(end time.Time) time.Time {
 	return end.AddDate(sr.years, sr.months, sr.days)
 }
 
-// compareData is what the Strategies page shows.
+// compareData is Home's comparison of the strategies: the chart and a card
+// for each.
 type compareData struct {
 	// Recorded is false until a book value has been recorded.
 	Recorded bool
@@ -75,6 +99,9 @@ type compareData struct {
 	Strategies []strategyRow
 	Unassigned *strategyRow
 }
+
+// accountLine names the line for the whole account, every book together.
+const accountLine = "Account"
 
 // strategyRow is one strategy's figures.
 type strategyRow struct {
@@ -99,6 +126,8 @@ type strategyRow struct {
 	// as "−12.3%".
 	WorstDrop string
 	Holdings  int
+	// Cash is the book's cash now, or "" before any holdings are recorded.
+	Cash string
 	// MaxHoldings is the strategy's max_holdings in force; 0 for a book
 	// the file does not name.
 	MaxHoldings int
@@ -109,7 +138,10 @@ type strategyRow struct {
 	// "3 of 4 sells".
 	WinRate, WinOf string
 
+	// series is the book's valued records, one per date, and skips the
+	// dates of the records that were skipped.
 	series []point
+	skips  []time.Time
 }
 
 // pill is a signed percentage, such as "+4.5%", "−1.3%" or "0.0%", with its
@@ -136,28 +168,14 @@ func pillOf(value, base money.Money) *pill {
 	return &pill{Text: pct, Class: pctClass(pct)}
 }
 
-// loadStrategiesPage reads the Strategies page's data in one read
-// transaction.
-func loadStrategiesPage(s *Server, r *http.Request) (any, error) {
-	ctx := r.Context()
-	tx, err := s.store.Reader().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
+// compareIn reads the comparison inside tx over the range rg, its range
+// links pointing at base.
+func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base string) (compareData, error) {
 	rows, end, err := s.strategyRows(ctx, tx)
 	if err != nil {
-		return nil, err
+		return compareData{}, err
 	}
-	rg := compareRangeOf(r)
-	d := compareData{RangeWords: compareRangeWords[rg.key]}
-	for _, cr := range compareRanges {
-		href := strategiesPath
-		if cr.key != compareRanges[1].key {
-			href += "?range=" + cr.key
-		}
-		d.Ranges = append(d.Ranges, activityFilter{Name: cr.name, Href: href, Current: cr.key == rg.key})
-	}
+	d := compareData{RangeWords: compareRangeWords[rg.key], Ranges: rangeLinks(base, rg)}
 	if end.IsZero() {
 		d.Strategies = rows[:len(rows)-1]
 		return d, nil
@@ -167,6 +185,13 @@ func loadStrategiesPage(s *Server, r *http.Request) (any, error) {
 	from := rg.since(end)
 	var lines []lineSeries
 	var words []string
+	if in := inRange(totalSeries(rows), from); len(in) > 1 {
+		if l, ok := lineOf(accountLine, in); ok {
+			l.Total = true
+			lines = append(lines, l)
+			words = append(words, fmt.Sprintf("the whole account %s to %s", pctOf(in[len(in)-1].value, in[0].value), day(in[len(in)-1].date)))
+		}
+	}
 	for i := range rows {
 		row := &rows[i]
 		in := inRange(row.series, from)
@@ -185,10 +210,58 @@ func loadStrategiesPage(s *Server, r *http.Request) (any, error) {
 	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
 	if c, ok := drawLines(lines, datesOf(rows, from)); ok {
 		d.Chart = &c
-		d.ChartText = fmt.Sprintf("Chart of each strategy's value over %s, as a change from the start: %s.",
+		d.ChartText = fmt.Sprintf("Chart of the whole account's and each strategy's value over %s, as a change from the start: %s.",
 			d.RangeWords, strings.Join(words, "; "))
 	}
 	return d, nil
+}
+
+// totalSeries is the whole account's value on each date any book has a
+// record: every book's newest value on or before that date, added up. A
+// book with no record yet adds nothing, and a book with no record on a
+// date, such as a stock book on a weekend a coin book ran, adds its last
+// value. A date on which any book's newest record is skipped has no total:
+// that book's worth is not known.
+func totalSeries(rows []strategyRow) []point {
+	var dates []time.Time
+	for _, row := range rows {
+		for _, p := range row.series {
+			if !slices.ContainsFunc(dates, p.date.Equal) {
+				dates = append(dates, p.date)
+			}
+		}
+		for _, d := range row.skips {
+			if !slices.ContainsFunc(dates, d.Equal) {
+				dates = append(dates, d)
+			}
+		}
+	}
+	slices.SortFunc(dates, func(a, b time.Time) int { return a.Compare(b) })
+	var out []point
+	for _, d := range dates {
+		sum, known := money.Money{}, true
+		for _, row := range rows {
+			var last *point
+			for i := range row.series {
+				if row.series[i].date.After(d) {
+					break
+				}
+				last = &row.series[i]
+			}
+			for _, sk := range row.skips {
+				if !sk.After(d) && (last == nil || sk.After(last.date)) {
+					known = false
+				}
+			}
+			if last != nil {
+				sum = money.FromDecimal(sum.Decimal().Add(last.value.Decimal()))
+			}
+		}
+		if known {
+			out = append(out, point{date: d, value: sum})
+		}
+	}
+	return out
 }
 
 // strategyRows reads every book's figures inside tx: the file's strategies,
@@ -209,6 +282,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 		return nil, time.Time{}, err
 	}
 	held, err := holdings.CurrentBooks(ctx, tx)
+	hasBooks := err == nil
 	if err != nil && !errors.Is(err, holdings.ErrNone) {
 		return nil, time.Time{}, err
 	}
@@ -236,6 +310,9 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 		row := strategyRow{Name: name, Href: strategiesPath + "/" + name, Holdings: len(held.Holdings(name)),
 			Trades: trades[name], Crypto: crypto[name]}
 		row.WinRate, row.WinOf = winWords(wins[name], sells[name])
+		if hasBooks {
+			row.Cash = cents(held.CashOf(name))
+		}
 		if l, ok := lims[name]; ok {
 			row.InFile, row.MaxHoldings = true, l.MaxHoldings
 		}
@@ -252,6 +329,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 				end = v.Date
 			}
 			if v.Skipped != "" {
+				row.skips = append(row.skips, v.Date)
 				continue
 			}
 			if n := len(row.series); n > 0 && row.series[n-1].date.Equal(v.Date) {

@@ -53,67 +53,104 @@
 </form>
 {{- end}}
 </section>
-{{- else -}}
-<section class="status-strip" aria-label="Status">
-<span class="status-dot" aria-hidden="true"></span>
-<p><strong>Active.</strong> Nothing is halted. {{if .PricesChecked}}Prices were last checked for {{.PricesChecked}}.{{else}}Prices have not been checked yet.{{end}}</p>
-</section>
 {{- end}}
-<section class="card home-card{{if .Waiting}} home-card--waiting{{end}}" aria-labelledby="needs-approval">
-<div class="card-head">
-<h2 class="card-title" id="needs-approval">Needs approval</h2>
-{{if .Waiting}}<span class="badge badge--waiting">{{.Waiting}} waiting</span>{{end}}
-</div>
+{{with .LastClose}}{{if eq .Outcome "Failed" -}}
+<section class="notice notice--warning" aria-label="Last after-close run">
+<p class="notice-title"><strong>The last after-close run, for {{.Date}}, failed.</strong></p>
+<p>{{if .Detail}}{{.Detail}} {{end}}<a href="/activity?show=jobs">See the jobs</a></p>
+</section>
+{{- end}}{{end}}
 {{if .Waiting -}}
-<p class="home-lead">{{if eq .Waiting 1}}1 order is{{else}}{{.Waiting}} orders are{{end}} waiting for your approval. <span class="home-deadline">Approve by {{.ApproveBy}}.</span></p>
-<ul class="rows">
-{{- range .Cards}}
-<li class="row home-order"><span class="badge {{.Badge}}">{{.Action}}</span><span class="row-label"><strong>{{.Symbol}}</strong><span class="row-meta">{{.Shares}} shares · {{.Price}}</span></span><span class="row-value">{{.Amount}}</span></li>
+<a class="card home-waiting" href="/approvals">
+<span><strong>{{if eq .Waiting 1}}1 order waits{{else}}{{.Waiting}} orders wait{{end}} for your approval.</strong><span class="row-meta">Approve by {{.ApproveBy}}.</span></span>
+<span class="home-waiting-go">Review<span aria-hidden="true"> ›</span></span>
+</a>
 {{- end}}
-</ul>
-<a class="button button--primary button--full" href="/approvals">Review</a>
-{{- else -}}
-<p class="home-quiet">Nothing waits for you.</p>
-{{- end}}
-</section>
-<section class="card home-card" aria-labelledby="home-portfolio">
-<div class="card-head">
-<h2 class="card-title" id="home-portfolio">Portfolio</h2>
-<a href="/portfolio">Open</a>
-</div>
+<section class="card portfolio-summary" aria-label="Account value">
 {{with .Portfolio -}}
 {{if not .Imported -}}
-<p class="home-quiet">Holdings not imported yet.</p>
+{{if .HasCash -}}
+<p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}. No holdings imported yet.</span></p>
 {{- else -}}
-{{if .Unpriced -}}
-<p class="home-quiet">Not every holding has a checked closing price yet, so no value is shown.</p>
+<p class="summary-total">Not available<span class="row-meta">Holdings not imported yet.</span></p>
+{{- end}}
+{{- else if .Unpriced -}}
+<p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
 {{- else -}}
-<p class="home-value">{{.Value}}<span class="row-meta">Value at the latest close</span></p>
-<p class="home-gain"><span class="gain-pill delta {{.Gain.Class}}">{{.Gain.Text}}</span></p>
-{{with .DayChange}}<p class="home-day">Today <span class="delta {{.Class}}">{{.Text}}</span></p>{{end}}
-{{- end}}
-<p class="row-meta">Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
-{{- end}}
-{{- end}}
-</section>
-<section class="card home-card" aria-labelledby="up-next">
-<div class="card-head">
-<h2 class="card-title" id="up-next">Up next</h2>
-<a href="/activity?show=jobs">All jobs</a>
+<div class="summary-top">
+<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">Account value, with cash</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+<span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span>
 </div>
-<p class="home-next"><svg class="home-next-icon" aria-hidden="true" focusable="false" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></svg>{{if .Next.Known}}<span><strong>{{.Next.Name}}</strong><span class="row-meta">{{.Next.At}}</span></span>{{else}}<span>The schedule is not known.</span>{{end}}</p>
-{{with .LastClose -}}
-<p class="home-last">Last after-close, for {{.Date}}: <span class="badge {{.Badge}}">{{.Outcome}}</span>{{if .Detail}}<span class="row-meta">{{.Detail}}</span>{{end}}</p>
+<p class="summary-split">Holdings {{.Value}} · Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
+<p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
+{{- end}}
+{{- end}}
+</section>
+{{with .Compare -}}
+{{if .Recorded -}}
+<section class="card compare-chart" aria-labelledby="compare-title">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="compare-title">Change in value</h2>
+<span class="card-subtitle">All start at 0%</span>
+</div>
+{{with .Chart -}}
+<figure class="chart chart--lines">
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<line class="chart-ref" x1="0" y1="{{.Zero}}" x2="{{.Width}}" y2="{{.Zero}}"/>
+{{- range .Lines}}
+<g class="{{.Class}}">
+<path class="chart-line" d="{{.Path}}"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+<text class="chart-name" x="{{.LabelX}}" y="{{.LabelY}}">{{.Name}}</text>
+</g>
+{{- end}}
+</svg>
+<figcaption class="chart-text">{{$.Data.Compare.ChartText}}</figcaption>
+</figure>
 {{- else -}}
-<p class="home-last">No job has run yet.</p>
+<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
 {{- end}}
-</section>
-{{if not .Live -}}
-<section class="mode-banner mode-banner--paper" aria-label="Trading mode">
-<span class="mode-tag">Paper</span>
-<p>Paper trading: no real money moves. Orders are simulated against stored prices.</p>
+<nav class="segments chart-ranges" aria-label="Chart range">
+<ul>
+{{- range .Ranges}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+<p class="field-hint chart-source">Account is every book together. Each value is at the checked closes, recorded after each evening run; the latest is from the {{.AsOf}} close.</p>
 </section>
 {{- end}}
+<section class="card stock-list" aria-labelledby="home-strategies">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="home-strategies">Strategies</h2>
+{{if .Recorded}}<span class="card-subtitle">Change over {{.RangeWords}}</span>{{end}}
+</div>
+{{if .Strategies -}}
+<ul class="stock-rows">
+{{- range .Strategies}}
+<li><a class="stock-row strategy-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{if .Cash}} · Cash {{.Cash}}{{end}}</span></span>
+{{if .Valued -}}
+<span class="stock-row-value">{{.Value}}{{with .Range}}<span class="stock-row-pct delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.Compare.RangeWords}}</span></span>{{end}}</span>
+{{- else -}}
+<span class="stock-row-value stock-row-missing">{{.Why}}</span>
+{{- end}}
+</a></li>
+{{- end}}
+{{with .Unassigned -}}
+<li><a class="stock-row strategy-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol">Unassigned</span><span class="row-meta">Shares and cash no strategy owns{{if .Holdings}}, {{.Holdings}} {{if eq .Holdings 1}}stock{{else}}stocks{{end}}{{end}}</span></span>
+<span class="stock-row-value">{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
+</a></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="card-body">No strategies in the strategy file.</p>
+{{- end}}
+{{if not .Recorded}}<p class="card-foot field-hint">After each evening run, sherwood records what every strategy's book is worth. The chart starts with the first one.</p>{{end}}
+</section>
+{{- end}}
+<p class="home-status"><a href="/activity?show=jobs">{{if .PricesChecked}}Prices checked for {{.PricesChecked}}{{else}}Prices not checked yet{{end}} · {{if .Next.Known}}Next: {{.Next.Name}}, {{.Next.At}}{{else}}The schedule is not known{{end}}<span aria-hidden="true"> ›</span></a></p>
 {{if not .Switch.On}}{{template "stop-card" $}}{{end}}
 {{- end}}
 {{- end}}
@@ -150,3 +187,4 @@
 </section>
 {{- end}}
 {{- end}}
+{{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}

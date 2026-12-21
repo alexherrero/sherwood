@@ -73,5 +73,5 @@ func TestApprovalsShowWhenARunsBuyGoesOut(t *testing.T) {
 // Home's next-job line names a strategy's own run.
 func TestHomeNamesAStrategysRun(t *testing.T) {
 	f := homeWith(t, fixedNext{name: "strategy-run:steady@16:00", at: time.Date(2026, 11, 16, 16, 0, 0, 0, clock.Eastern)})
-	wantIn(t, f.page("/"), "<strong>Run steady: check prices, send its orders and run its rules</strong>", "4:00 pm ET")
+	wantIn(t, f.page("/"), "Next: Run steady: check prices, send its orders and run its rules, 4:00 pm ET")
 }

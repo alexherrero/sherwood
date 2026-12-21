@@ -1,13 +1,32 @@
 {{define "content" -}}
 {{with .Data -}}
 <header class="page-head stock-head">
-<a class="back-link" href="/strategies"><span aria-hidden="true">‹ </span>Strategies</a>
+<a class="back-link" href="/"><span aria-hidden="true">‹ </span>Home</a>
 <h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
+{{if .Hand}}<a class="page-link" href="#hand-order">Buy or sell</a>{{end}}
 </header>
+{{with .Action -}}
+<section class="notice {{.Class}}" id="result" role="status" aria-label="Strategy result">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
+{{- end}}
 {{if .Paused -}}
-<section class="notice notice--warning" aria-label="Paused">
+<section class="notice notice--warning" id="paused" aria-label="Paused">
 <p class="notice-title"><strong>{{.Name}} is paused.</strong></p>
-<p>Its buys are refused until you resume it; its stops keep working. <a href="/settings#strategies">Resume it in Settings</a></p>
+<p>{{if .PausedAt}}Paused {{.PausedAt}}. {{.PausedWhy}} {{end}}Its buys are refused until you resume it; its stops keep working.</p>
+{{if .InFile -}}
+<form class="stack" method="post" action="/settings/strategies/resume">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="strategy" value="{{.Name}}">
+<div class="field">
+<label class="field-label" for="resume-reason">Why resume {{.Name}}</label>
+<input class="field-input" id="resume-reason" name="reason" type="text" autocomplete="off" maxlength="500" required>
+<p class="field-hint">Your reason is recorded with the resume. Only an approval device can resume a strategy.</p>
+</div>
+<button type="submit" class="button button--primary button--full">Resume {{.Name}}</button>
+</form>
+{{- end}}
 </section>
 {{- end}}
 {{with .Result -}}
@@ -51,7 +70,7 @@
 <section class="card stock-list" aria-labelledby="holdings">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}}{{if .MaxHoldings}} of {{.MaxHoldings}} max{{end}}</h2>
-<a class="add-link" href="{{.FilterHref}}">In Portfolio</a>
+<a class="add-link" href="{{.FilterHref}}">In Holdings</a>
 </div>
 {{if .Holdings -}}
 <ul class="stock-rows">
@@ -85,7 +104,7 @@
 <input type="hidden" name="side" value="buy">
 <h3 class="field-label">Buy</h3>
 <label class="field-label" for="hand-buy-symbol">Stock symbol</label>
-<input class="field-input" id="hand-buy-symbol" name="symbol" autocapitalize="characters" autocomplete="off" required>
+<input class="field-input" id="hand-buy-symbol" name="symbol" autocapitalize="characters" autocomplete="off" required{{with .Buy}} value="{{.}}"{{end}}>
 <label class="field-label" for="hand-buy-amount">Dollars to spend</label>
 <input class="field-input" id="hand-buy-amount" name="amount" inputmode="decimal" placeholder="250.00">
 <label class="field-label" for="hand-buy-shares">Or shares</label>
@@ -102,7 +121,7 @@
 <label class="field-label" for="hand-sell-symbol">Holding</label>
 <select class="field-input" id="hand-sell-symbol" name="symbol" required>
 {{- range .Held}}
-<option value="{{.Symbol}}">{{.Symbol}} · {{.Shares}} sh</option>
+<option value="{{.Symbol}}"{{if .Selected}} selected{{end}}>{{.Symbol}} · {{.Shares}} sh</option>
 {{- end}}
 </select>
 <label class="field-label" for="hand-sell-shares">Shares</label>
@@ -124,7 +143,24 @@
 <li class="row"><span class="row-label">{{.Words}}{{if .Tightened}}<span class="row-meta">Tightened from the app {{.Tightened}}</span>{{else if .Inherited}}<span class="row-meta">From the top-level limits</span>{{end}}</span><span class="row-value">{{.Value}}</span></li>
 {{- end}}
 </ul>
-<p class="field-hint">Tighten one in <a href="/settings#strategies">Settings</a>; loosen it in the strategy file on the NAS.</p>
+<form class="card-body stack" method="post" action="/settings/strategies/limits">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="strategy" value="{{$.Data.Name}}">
+<div class="field">
+<label class="field-label" for="tighten-limit">Limit to tighten</label>
+<select class="field-input" id="tighten-limit" name="limit" required>
+{{- range .Limits}}
+<option value="{{.Key}}">{{.Words}} (now {{if .Current}}{{.Current}}{{else}}not set{{end}})</option>
+{{- end}}
+</select>
+</div>
+<div class="field">
+<label class="field-label" for="tighten-value">New value</label>
+<input class="field-input" id="tighten-value" name="value" type="text" inputmode="decimal" autocomplete="off" maxlength="20" required>
+<p class="field-hint">Only a tighter value is accepted, and only from an approval device. It applies to this strategy alone. Loosen a limit in the strategy file on the NAS.</p>
+</div>
+<button type="submit" class="button button--full">Tighten the limit</button>
+</form>
 </section>
 {{- end}}
 {{if not .Unassigned -}}

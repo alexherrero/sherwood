@@ -185,7 +185,10 @@ func priceCents(p money.Price) int64 {
 
 // lineSeries is one strategy's line: its points in date order.
 type lineSeries struct {
-	Name   string
+	Name string
+	// Total is true for the whole account's line, drawn heavier and in its
+	// own stroke so it stands apart from the strategies'.
+	Total  bool
 	points []linePoint
 }
 
@@ -222,8 +225,12 @@ func (c linesView) ViewBox() string {
 // chartSeries are the line classes, in turn; past the last they repeat.
 var chartSeries = []string{"chart-series--1", "chart-series--2", "chart-series--3", "chart-series--4", "chart-series--5"}
 
-// lineLabelRoom is the room kept at the right for the names, in SVG units.
-const lineLabelRoom = 280
+// chartTotal is the whole account's line class.
+const chartTotal = "chart-series--total"
+
+// lineLabelRoom is the room kept at the right for the names, in SVG units:
+// about sixteen characters at the names' size.
+const lineLabelRoom = 340
 
 // drawLines draws the lines against dates, the chart's x axis in order. A
 // line missing a date is drawn straight across it. It reports false when
@@ -255,7 +262,8 @@ func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
 	x := func(d time.Time) int { return int(int64(index[d]) * plot / last) }
 
 	v := linesView{Width: width, Height: height, Zero: y(0)}
-	for i, l := range lines {
+	n := 0
+	for _, l := range lines {
 		var b strings.Builder
 		for j, p := range l.points {
 			if j == 0 {
@@ -268,8 +276,12 @@ func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
 			b.WriteString(strconv.Itoa(y(p.bp)))
 		}
 		end := l.points[len(l.points)-1]
-		lv := lineView{Name: l.Name, Path: b.String(), Class: chartSeries[i%len(chartSeries)],
-			Last: chartPoint{X: x(end.date), Y: y(end.bp)}}
+		class := chartTotal
+		if !l.Total {
+			class = chartSeries[n%len(chartSeries)]
+			n++
+		}
+		lv := lineView{Name: l.Name, Path: b.String(), Class: class, Last: chartPoint{X: x(end.date), Y: y(end.bp)}}
 		lv.LabelX = lv.Last.X + markLabelGap
 		lv.LabelY = lv.Last.Y + markLabelGap
 		v.Lines = append(v.Lines, lv)

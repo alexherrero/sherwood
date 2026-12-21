@@ -149,7 +149,6 @@ func TestResetNeedsAReasonAndIsRecordedWithTheDevice(t *testing.T) {
 	body := f.page("/?switch=reset")
 	wantIn(t, body,
 		"The stop switch is reset.",
-		"Nothing is halted.",
 		"Last reset Mon 16 Nov 2026, 11:00 am ET from "+phoneAddr+": Pressed it by mistake.",
 		"Stop all trading</button>")
 

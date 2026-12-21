@@ -16,8 +16,9 @@ import (
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
-// homeData is what the Home view shows, top to bottom: whether anything is
-// wrong or waiting, what the portfolio is worth, and what runs next.
+// homeData is what the Home view shows, top to bottom: anything wrong or
+// waiting for you, what the account is worth, how it and each strategy have
+// done, and in one quiet line, what runs next.
 type homeData struct {
 	// Live is true in live mode. The banner says which mode in words.
 	Live bool
@@ -36,8 +37,11 @@ type homeData struct {
 	// PricesChecked is the date of the latest price check, or "" if prices
 	// have never been checked.
 	PricesChecked string
-	// Portfolio is the Portfolio view's own data; Home shows its summary.
+	// Portfolio is the Holdings view's own data; Home shows its summary.
 	Portfolio portfolioData
+	// Compare is the chart of the whole account and each strategy, and a
+	// card for each strategy.
+	Compare compareData
 	// Next is the job that runs next, and LastClose the latest after-close
 	// run (nil before the first).
 	Next      nextView
@@ -144,6 +148,9 @@ func loadHome(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	if d.Portfolio, err = s.portfolioIn(ctx, tx); err != nil {
+		return nil, err
+	}
+	if d.Compare, err = s.compareIn(ctx, tx, compareRangeOf(r), "/"); err != nil {
 		return nil, err
 	}
 	if d.LastClose, err = lastAfterClose(ctx, tx); err != nil {

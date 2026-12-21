@@ -410,6 +410,22 @@ a {
   border-bottom: 1px solid var(--line-subtle);
 }
 
+/* A whole row that opens a page, such as a strategy in Settings. */
+.row-link {
+  min-height: var(--tap);
+  color: inherit;
+  text-decoration: none;
+}
+
+.row-link .row-value {
+  color: var(--accent);
+}
+
+.row-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
 .row-label {
   font-weight: 600;
   color: var(--text);
@@ -652,109 +668,45 @@ textarea {
   text-decoration: none;
 }
 
-.status-strip {
+/* Orders waiting: one tappable bar, shown only when any wait. */
+.home-waiting {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  margin-bottom: var(--space-4);
+  border-left: 4px solid var(--badge);
+  color: inherit;
+  text-decoration: none;
+}
+
+.home-waiting > span:first-child {
+  display: flex;
+  flex-direction: column;
+}
+
+.home-waiting-go {
+  color: var(--accent);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.home-waiting:focus-visible,
+.home-status a:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* What runs next, in one quiet line above the stop switch. */
+.home-status {
   margin: 0 0 var(--space-4);
 }
 
-.status-strip p {
-  margin: 0;
-}
-
-.status-dot {
-  flex-shrink: 0;
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 50%;
-  background: var(--gain);
-}
-
-.home-card--waiting {
-  border-left: 4px solid var(--badge);
-}
-
-.home-lead {
-  margin: 0 0 var(--space-2);
-}
-
-.home-deadline {
-  color: var(--warn);
-  font-weight: 600;
-}
-
-.home-order {
-  align-items: center;
-  gap: var(--space-3);
-}
-
-.home-order {
-  flex-wrap: nowrap;
-}
-
-.home-order > .badge {
-  flex-shrink: 0;
-}
-
-.home-order .row-label {
-  flex: 1;
-  min-width: 0;
-}
-
-.home-card .rows + .button {
-  margin-top: var(--space-3);
-}
-
-.home-quiet {
-  margin: 0;
+.home-status a {
+  display: block;
+  padding: var(--space-3) 0;
   color: var(--muted);
-}
-
-.home-value {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-  font-size: 2.25rem;
-  font-weight: 700;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-}
-
-.home-gain {
-  margin: var(--space-2) 0;
-}
-
-.home-next {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  margin: 0 0 var(--space-3);
-}
-
-.home-next > span {
-  display: flex;
-  flex-direction: column;
-}
-
-.home-next-icon {
-  flex-shrink: 0;
-  margin-top: 0.125rem;
-  color: var(--accent);
-}
-
-.home-last {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-2);
-  margin: 0;
-  padding-top: var(--space-3);
-  border-top: 1px solid var(--line-subtle);
-}
-
-.home-last .row-meta {
-  flex-basis: 100%;
 }
 
 /* A link in a page's heading row, such as Portfolio's Research feed */
@@ -1285,7 +1237,7 @@ textarea {
 
 /*
  * 14. Portfolio (.portfolio-summary, .summary-*, .stock-list, .stock-rows,
- *     .stock-row, .stock-row-*, .spark, .add-link, .tag--*, .home-day)
+ *     .stock-row, .stock-row-*, .spark, .add-link, .tag--*)
  *     A summary with the total as the largest number, then one tappable row
  *     per stock: symbol and tag, shares and cost, a sparkline, and the value
  *     with a signed percentage whose sign carries the direction, not colour.
@@ -1471,19 +1423,14 @@ textarea {
   color: var(--gain);
 }
 
-.home-day {
-  margin: 0 0 var(--space-2);
-  color: var(--muted);
-}
 
 /*
  * 15. Strategies (.compare-chart, .chart--lines, .chart-series--*, .chart-name,
- *     .strategy-card, .strategy-link, .strategy-name, .strategy-rows,
- *     .stat-grid--3, .tag--paused, .strategy-unassigned)
- *     One line per strategy, each ending in its name and drawn with its own
- *     stroke pattern, so the lines are told apart without colour. One card per
- *     strategy with its value as the largest number; the unassigned book is a
- *     plain, muted row beneath them.
+ *     .strategy-rows, .tag--paused)
+ *     On Home, one line per strategy, each ending in its name and drawn with
+ *     its own stroke pattern, so the lines are told apart without colour; the
+ *     whole account's line is the heaviest, solid and in the text colour.
+ *     Each strategy is a row like a stock's, its value at the right.
  */
 .chart--lines {
   color: var(--text);
@@ -1493,8 +1440,13 @@ textarea {
   stroke-width: 4;
 }
 
+.chart-series--total .chart-line {
+  stroke-width: 8;
+}
+
+.chart-series--total { color: var(--text); }
 .chart-series--1 { color: var(--gain); }
-.chart-series--2 { color: var(--text); }
+.chart-series--2 { color: var(--line); }
 .chart-series--3 { color: var(--focus); }
 .chart-series--4 { color: var(--warn); }
 .chart-series--5 { color: var(--muted); }
@@ -1504,35 +1456,30 @@ textarea {
 .chart-series--4 .chart-line { stroke-dasharray: 2 10; }
 .chart-series--5 .chart-line { stroke-dasharray: 24 8 4 8; }
 
+/* Buy and sell links under a strategy's line on a stock's page. */
+.row-actions {
+  display: flex;
+  gap: var(--space-4);
+}
+
+.row-actions a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--accent);
+  font-weight: 700;
+}
+
+/* A strategy's row on Home has no sparkline: the chart above draws it. */
+.strategy-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
 .chart-name {
   fill: currentColor;
-  font-size: 40px;
+  font-size: 34px;
   font-weight: 700;
   dominant-baseline: middle;
-}
-
-.strategy-card {
-  margin-bottom: var(--space-4);
-}
-
-.strategy-link {
-  display: block;
-  color: inherit;
-  text-decoration: none;
-}
-
-.strategy-link:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-}
-
-.strategy-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  font-size: 1.125rem;
-  font-weight: 700;
 }
 
 .tag--class {
@@ -1576,47 +1523,6 @@ textarea {
 
 .strategy-rows dd {
   margin: 0;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-}
-
-.stat-grid--3 {
-  grid-template-columns: 1fr 1fr 1fr;
-}
-
-.stat-grid--3 dd {
-  font-size: 1.0625rem;
-}
-
-.stat-grid--3 .row-meta {
-  display: block;
-  font-size: 0.875rem;
-  font-weight: 500;
-}
-
-.strategy-unassigned {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-3);
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) var(--space-2);
-  border-top: 1px solid var(--line-subtle);
-  color: var(--muted);
-}
-
-.strategy-unassigned p {
-  display: flex;
-  flex-direction: column;
-  margin: 0;
-}
-
-.strategy-unassigned .strategy-name {
-  color: var(--muted);
-  font-weight: 600;
-}
-
-.strategy-unassigned-value {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }

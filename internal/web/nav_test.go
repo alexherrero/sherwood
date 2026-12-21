@@ -31,7 +31,7 @@ func navOf(t *testing.T, path, body string) string {
 func TestEveryPageHasTheFiveTabsInOrder(t *testing.T) {
 	f := newFixture(t)
 	want := []struct{ path, label string }{
-		{"/", "Home"}, {"/approvals", "Approve"}, {"/portfolio", "Portfolio"},
+		{"/", "Home"}, {"/approvals", "Approve"}, {"/portfolio", "Holdings"},
 		{"/activity", "Activity"}, {"/settings", "Settings"},
 	}
 	for _, v := range views {

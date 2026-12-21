@@ -80,8 +80,8 @@ func TestACoinIsShownTaggedCrypto(t *testing.T) {
 		t.Errorf("the chart has %d points, want the 3 daily closes", got)
 	}
 
-	wantIn(t, f.page(strategiesPath), `id="strategy-test-coin">test-coin `+tag)
-	wantNotIn(t, f.page(strategiesPath), `id="strategy-example-trend">example-trend `+tag)
+	wantIn(t, f.page("/"), `id="strategy-test-coin">test-coin `+tag)
+	wantNotIn(t, f.page("/"), `id="strategy-example-trend">example-trend `+tag)
 	wantIn(t, f.page(strategiesPath+"/test-coin"), "<h1>test-coin "+tag)
 
 	// A coin no strategy trades has no page.

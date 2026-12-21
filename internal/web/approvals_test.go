@@ -419,10 +419,10 @@ func TestAnUnpricedHoldingHasNoClose(t *testing.T) {
 func TestHomeLinksToWaitingApprovals(t *testing.T) {
 	f := newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
-	// Home's Needs approval card ends in a Review button to Approvals.
-	wantIn(t, f.page("/"), "1 order is waiting for your approval.", `<a class="button button--primary button--full" href="/approvals">Review</a>`)
+	// Home's waiting bar is one link to Approvals.
+	wantIn(t, f.page("/"), "1 order waits for your approval.", `<a class="card home-waiting" href="/approvals">`)
 	f.propose(signals.KindTrim, "BBB", "4", "")
-	wantIn(t, f.page("/"), "2 orders are waiting for your approval.")
+	wantIn(t, f.page("/"), "2 orders wait for your approval.")
 }
 
 func TestOrdersListsEachOrderWithItsHistoryAndFills(t *testing.T) {
