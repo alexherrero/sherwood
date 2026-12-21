@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -65,7 +66,7 @@ func handFixture(t *testing.T, kept bool, edit func(*fixture, *Config)) *fixture
 
 // placeHand posts a hand order to strategy's page with the given fields and
 // the token, from addr.
-func (f *fixture) placeHand(strategy, addr, token string, fields ...string) *http.Response {
+func (f *fixture) placeHand(strategy, addr, token string, fields ...string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	c, csrf := f.session()
 	form := url.Values{TokenField: {csrf}, handToken: {token}}
@@ -73,7 +74,7 @@ func (f *fixture) placeHand(strategy, addr, token string, fields ...string) *htt
 		form.Set(fields[i], fields[i+1])
 	}
 	return f.do(req{method: http.MethodPost, path: strategiesPath + "/" + strategy + "/order", form: form, cookie: c,
-		headers: fromAddr(addr)}).Result()
+		headers: fromAddr(addr)})
 }
 
 func (f *fixture) ordersFor(day string) []orders.Order {
@@ -95,10 +96,10 @@ func (f *fixture) phonePage(path string) string {
 	return w.Body.String()
 }
 
-func wantBack(t *testing.T, r *http.Response, page string) {
+func wantBack(t *testing.T, w *httptest.ResponseRecorder, page string) {
 	t.Helper()
-	if r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != page+"?result=hand" {
-		t.Fatalf("status %d, Location %q; want 303 to %s?result=hand", r.StatusCode, r.Header.Get("Location"), page)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != page+"?result=hand" {
+		t.Fatalf("status %d, Location %q; want 303 to %s?result=hand", w.Code, w.Header().Get("Location"), page)
 	}
 }
 
@@ -244,8 +245,8 @@ func TestAHandOrderBeforeTheSendIsForToday(t *testing.T) {
 
 func TestHandOrdersNeedAnApprovalDevice(t *testing.T) {
 	f := handFixture(t, false, nil)
-	if r := f.placeHand("test-hold", laptopAddr, "t", handSide, "buy", handSymbol, "AAPL", handAmount, "50"); r.StatusCode != http.StatusForbidden {
-		t.Errorf("status %d, want 403", r.StatusCode)
+	if r := f.placeHand("test-hold", laptopAddr, "t", handSide, "buy", handSymbol, "AAPL", handAmount, "50"); r.Code != http.StatusForbidden {
+		t.Errorf("status %d, want 403", r.Code)
 	}
 	if n := len(f.ordersFor("2026-11-17")); n != 0 {
 		t.Errorf("%d orders, want none", n)

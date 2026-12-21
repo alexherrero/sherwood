@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -95,11 +96,10 @@ func (f *fixture) allOrders() []orders.Order {
 	return list
 }
 
-func (f *fixture) proposeNow(addr string) *http.Response {
+func (f *fixture) proposeNow(addr string) *httptest.ResponseRecorder {
 	f.t.Helper()
 	c, token := f.session()
-	w := f.postSwitch(proposePath, token, c, fromAddr(addr))
-	return w.Result()
+	return f.postSwitch(proposePath, token, c, fromAddr(addr))
 }
 
 // TestProposeNowProposesTheLatestSignalsBuys checks Propose now turns the
@@ -111,8 +111,8 @@ func TestProposeNowProposesTheLatestSignalsBuys(t *testing.T) {
 	f.runRules()
 	wantIn(t, f.page(approvalsPath), "Propose now", "the signals recorded for Mon 16 Nov into orders for Tue 17 Nov")
 
-	if r := f.proposeNow(phoneAddr); r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != approvalsPath+"?result=proposed" {
-		t.Fatalf("status %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	if w := f.proposeNow(phoneAddr); w.Code != http.StatusSeeOther || w.Header().Get("Location") != approvalsPath+"?result=proposed" {
+		t.Fatalf("status %d, Location %q", w.Code, w.Header().Get("Location"))
 	}
 	list := f.allOrders()
 	if len(list) != 2 {
@@ -165,8 +165,8 @@ func TestProposeNowNeedsAnApprovalDevice(t *testing.T) {
 	f := holdFixture(t)
 	f.setNow(t, "2026-11-16 20:00")
 	f.runRules()
-	if r := f.proposeNow(laptopAddr); r.StatusCode != http.StatusForbidden {
-		t.Errorf("status %d from a device that is not an approval device, want 403", r.StatusCode)
+	if w := f.proposeNow(laptopAddr); w.Code != http.StatusForbidden {
+		t.Errorf("status %d from a device that is not an approval device, want 403", w.Code)
 	}
 	if n := len(f.allOrders()); n != 0 {
 		t.Errorf("%d orders, want none", n)
