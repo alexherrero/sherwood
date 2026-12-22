@@ -431,12 +431,18 @@ func (b *Broker) Settle(ctx context.Context, date time.Time, bars []prices.Bar) 
 }
 
 // openOrders lists the open orders keep takes, in the order they are worked.
+// A coin's order whose answer was never recorded (submitted or unknown) is
+// open too, as Lookup reports it: a coin's sells must be settled at each run,
+// before its stop is checked again. A stock's waits for reconciliation.
 func openOrders(ctx context.Context, tx *sql.Tx, keep func(orders.Order) bool) ([]orders.Order, error) {
-	all, err := orders.InState(ctx, tx, orders.Accepted, orders.PartiallyFilled)
+	all, err := orders.InState(ctx, tx, openStates...)
 	if err != nil {
 		return nil, err
 	}
-	open := slices.DeleteFunc(all, func(o orders.Order) bool { return !keep(o) })
+	open := slices.DeleteFunc(all, func(o orders.Order) bool {
+		unanswered := o.State == orders.Submitted || o.State == orders.Unknown
+		return (unanswered && !coins.IsSymbol(o.Symbol)) || !keep(o)
+	})
 	slices.SortStableFunc(open, func(x, y orders.Order) int {
 		return cmp.Or(cmp.Compare(workOrder(x.Type), workOrder(y.Type)), cmp.Compare(x.ID, y.ID))
 	})

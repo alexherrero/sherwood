@@ -373,3 +373,26 @@ func TestNewCalendarRefusesBadTables(t *testing.T) {
 		t.Error("NewCalendar accepted backwards years")
 	}
 }
+
+// The day before is the previous trading day for stocks, and the previous
+// calendar day for coins, which trade every day, clock changes included.
+func TestDayBeforeByMarket(t *testing.T) {
+	cal := NYSE()
+	for _, tc := range []struct {
+		m          Market
+		from, want string
+	}{
+		{Stocks, "2026-03-09", "2026-03-06"},
+		{Crypto, "2026-03-09", "2026-03-08"},
+		{Crypto, "2026-03-08", "2026-03-07"},
+		{Crypto, "2026-01-01", "2025-12-31"},
+	} {
+		got, err := cal.DayBefore(tc.m, day(t, tc.from).Add(3*time.Hour))
+		if err != nil || !got.Equal(DateOf(day(t, tc.want))) {
+			t.Errorf("DayBefore(%s, %s) = %v, %v; want %s", tc.m, tc.from, got, err, tc.want)
+		}
+	}
+	if _, err := cal.DayBefore("bonds", day(t, "2026-03-09")); err == nil {
+		t.Error("DayBefore took a market it does not know")
+	}
+}

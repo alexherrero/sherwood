@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"reflect"
 	"strings"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/holdings/holdingstest"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/prices/pricestest"
 	"github.com/alexherrero/sherwood/internal/risk"
@@ -224,4 +226,128 @@ strategies:
 	run("2026-11-29", 15, 55, "50300.00")
 	run("2026-11-29", 16, 0, "50300.00")
 	check("Sunday 16:00", "2026-11-28 buy filled", "2026-11-29 sell filled", "2026-11-29 buy filled")
+}
+
+// coinOrders are the orders so far: the date each is for, its kind and state.
+func (h *runsHarness) coinOrders(t *testing.T) []string {
+	t.Helper()
+	return h.strings(t, `SELECT trading_date || ' ' || kind || ' ' || state FROM orders ORDER BY id`)
+}
+
+// At one run an approved sell of a coin is due and the coin's price has
+// fallen through its stop. The approved sell is called off unsent and the
+// stop's sell of the whole holding goes alone, so the coins are sold once and
+// trading does not halt. 15:55 is the day's last run, and the stop's sell goes
+// out then, not the next day. Every price and amount is made up.
+func TestAnApprovedCoinSellGivesWayToTheStopAtTheSameRun(t *testing.T) {
+	sat, afternoon, sun := at(t, "2026-11-28", 9, 25), at(t, "2026-11-28", 15, 55), at(t, "2026-11-29", 9, 25)
+	for _, tc := range []struct {
+		name, price string
+		want        []string
+	}{
+		{"stopped", "40000.00", []string{"2026-11-28 sell cancelled", "2026-11-28 stop_sell filled"}},
+		// The exit rule still sees the coins at 15:55, so it proposes a
+		// second sell, which nobody approves.
+		{"not stopped", "46500.00", []string{"2026-11-28 sell filled", "2026-11-29 sell declined"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newCrypto(t, cryptoStrategy(t), sat, holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.002"),
+				AverageCost: money.MustParseMoney("50000.00"), Opened: day(t, "2026-11-20")})
+			// 46000.00 is under the two-day low, so the exit rule sells; the
+			// stop is at 45000.00.
+			h.quote(sat, "CRYPTO:BTC", "46000.00")
+			h.runAt(t, sat)
+			if got := h.coinOrders(t); !reflect.DeepEqual(got, []string{"2026-11-28 sell awaiting_approval"}) {
+				t.Fatalf("orders after 09:25 %q\n%s", got, h.runLogs.String())
+			}
+			approve(t, h.acHarness, 1)
+			h.quote(afternoon, "CRYPTO:BTC", tc.price)
+			h.runAt(t, afternoon)
+			h.quote(sun, "CRYPTO:BTC", tc.price)
+			h.runAt(t, sun)
+			if got := h.coinOrders(t); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("orders %q, want %q\n%s", got, tc.want, h.runLogs.String())
+			}
+			if got := h.strings(t, `SELECT count(*) FROM halts`); got[0] != "0" {
+				t.Errorf("trading halted: %q", h.strings(t, `SELECT cause FROM halts`))
+			}
+		})
+	}
+}
+
+// A stop found hit at Saturday's last run fills at Sunday's first, and a buy
+// proposed at that run for Sunday afternoon is refused: the coins were sold
+// that day. Every price and amount is made up.
+func TestACoinSoldByAnOvernightStopIsNotProposedThatDay(t *testing.T) {
+	sat, sun := at(t, "2026-11-28", 15, 55), at(t, "2026-11-29", 9, 25)
+	h := newCrypto(t, cryptoStrategy(t), sat, holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.002"),
+		AverageCost: money.MustParseMoney("50000.00"), Opened: day(t, "2026-11-20")})
+	h.quote(sat, "CRYPTO:BTC", "40000.00")
+	h.runAt(t, sat)
+	h.quote(sun, "CRYPTO:BTC", "60000.00") // over the two-day high
+	h.runAt(t, sun)
+	if got := h.coinOrders(t); !reflect.DeepEqual(got, []string{"2026-11-28 stop_sell filled", "2026-11-29 buy blocked"}) {
+		t.Fatalf("orders %q", got)
+	}
+	if got := h.strings(t, `SELECT risk_verdict FROM orders WHERE id = 2`)[0]; !strings.Contains(got, "Refused: "+risk.CheckSameDay) {
+		t.Errorf("verdict %s", got)
+	}
+}
+
+// A crash can leave a coin's sell with no answer recorded. The strategy's
+// next run settles it before anything else, so the coins are sold once, the
+// stop is not held back, and trading does not halt. Every price is made up.
+func TestACoinSellLeftUnansweredIsSettledAtTheNextRun(t *testing.T) {
+	sat, afternoon, sun := at(t, "2026-11-28", 9, 25), at(t, "2026-11-28", 15, 55), at(t, "2026-11-29", 9, 25)
+	for _, tc := range []struct {
+		name, price string
+		want        []string
+	}{
+		// 46000.00 less the 1% margin is the stuck sell's limit of 45540.00.
+		{"it fills", "46500.00", []string{"2026-11-28 sell filled"}},
+		{"it expires and the stop goes", "40000.00", []string{"2026-11-28 sell expired", "2026-11-29 stop_sell accepted"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newCrypto(t, cryptoStrategy(t), sat, holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.002"),
+				AverageCost: money.MustParseMoney("50000.00"), Opened: day(t, "2026-11-20")})
+			h.quote(sat, "CRYPTO:BTC", "46000.00")
+			h.runAt(t, sat)
+			approve(t, h.acHarness, 1)
+			// The 15:55 run stops just before the broker's answer is recorded.
+			if err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+				_, err := orders.Move(context.Background(), tx, 1, orders.Change{To: orders.Submitted, Actor: orders.Execution,
+					Reason: "test", At: afternoon})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			h.quote(sun, "CRYPTO:BTC", tc.price)
+			h.runAt(t, sun)
+			if got := h.coinOrders(t); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("orders %q, want %q\n%s", got, tc.want, h.runLogs.String())
+			}
+			if got := h.strings(t, `SELECT cause FROM halts`); len(got) != 0 {
+				t.Errorf("trading halted: %q", got)
+			}
+		})
+	}
+}
+
+// At a Sunday run a coin's daily loss is measured from Saturday's close, not
+// from Friday's, the stock market's last trading day. Every price is made up.
+func TestACoinsLossIsMeasuredFromTheDayBeforeAtProposal(t *testing.T) {
+	strategy := cryptoStrategy(t)
+	sun := at(t, "2026-11-29", 9, 25)
+	h := newCrypto(t, strategy, sun, holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.002"),
+		AverageCost: money.MustParseMoney("50000.00"), Opened: day(t, "2026-11-20")})
+	h.cryptoClose(t, strategy, "2026-11-27", "55000.00")
+	h.cryptoClose(t, strategy, "2026-11-28", "50000.00") // 10.00 down on the day
+	h.quote(sun, "CRYPTO:BTC", "49000.00")               // 2.00 more
+	h.runAt(t, sun)
+	if got := h.coinOrders(t); !reflect.DeepEqual(got, []string{"2026-11-29 sell awaiting_approval"}) {
+		t.Fatalf("orders %q", got)
+	}
+	if got := h.strings(t, `SELECT risk_verdict FROM orders`)[0]; !strings.Contains(got, "test-coin's shares lost $2.00 over the last trading day") {
+		t.Errorf("verdict %s", got)
+	}
 }

@@ -432,7 +432,7 @@ func notWaiting(ctx context.Context, tx *sql.Tx, o orders.Order) (string, error)
 
 // riskOrder is o as the risk check sees it.
 func riskOrder(o orders.Order) risk.Order {
-	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Type), Quantity: o.Quantity,
+	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Quantity: o.Quantity,
 		Session: o.Date, SendAt: o.SendAt}
 	if o.Price != nil {
 		ro.Price = *o.Price
@@ -440,8 +440,11 @@ func riskOrder(o orders.Order) risk.Order {
 	return ro
 }
 
-func riskKind(t orders.Type) risk.Kind {
-	switch t {
+func riskKind(o orders.Order) risk.Kind {
+	if o.Protective() {
+		return risk.ProtectiveSell // a coin's is a limit sell, not a stop
+	}
+	switch o.Type {
 	case orders.DayLimitBuy:
 		return risk.Buy
 	case orders.Stop:
@@ -454,7 +457,8 @@ func riskKind(t orders.Type) risk.Kind {
 // snapshot is the risk check's preview for o's session, as things stand now:
 // the current holdings, cash and books, the latest checked closes before the
 // session and the closes of the trading day before those, and the session's
-// other orders. A book holding a stock with no close refuses buys and
+// other orders. An order made at a run is measured from the day before that
+// run to the run's prices, as it was when proposed. A book holding a stock with no close refuses buys and
 // ordinary sells: it fails closed.
 func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Snapshot, error) {
 	prev, err := s.calendar.PreviousTradingDay(o.Date)
@@ -484,11 +488,29 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 			closes[sym] = p
 		}
 	}
-	before, err := s.calendar.PreviousTradingDay(prev)
+	market, latest := clock.Stocks, prev
+	if o.Scheduled() {
+		for _, def := range s.strategy.Strategies {
+			if def.Name == o.Strategy {
+				market = def.Market()
+			}
+		}
+		if latest, err = prices.LatestRunDate(ctx, tx, o.Strategy, now); err != nil {
+			return risk.Snapshot{}, err
+		}
+		if latest.IsZero() {
+			latest = clock.MustHours(market).TradingDateOf(o.Created)
+		}
+	}
+	before, err := s.calendar.DayBefore(market, latest)
 	if err != nil {
 		return risk.Snapshot{}, fmt.Errorf("web: %w", err)
 	}
 	prior, err := prices.LatestCloses(ctx, tx, before)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
+	bought, err := orders.CoinsBought(ctx, tx, before)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
@@ -512,7 +534,11 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
-	day, err := dayOrders(ctx, tx, session, o.ID, closes)
+	stopped, err := orders.CoinsStoppedOn(ctx, tx, o.Date)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
+	day, err := dayOrders(ctx, tx, append(session, stopped...), o.ID, closes)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
@@ -543,7 +569,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:     watched,
 		Held:          held,
 		Cash:          cash,
-		Books:         risk.NewBooks(s.strategy, own, bookHeld, bookCash, books.Reasons(paused)),
+		Books:         risk.NewBooks(s.strategy, own, bookHeld, bookCash, bought, books.Reasons(paused)),
 		LastCloses:    closes,
 		PriorCloses:   prior,
 		DayOrders:     day,
@@ -580,7 +606,7 @@ func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except int6
 				continue
 			}
 		}
-		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Type)}
+		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
 		switch {
 		case o.Price != nil:
 			d.Value = o.Price.Mul(o.Quantity)

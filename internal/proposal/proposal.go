@@ -232,7 +232,11 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 			if err != nil {
 				return err
 			}
-			snap := p.snapshot(now, in, lim, own, watched, sw, healthy, dayOrders(day, o.ID, in.closes))
+			stopped, err := orders.CoinsStoppedOn(ctx, tx, sessionDate)
+			if err != nil {
+				return err
+			}
+			snap := p.snapshot(now, in, lim, own, watched, sw, healthy, dayOrders(append(day, stopped...), o.ID, in.closes))
 			v := p.cfg.Checker.Check(pl.risk, snap)
 			ch := orders.Change{Actor: orders.Risk, Verdict: v.String(), At: now}
 			switch {
@@ -304,13 +308,14 @@ func rank(k signals.Kind) int {
 // inputs is what a proposal reads besides the orders.
 type inputs struct {
 	signals []signals.Signal
-	stops   map[string]*money.Price   // "strategy\x00symbol" → the stop rules' stop
-	closes  map[string]money.Price    // the date's checked closes
-	prior   map[string]money.Price    // the closes of the trading day before
-	primary string                    // the date's primary price source
-	held    map[string]money.Quantity // the account's shares, for the risk check
-	books   holdings.Books            // each strategy's book, for sizing sells
-	paused  map[string]string         // each paused strategy's reason
+	stops   map[string]*money.Price          // "strategy\x00symbol" → the stop rules' stop
+	closes  map[string]money.Price           // the date's checked closes
+	prior   map[string]money.Price           // the closes of the trading day before
+	primary string                           // the date's primary price source
+	held    map[string]money.Quantity        // the account's shares, for the risk check
+	books   holdings.Books                   // each strategy's book, for sizing sells
+	bought  map[string]map[string][]risk.Lot // each strategy's coins bought since prior
+	paused  map[string]string                // each paused strategy's reason
 	cash    money.Money
 	date    time.Time
 	// run is set for a scheduled run's proposal: closes are then the run's
@@ -387,15 +392,16 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 		}
 	}
 
-	if err := p.readBooks(ctx, in, d.Holdings, d.Cash); err != nil {
+	if err := p.readBooks(ctx, in, clock.Stocks, d.Holdings, d.Cash); err != nil {
 		return nil, err
 	}
 	return in, nil
 }
 
 // readBooks reads the holdings, cash, books, paused strategies and the
-// closes of the trading day before in.date.
-func (p *Proposer) readBooks(ctx context.Context, in *inputs, held holdings.Set, cash *holdings.Cash) error {
+// closes of the day before in.date in market, whose days the strategies
+// trade on.
+func (p *Proposer) readBooks(ctx context.Context, in *inputs, market clock.Market, held holdings.Set, cash *holdings.Cash) error {
 	q := p.cfg.Store.Reader()
 	if cash != nil {
 		in.cash = cash.Amount
@@ -416,12 +422,15 @@ func (p *Proposer) readBooks(ctx context.Context, in *inputs, held holdings.Set,
 		in.held[h.Symbol] = h.Quantity
 	}
 	// Each strategy's daily loss is measured from the closes of the
-	// trading day before the signal's date.
-	before, err := p.cfg.Calendar.PreviousTradingDay(in.date)
+	// day before the signal's date.
+	before, err := p.cfg.Calendar.DayBefore(market, in.date)
 	if err != nil {
 		return fmt.Errorf("proposal: %w", err)
 	}
-	in.prior, err = prices.LatestCloses(ctx, q, before)
+	if in.prior, err = prices.LatestCloses(ctx, q, before); err != nil {
+		return err
+	}
+	in.bought, err = orders.CoinsBought(ctx, q, before)
 	return err
 }
 
@@ -603,7 +612,7 @@ func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, own ma
 		Watchlist: watched,
 		Held:      in.held,
 		Cash:      in.cash,
-		Books:     risk.NewBooks(p.cfg.Strategy, own, bookHeld, bookCash, in.paused),
+		Books:     risk.NewBooks(p.cfg.Strategy, own, bookHeld, bookCash, in.bought, in.paused),
 		// The session's previous close is the signal's date's close.
 		LastCloses:    in.closes,
 		PriorCloses:   in.prior,
@@ -689,8 +698,11 @@ func (p *Proposer) coinProtect(s signals.Signal, in *inputs, pl plan, held money
 	if err != nil {
 		return plan{}, "", err
 	}
+	// It is an order of the run's own day, even when the next run, which the
+	// run's other orders are for, is on the day after.
 	now := in.run.at
 	pl.order.SendAt, pl.risk.SendAt = &now, &now
+	pl.order.Date, pl.risk.Session = in.date, in.date
 	pl.order.Quantity, pl.order.Price = held, &limit
 	pl.risk.Kind, pl.risk.Quantity, pl.risk.Price = risk.ProtectiveSell, held, limit
 	stop := ""

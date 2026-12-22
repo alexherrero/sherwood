@@ -5,12 +5,14 @@ import (
 	"database/sql"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/orders"
+	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
@@ -82,6 +84,51 @@ func (e *Executor) CancelLeftovers(ctx context.Context, strategy string, at time
 			return called, err
 		}
 		called = append(called, out)
+	}
+	return called, nil
+}
+
+// CallOffSells cancels strategy's approved sells of symbols that wait to go
+// out at its run at, because a stop rule sells the whole holding of each at
+// that same run: sending both would sell the same coins twice. Protective
+// sells are left alone. Nothing has gone to the broker yet, so no broker call
+// is made. It returns the orders it cancelled.
+func CallOffSells(ctx context.Context, st *store.Store, sw *halt.Switch, c clock.Clock, log *slog.Logger,
+	strategy string, at time.Time, symbols []string) ([]orders.Order, error) {
+	now := c.Now()
+	var called []orders.Order
+	err := orders.Update(ctx, st, func(tx *sql.Tx) error {
+		called = called[:0]
+		approved, err := orders.InState(ctx, tx, orders.Approved)
+		if err != nil {
+			return err
+		}
+		for _, o := range approved {
+			if !o.Scheduled() || o.Strategy != strategy || !o.SendAt.Equal(at) || o.Side != signals.SideSell ||
+				o.Protective() || !slices.Contains(symbols, o.Symbol) {
+				continue
+			}
+			when := now
+			if when.Before(o.Updated) {
+				when = o.Updated
+			}
+			o, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Cancelled, Actor: orders.Execution, At: when,
+				Reason: "It was not sent: at the run at " + at.In(clock.Eastern).Format("2006-01-02 15:04") +
+					" ET the price was at or below the stop, so a protective sell of the whole holding goes instead."})
+			if err != nil {
+				return err
+			}
+			called = append(called, o)
+		}
+		return nil
+	})
+	if err = sw.OrderError(ctx, err); err != nil {
+		return nil, err
+	}
+	for _, o := range called {
+		log.Info("sell called off for a protective sell", "strategy", o.Strategy, "symbol", o.Symbol, "signal", string(o.Kind),
+			"order_key", o.Key, "trading_date", o.Date.Format(clock.DateLayout), "from_state", string(orders.Approved),
+			"state", string(o.State))
 	}
 	return called, nil
 }

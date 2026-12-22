@@ -65,7 +65,7 @@ func (p *Proposer) ProposeRun(ctx context.Context, r Run) (Result, error) {
 	for _, s := range r.Plan.Suggestions {
 		in.stops[stopKey(s.Strategy, s.Symbol)] = s.Stop
 	}
-	if err := p.readBooks(ctx, in, r.Holdings, r.Cash); err != nil {
+	if err := p.readBooks(ctx, in, market, r.Holdings, r.Cash); err != nil {
 		return res, err
 	}
 
