@@ -5,18 +5,21 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/proposal"
 	"github.com/alexherrero/sherwood/internal/scheduler"
@@ -291,6 +294,67 @@ func (sr *strategyRuns) readBook(ctx context.Context, q prices.Querier, in *runI
 	return nil
 }
 
+// evaluate runs the strategy's rules on the run's checked prices and the
+// holdings in in. It records nothing.
+func (sr *strategyRuns) evaluate(ctx context.Context, r scheduler.Run, in *runInputs) (*signals.Plan, error) {
+	rp := in.prices
+	var err error
+	bars := map[string][]prices.Bar{}
+	from := r.TradingDate.AddDate(0, 0, -historyDays(r.TradingDate, in.holdings))
+	before := r.TradingDate.AddDate(0, 0, -1)
+	// The held stocks too: a buy_and_hold strategy sells a holding that
+	// has left its list.
+	for _, sym := range slices.Concat(in.Watched, in.Held) {
+		if _, done := bars[sym]; done {
+			continue
+		}
+		if bars[sym], err = prices.History(ctx, sr.store.Reader(), rp.PrimarySource, sym, from, before); err != nil {
+			return nil, err
+		}
+	}
+	extras, err := signals.LoadExtras(ctx, sr.store.Reader(), in.file, rp.PrimarySource, slices.Sorted(maps.Keys(bars)))
+	if err != nil {
+		return nil, err
+	}
+	return signals.EvaluateRun(signals.RunInputs{Strategy: in.file, Name: in.Strategy, Date: r.TradingDate, At: r.Scheduled,
+		Prices: rp, Bars: bars, Holdings: in.holdings, Extras: extras})
+}
+
+// callOffStoppedSells calls off, before anything is sent, each approved sell
+// of a coin whose stop rule fires at this same run. The protective sell the
+// run then makes covers the whole holding, so sending both would sell the
+// same coins twice. The approved sell gives way because its limit was set at
+// an earlier run's higher price and may not fill.
+func (sr *strategyRuns) callOffStoppedSells(ctx context.Context, r scheduler.Run, in *runInputs, log *slog.Logger) error {
+	due, err := orders.SentAt(ctx, sr.store.Reader(), in.Strategy, r.Scheduled)
+	if err != nil {
+		return err
+	}
+	if !slices.ContainsFunc(due, func(o orders.Order) bool {
+		return o.State == orders.Approved && o.Side == signals.SideSell && !o.Protective() && coins.IsSymbol(o.Symbol)
+	}) {
+		return nil
+	}
+	if err := sr.readBook(ctx, sr.store.Reader(), in, sr.clock.Now()); err != nil {
+		return err
+	}
+	plan, err := sr.evaluate(ctx, r, in)
+	if err != nil {
+		return err
+	}
+	var stopped []string
+	for _, s := range plan.Signals {
+		if s.Kind == signals.KindStopSell && coins.IsSymbol(s.Symbol) {
+			stopped = append(stopped, s.Symbol)
+		}
+	}
+	if len(stopped) == 0 {
+		return nil
+	}
+	_, err = execution.CallOffSells(ctx, sr.store, sr.halts, sr.clock, log, in.Strategy, r.Scheduled, stopped)
+	return err
+}
+
 // run is one scheduled run of the strategy named name.
 func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) error {
 	log := sr.log.With("job", r.Job, "trading_date", r.Date(), "input_hash", r.InputHash)
@@ -352,6 +416,9 @@ func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) e
 		return err
 	}
 	if sr.exec != nil {
+		if err := sr.callOffStoppedSells(ctx, r, in, log); err != nil {
+			return err
+		}
 		res, err := sr.exec.SendRun(ctx, name, at, agreed)
 		if res != nil {
 			log.Info("orders sent", "reason", fmt.Sprintf("%d sent, %d blocked by the risk check, %d held by the stop switch, %d stops called off",
@@ -366,25 +433,7 @@ func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) e
 	if err := sr.readBook(ctx, sr.store.Reader(), in, sr.clock.Now()); err != nil {
 		return err
 	}
-	bars := map[string][]prices.Bar{}
-	from := r.TradingDate.AddDate(0, 0, -historyDays(r.TradingDate, in.holdings))
-	before := r.TradingDate.AddDate(0, 0, -1)
-	// The held stocks too: a buy_and_hold strategy sells a holding that
-	// has left its list.
-	for _, sym := range slices.Concat(in.Watched, in.Held) {
-		if _, done := bars[sym]; done {
-			continue
-		}
-		if bars[sym], err = prices.History(ctx, sr.store.Reader(), rp.PrimarySource, sym, from, before); err != nil {
-			return err
-		}
-	}
-	extras, err := signals.LoadExtras(ctx, sr.store.Reader(), in.file, rp.PrimarySource, slices.Sorted(maps.Keys(bars)))
-	if err != nil {
-		return err
-	}
-	plan, err := signals.EvaluateRun(signals.RunInputs{Strategy: in.file, Name: name, Date: r.TradingDate, At: at,
-		Prices: rp, Bars: bars, Holdings: in.holdings, Extras: extras})
+	plan, err := sr.evaluate(ctx, r, in)
 	if err != nil {
 		return err
 	}

@@ -322,3 +322,111 @@ func TestLiveModeNeedsAPaperBrokerForAPaperOnlyStrategy(t *testing.T) {
 		t.Errorf("New = %v, want a refusal naming paper_only", err)
 	}
 }
+
+// Coins that a sell already sent covers are not sold again: a second
+// sell passes the risk check only for the coins left.
+func TestCoinsAlreadyBeingSoldAreNotSoldAgain(t *testing.T) {
+	sat := time.Date(2026, 3, 7, 0, 0, 0, 0, clock.Eastern)
+	at := sat.Add(15*time.Hour + 55*time.Minute)
+	for _, tc := range []struct {
+		stop string
+		want orders.State
+	}{{"0.002", orders.Blocked}, {"0.0015", orders.Accepted}} {
+		h, _ := coinHarness(t, true)
+		h.coinClose(t, sat.AddDate(0, 0, -1), "50000.00")
+		h.holdCoin(t, "0.002")
+		h.clock.Set(at)
+		price := map[string]money.Price{"CRYPTO:BTC": *p("49000.00")}
+		first := h.runOrder(t, signals.KindTrim, "0.0005", p("48510.00"), sat)
+		if _, err := h.ex.SendRun(context.Background(), "test-coin", at, price); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.get(t, first.ID).State; got != orders.Accepted {
+			t.Fatalf("the first sell is %s", got)
+		}
+		stop := h.runOrder(t, signals.KindStopSell, tc.stop, p("48510.00"), sat)
+		if _, err := h.ex.SendRun(context.Background(), "test-coin", at, price); err != nil {
+			t.Fatal(err)
+		}
+		if got := h.get(t, stop.ID); got.State != tc.want {
+			t.Errorf("a stop's sell of %s of 0.002 with 0.0005 being sold is %s, want %s: %s", tc.stop, got.State, tc.want, got.Verdict)
+		}
+	}
+}
+
+// A stop found hit at Friday's last run and filled on Saturday counts on
+// Saturday: the coin is not bought back that day.
+func TestACoinItsStopSoldOvernightIsNotBoughtBackThatDay(t *testing.T) {
+	h, _ := coinHarness(t, true)
+	sat := time.Date(2026, 3, 7, 0, 0, 0, 0, clock.Eastern)
+	at := sat.Add(15*time.Hour + 55*time.Minute)
+	h.coinClose(t, sat.AddDate(0, 0, -1), "50000.00")
+	h.holdCoin(t, "0.002")
+	stop := h.runOrder(t, signals.KindStopSell, "0.002", p("38610.00"), sat.AddDate(0, 0, -1))
+	morning := sat.Add(9*time.Hour + 25*time.Minute)
+	if err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+		for _, to := range []orders.State{orders.Submitted, orders.Accepted} {
+			if _, err := orders.Move(context.Background(), tx, stop.ID, orders.Change{To: to, Actor: orders.Execution,
+				Reason: "test", At: sat.Add(-8 * time.Hour)}); err != nil {
+				return err
+			}
+		}
+		_, _, err := orders.RecordFill(context.Background(), tx, stop.ID, orders.NewFill{Date: sat, Quantity: q("0.002"),
+			Price: *p("39000.00"), Reason: "test", Actor: orders.Broker, At: morning})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	buy := h.runOrder(t, signals.KindBuy, "0.001", p("50400.00"), sat)
+	h.clock.Set(at)
+	if _, err := h.ex.SendRun(context.Background(), "test-coin", at, map[string]money.Price{"CRYPTO:BTC": *p("50000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.get(t, buy.ID); got.State != orders.Blocked || !strings.Contains(got.Verdict, "Refused: "+risk.CheckSameDay) {
+		t.Errorf("the buy is %s: %s", got.State, got.Verdict)
+	}
+}
+
+// A coin bought today is measured from the price paid, not from yesterday's
+// close: BTC closed at 50000.00, fell, and was bought at 39000.00.
+func TestACoinBoughtTodayDoesNotCountItsFallBefore(t *testing.T) {
+	sat := time.Date(2026, 3, 7, 0, 0, 0, 0, clock.Eastern)
+	at := sat.Add(15*time.Hour + 55*time.Minute)
+	for _, tc := range []struct {
+		name string
+		// filled is when the buy filled; Friday's UTC day closed at 19:00 ET.
+		filled time.Time
+		want   orders.State
+	}{
+		{"bought since the close", sat.Add(-5 * time.Hour), orders.Accepted},
+		{"bought before the close", sat.Add(-5*time.Hour - time.Second), orders.Blocked},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, _ := coinHarness(t, true)
+			h.coinClose(t, sat.AddDate(0, 0, -1), "50000.00")
+			h.holdCoin(t, "0.002")
+			bought := h.runOrder(t, signals.KindBuy, "0.002", p("39400.00"), sat.AddDate(0, 0, -1))
+			if err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+				for _, to := range []orders.State{orders.Submitted, orders.Accepted} {
+					if _, err := orders.Move(context.Background(), tx, bought.ID, orders.Change{To: to, Actor: orders.Execution,
+						Reason: "test", At: tc.filled}); err != nil {
+						return err
+					}
+				}
+				_, _, err := orders.RecordFill(context.Background(), tx, bought.ID, orders.NewFill{Date: sat, Quantity: q("0.002"),
+					Price: *p("39000.00"), Reason: "test", Actor: orders.Broker, At: tc.filled})
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+			sell := h.runOrder(t, signals.KindSell, "0.002", p("38610.00"), sat)
+			h.clock.Set(at)
+			if _, err := h.ex.SendRun(context.Background(), "test-coin", at, map[string]money.Price{"CRYPTO:BTC": *p("39000.00")}); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.get(t, sell.ID); got.State != tc.want {
+				t.Errorf("the sell is %s, want %s: %s", got.State, tc.want, got.Verdict)
+			}
+		})
+	}
+}

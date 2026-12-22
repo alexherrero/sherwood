@@ -334,6 +334,28 @@ func LoadRun(ctx context.Context, q Querier, strategy string, at time.Time) (*Ru
 	return r, nil
 }
 
+// LatestRunDate is the trading date of strategy's newest run at or before at
+// that checked prices, midnight Eastern, or the zero time when none has.
+func LatestRunDate(ctx context.Context, q Querier, strategy string, at time.Time) (time.Time, error) {
+	rows, err := q.QueryContext(ctx, `SELECT trading_date FROM run_prices WHERE strategy = ? AND run_at <= ?
+		ORDER BY run_at DESC LIMIT 1`, strategy, store.FormatTime(at))
+	if err != nil {
+		return time.Time{}, fmt.Errorf("prices: reading the latest run's date: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var d time.Time
+	for rows.Next() {
+		var text string
+		if err := rows.Scan(&text); err != nil {
+			return time.Time{}, fmt.Errorf("prices: reading the latest run's date: %w", err)
+		}
+		if d, err = time.ParseInLocation(clock.DateLayout, text, clock.Eastern); err != nil {
+			return time.Time{}, fmt.Errorf("prices: reading the latest run's date: %w", err)
+		}
+	}
+	return d, rows.Err()
+}
+
 // LatestRunPrices reads each stock's newest agreed run price recorded for
 // strategy at or before at, for a preview of a scheduled order.
 func LatestRunPrices(ctx context.Context, q Querier, strategy string, at time.Time) (map[string]money.Price, error) {

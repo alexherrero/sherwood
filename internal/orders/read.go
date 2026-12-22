@@ -10,6 +10,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -258,4 +259,50 @@ func CryptoVolume(ctx context.Context, q Querier, strategy string, at time.Time)
 		return money.Money{}, fmt.Errorf("orders: reading %s's crypto volume: %w", strategy, err)
 	}
 	return total, nil
+}
+
+// CoinsStoppedOn is each coin's protective sell that filled on date but was
+// made for an earlier one: a stop found hit at a day's last run fills at the
+// next day's first. The same-day rule counts it on the day the coins were sold.
+func CoinsStoppedOn(ctx context.Context, q Querier, date time.Time) ([]Order, error) {
+	day := clock.DateOf(date).Format(clock.DateLayout)
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders AS o
+		WHERE o.kind = 'stop_sell' AND o.symbol GLOB 'CRYPTO:*' AND o.trading_date <> ?
+		  AND EXISTS (SELECT 1 FROM fills AS f WHERE f.order_id = o.id AND f.trading_date = ?)
+		ORDER BY o.id`, day, day)
+}
+
+// CoinsBought is each strategy's buys of each coin since the coin's latest
+// usable close on or before through (the close prices.LatestCloses gives),
+// oldest first, by strategy and symbol, for risk.Book.Bought. A coin's day is
+// the UTC day, so its close is at 00:00 UTC the day after. A coin with no such
+// close is absent.
+func CoinsBought(ctx context.Context, q Querier, through time.Time) (map[string]map[string][]risk.Lot, error) {
+	rows, err := q.QueryContext(ctx, `SELECT o.strategy, o.symbol, f.quantity, f.price
+		FROM fills AS f JOIN orders AS o ON o.id = f.order_id
+		WHERE o.side = 'buy' AND o.symbol GLOB 'CRYPTO:*'
+		  AND f.filled_at >= (SELECT date(max(u.trading_date), '+1 day') || 'T00:00:00.000000000Z' FROM usable_bars AS u
+		                      WHERE u.symbol = o.symbol AND u.trading_date <= ?)
+		ORDER BY f.filled_at, f.id`,
+		clock.DateOf(through).Format(clock.DateLayout))
+	if err != nil {
+		return nil, fmt.Errorf("orders: reading the coins bought: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]map[string][]risk.Lot{}
+	for rows.Next() {
+		var strategy, symbol string
+		var lot risk.Lot
+		if err := rows.Scan(&strategy, &symbol, &lot.Quantity, &lot.Price); err != nil {
+			return nil, fmt.Errorf("orders: reading the coins bought: %w", err)
+		}
+		if out[strategy] == nil {
+			out[strategy] = map[string][]risk.Lot{}
+		}
+		out[strategy][symbol] = append(out[strategy][symbol], lot)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("orders: reading the coins bought: %w", err)
+	}
+	return out, nil
 }

@@ -180,6 +180,20 @@ func (c *Calendar) PreviousTradingDay(t time.Time) (time.Time, error) {
 	return c.step(t, -1)
 }
 
+// DayBefore returns midnight Eastern at the start of the day market m last
+// closed before t's Eastern date: the previous trading day, or for a market
+// that trades every day the previous calendar day.
+func (c *Calendar) DayBefore(m Market, t time.Time) (time.Time, error) {
+	h, ok := HoursOf(m)
+	if !ok {
+		return time.Time{}, fmt.Errorf("clock: no hours for market %q", m)
+	}
+	if h.OpenEveryDay() {
+		return DateOf(t).AddDate(0, 0, -1), nil
+	}
+	return c.PreviousTradingDay(t)
+}
+
 func (c *Calendar) step(t time.Time, dir int) (time.Time, error) {
 	k := civilOf(t)
 	// The longest run of closed days is a few days; a year is a safe bound.

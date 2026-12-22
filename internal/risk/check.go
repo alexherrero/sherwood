@@ -292,9 +292,10 @@ func (c checker) orderCount() Result {
 
 // dailyLoss: when the strategy's shares have lost its limit over the last
 // trading day, valued at the closes of the day before (PriorCloses) and the
-// last closes, its trading stops for the session. Only the strategy's own
-// book counts. Applies to buys and ordinary sells; protective sells are not
-// blocked.
+// last closes, its trading stops for the session. Coins bought since the
+// prior close are measured from what they cost (valueBefore). Only the
+// strategy's own book counts. Applies to buys and ordinary sells; protective
+// sells are not blocked.
 func (c checker) dailyLoss() Result {
 	const name = CheckDailyLoss
 	b, r := c.book(name)
@@ -312,7 +313,7 @@ func (c checker) dailyLoss() Result {
 		if !ok || !okPrior || prior.IsZero() {
 			return refuse(name, fmt.Sprintf("There are not two closes for %s to measure %s's loss over the last trading day by.", sym, c.o.Strategy))
 		}
-		before = before.Add(prior.Mul(b.Held[sym]))
+		before = before.Add(valueBefore(prior, b.Held[sym], b.Bought[sym]))
 		after = after.Add(last.Mul(b.Held[sym]))
 	}
 	loss := before.Sub(after)
@@ -324,6 +325,22 @@ func (c checker) dailyLoss() Result {
 		return pass(name, fmt.Sprintf("%s's shares did not lose money over the last trading day; its limit is %s.", c.o.Strategy, dollars(limit)))
 	}
 	return pass(name, fmt.Sprintf("%s's shares lost %s over the last trading day, under its %s limit.", c.o.Strategy, dollars(loss), dollars(limit)))
+}
+
+// valueBefore is what a holding was worth at the start of the measured day:
+// the shares held then at the prior close, and those bought since at the
+// price paid. Shares sold since are taken to be the oldest, so the ones left
+// are the ones bought last.
+func valueBefore(prior money.Price, held money.Quantity, bought []Lot) money.Money {
+	var total money.Money
+	for _, lot := range slices.Backward(bought) {
+		older, err := held.Sub(lot.Quantity)
+		if err != nil { // fewer are left than were bought here
+			return total.Add(lot.Price.Mul(held))
+		}
+		total, held = total.Add(lot.Price.Mul(lot.Quantity)), older
+	}
+	return total.Add(prior.Mul(held))
 }
 
 // holdings: at most the strategy's limit (and never more than

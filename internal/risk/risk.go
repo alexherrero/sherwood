@@ -124,7 +124,7 @@ type Snapshot struct {
 	LastCloses map[string]money.Price
 	// PriorCloses is each stock's checked close on the trading day before
 	// LastCloses' day. A strategy's daily loss is its shares' fall from
-	// these closes to LastCloses.
+	// these closes to LastCloses; see Book.Bought for coins bought since.
 	PriorCloses map[string]money.Price
 	// DayOrders are the session's other orders; see DayOrder.
 	DayOrders []DayOrder
@@ -144,6 +144,10 @@ type Book struct {
 	Stocks []string
 	// Held is the shares the book holds of each stock.
 	Held map[string]money.Quantity
+	// Bought is the book's buys of each coin after the coin's close in
+	// Snapshot.PriorCloses, oldest first. The daily loss measures those coins
+	// from the price paid, not from a close they were not held at.
+	Bought map[string][]Lot
 	// Cash is the book's cash, before its open buys settle.
 	Cash money.Money
 	// Paused is why the strategy is paused, or "" when it is not. A paused
@@ -151,19 +155,27 @@ type Book struct {
 	Paused string
 }
 
+// Lot is a quantity bought at one price.
+type Lot struct {
+	Quantity money.Quantity
+	Price    money.Price
+}
+
 // NewBooks builds Snapshot.Books from the strategy file, for each strategy's
 // own stocks, each strategy's limits in force (limits.StrategiesInForce),
-// each book's shares and cash, and each paused strategy's reason, by
-// strategy name. A strategy with nothing recorded yet gets an empty book.
+// each book's shares and cash, the coins it has bought since the prior close
+// (orders.CoinsBought), and each paused strategy's reason, by strategy name.
+// A strategy with nothing recorded yet gets an empty book.
 func NewBooks(file *config.Strategy, lims map[string]config.StrategyLimits, held map[string]map[string]money.Quantity,
-	cash map[string]money.Money, paused map[string]string) map[string]Book {
+	cash map[string]money.Money, bought map[string]map[string][]Lot, paused map[string]string) map[string]Book {
 	stocks := make(map[string][]string, len(file.Strategies))
 	for _, def := range file.Strategies {
 		stocks[def.Name] = def.Stocks
 	}
 	out := make(map[string]Book, len(lims))
 	for name, l := range lims {
-		out[name] = Book{Limits: l, Stocks: stocks[name], Held: held[name], Cash: cash[name], Paused: paused[name]}
+		out[name] = Book{Limits: l, Stocks: stocks[name], Held: held[name], Bought: bought[name], Cash: cash[name],
+			Paused: paused[name]}
 	}
 	return out
 }

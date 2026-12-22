@@ -276,12 +276,11 @@ func covers(stops []orders.Order) money.Quantity {
 // load reads everything the run needs.
 func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope) (*run, error) {
 	q := e.store.Reader()
-	prevDay := e.calendar.PreviousTradingDay
-	if scope.market == clock.Crypto {
-		// A coin trades every day: the day before is the calendar day.
-		prevDay = func(d time.Time) (time.Time, error) { return d.AddDate(0, 0, -1), nil }
+	market := scope.market
+	if market == "" {
+		market = clock.Stocks
 	}
-	prev, err := prevDay(session)
+	prev, err := e.calendar.DayBefore(market, session)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
@@ -328,7 +327,7 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 	}
 	// Each strategy's daily loss is measured from the closes of the trading
 	// day before prev to prev's.
-	before, err := prevDay(prev)
+	before, err := e.calendar.DayBefore(market, prev)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
@@ -339,15 +338,23 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 	if scope.run != nil {
 		// At a run the last closes are the run's checked prices, and the
 		// daily loss is measured from the previous trading day's closes.
-		prior, r.closes = r.closes, scope.prices
+		prior, r.closes, before = r.closes, scope.prices, prev
+	}
+	bought, err := orders.CoinsBought(ctx, q, before)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
 	}
 
 	day, err := orders.ForDate(ctx, q, session)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
 	}
+	stopped, err := orders.CoinsStoppedOn(ctx, q, session)
+	if err != nil {
+		return nil, fmt.Errorf("execution: %w", err)
+	}
 	var dayOrders []risk.DayOrder
-	for _, o := range day {
+	for _, o := range append(day, stopped...) {
 		if o.State == orders.Approved && scope.takes(o) {
 			switch o.Type {
 			case orders.SellAtOpen, orders.LimitSell:
@@ -375,6 +382,9 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 		if o.Type == orders.Stop {
 			r.resting[bookOf(o)] = append(r.resting[bookOf(o)], o)
 		}
+	}
+	if err := r.lessCoinSells(ctx, q); err != nil {
+		return nil, err
 	}
 	if r.lost, err = lostStops(ctx, q); err != nil {
 		return nil, err
@@ -434,13 +444,40 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 		Sectors:       e.strategy.Sectors,
 		Watchlist:     watched,
 		Cash:          cash,
-		Books:         risk.NewBooks(e.strategy, own, bookHeld, bookCash, books.Reasons(paused)),
+		Books:         risk.NewBooks(e.strategy, own, bookHeld, bookCash, bought, books.Reasons(paused)),
 		LastCloses:    r.closes,
 		PriorCloses:   prior,
 		DayOrders:     dayOrders,
 		BrokerHealthy: healthy,
 	}
 	return r, nil
+}
+
+// lessCoinSells takes the coins that sells already sent have still to fill
+// out of the shares held, so no second sell of the same coins passes the risk
+// check. The paper broker settles every earlier run's sells before a run
+// sends, unanswered ones included, so these are the run's own. A stock needs none of this: its stop rests at the broker and is
+// resized before each sell.
+func (r *run) lessCoinSells(ctx context.Context, q orders.Querier) error {
+	sent, err := orders.InState(ctx, q, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown)
+	if err != nil {
+		return fmt.Errorf("execution: %w", err)
+	}
+	for _, o := range sent {
+		if o.Side != signals.SideSell || !coins.IsSymbol(o.Symbol) {
+			continue
+		}
+		left := o.Quantity
+		fills, err := orders.Fills(ctx, q, o.ID)
+		if err != nil {
+			return fmt.Errorf("execution: %w", err)
+		}
+		for _, f := range fills {
+			left, _ = left.Sub(least(f.Quantity, left))
+		}
+		r.held[o.Symbol], _ = r.held[o.Symbol].Sub(least(left, r.held[o.Symbol]))
+	}
+	return nil
 }
 
 // counts reports whether a session order that is not part of this run counts

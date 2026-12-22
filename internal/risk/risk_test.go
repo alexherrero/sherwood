@@ -65,6 +65,22 @@ func snapshot() Snapshot {
 	}
 }
 
+func lot(quantity, price string) Lot { return Lot{Quantity: q(quantity), Price: p(price)} }
+
+// coinHeld gives the strategy "test" held of a made-up BTC, bought of it since
+// the prior close. It is at $40.00 now and, unless s says otherwise, closed at
+// $100.00 the day before.
+func coinHeld(s *Snapshot, held string, bought ...Lot) {
+	b := s.Books["test"]
+	b.Held = map[string]money.Quantity{"CRYPTO:BTC": q(held)}
+	b.Bought = map[string][]Lot{"CRYPTO:BTC": bought}
+	s.Books["test"] = b
+	s.LastCloses["CRYPTO:BTC"] = p("40.00")
+	if _, ok := s.PriorCloses["CRYPTO:BTC"]; !ok {
+		s.PriorCloses["CRYPTO:BTC"] = p("100.00")
+	}
+}
+
 // buy is 5 CCC at a $10.10 limit: $50.50.
 func buy() Order {
 	return Order{Strategy: "test", Symbol: "CCC", Kind: Buy, Quantity: q("5"), Price: p("10.10"), Session: tradingDay}
@@ -222,6 +238,32 @@ func TestEachLimit(t *testing.T) {
 			s.Held["EEE"] = q("100")
 			s.LastCloses["EEE"], s.PriorCloses["EEE"] = p("10.00"), p("90.00")
 		}, CheckDailyLoss, true, "test's shares did not lose money"},
+
+		// A coin bought since the prior close counts from the price paid.
+		{"a coin bought after its fall lost nothing", buy, func(_ *Order, s *Snapshot) {
+			coinHeld(s, "2", lot("2", "40.00"))
+		}, CheckDailyLoss, true, "test's shares did not lose money"},
+		{"a coin that fell after it was bought", buy, func(_ *Order, s *Snapshot) {
+			s.PriorCloses["CRYPTO:BTC"] = p("30.00") // below the price paid
+			coinHeld(s, "2", lot("2", "65.00"))
+		}, CheckDailyLoss, false, "test's shares lost $50.00 over the last trading day"},
+		{"coins held before and bought since", buy, func(_ *Order, s *Snapshot) {
+			coinHeld(s, "1.5", lot("0.5", "44.00")) // 100 - 40, and 22 - 20
+			limitsOf(s, func(l *config.StrategyLimits) { l.DailyLossLimit = m("100.00") })
+		}, CheckDailyLoss, true, "test's shares lost $62.00 over the last trading day"},
+		{"coins bought since and partly sold", buy, func(_ *Order, s *Snapshot) {
+			coinHeld(s, "1", lot("3", "50.00"))
+		}, CheckDailyLoss, true, "test's shares lost $10.00 over the last trading day"},
+		{"a cheap buy sold again does not hide a loss on a dear one", buy, func(_ *Order, s *Snapshot) {
+			coinHeld(s, "2", lot("2", "10.00"), lot("2", "65.00"))
+		}, CheckDailyLoss, false, "test's shares lost $50.00 over the last trading day"},
+		{"part of an earlier buy is left", buy, func(_ *Order, s *Snapshot) {
+			coinHeld(s, "3", lot("2", "45.00"), lot("2", "50.00")) // 1 at 45, 2 at 50
+		}, CheckDailyLoss, true, "test's shares lost $25.00 over the last trading day"},
+		{"a coin with no close the day before", buy, func(_ *Order, s *Snapshot) {
+			coinHeld(s, "2", lot("2", "40.00"))
+			delete(s.PriorCloses, "CRYPTO:BTC")
+		}, CheckDailyLoss, false, "There are not two closes for CRYPTO:BTC"},
 
 		// Number of holdings.
 		{"holdings at the limit", buy, func(_ *Order, s *Snapshot) { limitsOf(s, func(l *config.StrategyLimits) { l.MaxHoldings = 3 }) },
