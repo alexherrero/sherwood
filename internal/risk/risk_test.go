@@ -385,6 +385,10 @@ func TestEachLimit(t *testing.T) {
 			o.Symbol = "CRYPTO:BTC"
 			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: Sell, Value: m("10.00")}}
 		}, CheckSameDay, true, "CRYPTO:BTC is a coin, so it may be bought and sold in one day"},
+		{"a coin its stop sold today is not bought back", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: ProtectiveSell, Value: m("10.00")}}
+		}, CheckSameDay, false, "CRYPTO:BTC already has a protective sell today"},
 		{"a coin bought today may be sold", sell, func(o *Order, s *Snapshot) {
 			o.Symbol = "CRYPTO:BTC"
 			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: Buy, Value: m("10.00")}}

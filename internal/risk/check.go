@@ -485,19 +485,25 @@ func (c checker) sharesHeld() Result {
 }
 
 // sameDay: no buying and selling the same stock on the same day. Applies to
-// buys and ordinary sells of stocks. A coin passes: the rule keeps clear of
-// the pattern-day-trader rule, which covers stocks only, and a coin held
-// overnight is sold in the morning and bought again that afternoon.
+// buys and ordinary sells. A coin may be traded both ways: the rule keeps
+// clear of the pattern-day-trader rule, which covers stocks only, and a coin
+// held overnight is sold in the morning and bought again that afternoon. But
+// a coin its stop has sold today is not bought back today: with the shares
+// gone, the daily loss limit no longer sees that loss.
 func (c checker) sameDay() Result {
 	const name = CheckSameDay
-	if coins.IsSymbol(c.o.Symbol) {
-		return pass(name, fmt.Sprintf("%s is a coin, so it may be bought and sold in one day.", c.o.Symbol))
-	}
+	coin := coins.IsSymbol(c.o.Symbol)
 	for _, d := range c.s.DayOrders {
+		if coin && d.Kind != ProtectiveSell {
+			continue
+		}
 		if d.Symbol == c.o.Symbol && d.Kind.IsSell() != c.o.Kind.IsSell() {
 			return refuse(name, fmt.Sprintf("%s already has a %s today, so this %s would trade it both ways in one day.",
 				c.o.Symbol, d.Kind, c.o.Kind))
 		}
+	}
+	if coin {
+		return pass(name, fmt.Sprintf("%s is a coin, so it may be bought and sold in one day.", c.o.Symbol))
 	}
 	return pass(name, fmt.Sprintf("%s has no opposite order today.", c.o.Symbol))
 }
