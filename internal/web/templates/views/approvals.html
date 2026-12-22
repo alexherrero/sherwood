@@ -117,5 +117,18 @@
 <p class="card-foot field-hint">Only an approval device can propose.</p>
 </section>
 {{- end}}
+{{with .Hand -}}
+<section class="card" aria-labelledby="hand-orders">
+<div class="card-head">
+<h2 class="card-title" id="hand-orders">Place an order by hand</h2>
+</div>
+<p class="card-body field-hint">Buy or sell for one strategy yourself. Placing it approves it.</p>
+<ul class="rows">
+{{- range .}}
+<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}</span><span class="row-value">Buy or sell<span aria-hidden="true"> ›</span></span></a></li>
+{{- end}}
+</ul>
+</section>
+{{- end}}
 {{- end}}
 {{- end}}

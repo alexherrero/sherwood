@@ -105,7 +105,7 @@ Open the broker's app and check, holding by holding:
 - **Opened** is the date the broker created the position, in New York time. If you sold out of a stock and bought it back, it may be an earlier date than you expect; make a note of any you see.
 - **Cash** matches what the app calls your cash. Brokers show several cash figures, such as cash, buying power and withdrawable cash. If `Cash:` matches a different one, or none of them, note which. Sherwood may be reading the wrong one of the broker's cash fields, and that has to be fixed before live trading.
 
-Then open the Portfolio view on your phone. It should show the same holdings and cash. Values stay "Not available" until sherwood's after-close price job has stored a checked closing price for each stock.
+Then open the Holdings view on your phone. It should show the same holdings and cash. Values stay "Not available" until sherwood's after-close price job has stored a checked closing price for each stock.
 
 Finally, check that nothing was ordered: the broker's app should show no new order.
 

@@ -43,7 +43,7 @@ func TestPortfolioSummaryShowsTodaysChange(t *testing.T) {
 		`<span class="gain-pill delta delta--up"><span aria-hidden="true">▲ </span>&#43;$5.00, up 1.5%</span>`,
 		`Today <span class="delta delta--down">−$2.00, down 0.6%</span>`)
 	// Home reads the same summary.
-	wantIn(t, f.page("/"), `<p class="home-day">Today <span class="delta delta--down">−$2.00, down 0.6%</span></p>`)
+	wantIn(t, f.page("/"), `<p class="summary-day">Today <span class="delta delta--down">−$2.00, down 0.6%</span></p>`)
 }
 
 func TestPortfolioSaysWhyTodaysChangeIsMissing(t *testing.T) {
@@ -97,7 +97,7 @@ func TestPortfolioShowsTheWatchlistBeforeAnImport(t *testing.T) {
 	f.recordPrices("2026-11-13", priceCheck{symbol: "CCCC", outcome: "agreed", close: "31.50"})
 	body := f.page("/portfolio")
 	wantIn(t, body, "Holdings not imported yet.", "Watchlist · 1", `<a class="stock-row" href="/stock/CCCC">`, "$31.50")
-	wantNotIn(t, body, "Holdings ·")
+	wantNotIn(t, body, `id="holdings"`)
 	wantIn(t, f.page("/stock/CCCC"), "Not held. CCCC is on the watchlist")
 }
 

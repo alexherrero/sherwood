@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/alexherrero/sherwood/internal/limits"
@@ -19,16 +20,20 @@ func (f *fixture) resume(strategy, reason, from string) *httptest.ResponseRecord
 	return f.postSwitch(resumePath, token, c, fromAddr(from), strategyField, strategy, reasonField, reason)
 }
 
-func TestSettingsListsEachStrategysLimits(t *testing.T) {
+func TestSettingsListsEachStrategyAndItsPageItsLimits(t *testing.T) {
 	f, _ := newTradingFixture(t)
-	body := f.page("/settings")
-	wantIn(t, body, `<h2 class="card-title" id="strategies">Strategies</h2>`,
-		"example-trend", "example-pullback",
-		"Most holdings", `<span class="row-value">10</span>`, `<span class="row-value">5</span>`,
-		`<span class="row-value">$50.00</span>`, `<span class="row-value">$100.00</span>`,
+	wantIn(t, f.page("/settings"), `<h2 class="card-title" id="strategies">Strategies</h2>`,
+		`<a class="row row-link" href="/strategies/example-trend">`, `<a class="row row-link" href="/strategies/example-pullback">`)
+	body := f.page("/strategies/example-pullback")
+	wantIn(t, body, `<form class="card-body stack" method="post" action="/settings/strategies/limits">`,
+		`<input type="hidden" name="strategy" value="example-pullback">`,
+		"Most holdings", `<span class="row-value">5</span>`,
+		`<span class="row-value">$50.00</span>`,
 		`<span class="row-meta">From the top-level limits</span>`,
-		"Pauses after a fall from its peak of", `<span class="row-value">15% (0.15)</span>`, `<span class="row-value">10% (0.10)</span>`)
+		"Pauses after a fall from its peak of", `<span class="row-value">10% (0.10)</span>`)
 	wantNotIn(t, body, "Resume example-")
+	wantIn(t, f.page("/strategies/example-trend"), `<span class="row-value">10</span>`, `<span class="row-value">$100.00</span>`,
+		`<span class="row-value">15% (0.15)</span>`)
 }
 
 func TestAPausedStrategyIsShownAndResumedOnlyFromAnApprovalDeviceWithAReason(t *testing.T) {
@@ -37,12 +42,13 @@ func TestAPausedStrategyIsShownAndResumedOnlyFromAnApprovalDeviceWithAReason(t *
 		store.FormatTime(f.clock.Now()), "The book fell 12.0% from its peak."); err != nil {
 		t.Fatal(err)
 	}
-	wantIn(t, f.page("/settings"), `<span class="badge badge--blocked">Paused</span>`,
-		"The book fell 12.0% from its peak.", "Resume example-pullback")
+	wantIn(t, f.page("/settings"), `<span class="badge badge--blocked">Paused</span>`, "The book fell 12.0% from its peak.")
+	wantIn(t, f.page("/strategies/example-pullback"), "Paused Mon 16 Nov 2026", "The book fell 12.0% from its peak.",
+		`<form class="stack" method="post" action="/settings/strategies/resume">`, "Resume example-pullback")
 
 	wantResult := func(w *httptest.ResponseRecorder, result string) {
 		t.Helper()
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/settings?strategy="+result+"#strategies" {
+		if w.Code != http.StatusSeeOther || !strings.HasSuffix(w.Header().Get("Location"), "?strategy="+result+"#result") {
 			t.Fatalf("answer = %d to %q, want 303 to the %s result", w.Code, w.Header().Get("Location"), result)
 		}
 	}
@@ -51,10 +57,14 @@ func TestAPausedStrategyIsShownAndResumedOnlyFromAnApprovalDeviceWithAReason(t *
 	}
 	wantResult(f.resume("example-pullback", "   ", phoneAddr), "noreason")
 	wantResult(f.resume("example-trend", "Looked at it.", phoneAddr), "notpaused")
-	wantIn(t, f.page("/settings?strategy=noreason"), "A resume needs a reason")
+	wantIn(t, f.page("/strategies/example-pullback?strategy=noreason"), `id="result"`, "A resume needs a reason")
 
-	wantResult(f.resume("example-pullback", "Looked at it; the fall was one stock.", phoneAddr), "resumed")
-	body := f.page("/settings?strategy=resumed")
+	w := f.resume("example-pullback", "Looked at it; the fall was one stock.", phoneAddr)
+	wantResult(w, "resumed")
+	if l := w.Header().Get("Location"); l != "/strategies/example-pullback?strategy=resumed#result" {
+		t.Errorf("a resume goes back to %q, want the strategy's page", l)
+	}
+	body := f.page("/strategies/example-pullback?strategy=resumed")
 	wantIn(t, body, "The strategy is resumed.")
 	wantNotIn(t, body, "Resume example-pullback", "badge--blocked\">Paused")
 	var last string
@@ -76,20 +86,24 @@ func (f *fixture) tightenStrategy(strategy, limit, value, from string) *httptest
 // recorded in the settings history, shown on Settings, and reaches that
 // strategy alone at the approval re-check. A looser value is refused with
 // words naming the strategy file.
-func TestOneStrategysLimitIsTightenedFromSettings(t *testing.T) {
+func TestOneStrategysLimitIsTightenedFromItsPage(t *testing.T) {
 	f, _ := newTradingFixture(t)
 	wantResult := func(w *httptest.ResponseRecorder, result string) {
 		t.Helper()
-		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/settings?strategy="+result+"#strategies" {
-			t.Fatalf("answer = %d to %q, want 303 to the %s result", w.Code, w.Header().Get("Location"), result)
+		want := "/strategies/example-pullback?strategy=" + result + "#result"
+		if w.Code != http.StatusSeeOther || w.Header().Get("Location") != want {
+			t.Fatalf("answer = %d to %q, want 303 to %q", w.Code, w.Header().Get("Location"), want)
 		}
 	}
 	wantResult(f.tightenStrategy("example-pullback", "max_order_value", "60.00", phoneAddr), "looser")
-	wantIn(t, f.page("/settings?strategy=looser"), "editing the strategy&#39;s limits in the strategy file on the NAS")
+	wantIn(t, f.page("/strategies/example-pullback?strategy=looser"), "editing the strategy&#39;s limits in the strategy file on the NAS")
 	wantResult(f.tightenStrategy("example-pullback", "max_order_value", "50.00", phoneAddr), "same")
 	wantResult(f.tightenStrategy("example-pullback", "max_order_value", "lots", phoneAddr), "invalid")
 	wantResult(f.tightenStrategy("example-pullback", "max_order_book", "0.10", phoneAddr), "unknown")
-	wantResult(f.tightenStrategy("no-such-strategy", "max_order_value", "10.00", phoneAddr), "unknown")
+	// A name the strategy file lacks has no page: Settings says so.
+	if w := f.tightenStrategy("no-such-strategy", "max_order_value", "10.00", phoneAddr); w.Header().Get("Location") != "/settings?strategy=unknown#strategies" {
+		t.Errorf("an unknown strategy goes back to %q", w.Header().Get("Location"))
+	}
 	if w := f.tightenStrategy("example-pullback", "max_order_value", "40.00", laptopAddr); w.Code != http.StatusForbidden {
 		t.Errorf("from another device = %d, want 403", w.Code)
 	}
@@ -108,9 +122,10 @@ func TestOneStrategysLimitIsTightenedFromSettings(t *testing.T) {
 	if setting != "strategies.example-pullback.max_order_value 50.00 40.00" {
 		t.Errorf("recorded %q", setting)
 	}
-	body := f.page("/settings?strategy=tightened")
-	wantIn(t, body, "The strategy&#39;s limit is tightened.", `<span class="row-value">$40.00</span>`, "Tightened ",
-		"example-pullback: largest order: $50.00 to $40.00")
+	wantIn(t, f.page("/strategies/example-pullback?strategy=tightened"), "The strategy&#39;s limit is tightened.",
+		`<span class="row-value">$40.00</span>`, "Tightened from the app ")
+	body := f.page("/settings")
+	wantIn(t, body, "example-pullback: largest order: $50.00 to $40.00")
 	// The top-level limit, and so example-trend's, is unchanged.
 	wantIn(t, body, "In force: $100.00")
 
@@ -128,10 +143,14 @@ func TestOneStrategysLimitIsTightenedFromSettings(t *testing.T) {
 
 	// Task 013: a strategy's daily loss limit and sector share are tightened
 	// alone too, and reach the re-check.
-	wantResult(f.tightenStrategy("example-trend", "daily_loss_limit", "30.00", phoneAddr), "tightened")
-	wantResult(f.tightenStrategy("example-trend", "max_sector_share", "0.20", phoneAddr), "tightened")
-	wantResult(f.tightenStrategy("example-trend", "max_sector_share", "0.25", phoneAddr), "looser")
-	wantIn(t, f.page("/settings?strategy=tightened"), "example-trend: stops for a day after losing: $50.00 to $30.00",
+	for _, c := range []struct{ limit, value, result string }{
+		{"daily_loss_limit", "30.00", "tightened"}, {"max_sector_share", "0.20", "tightened"}, {"max_sector_share", "0.25", "looser"},
+	} {
+		if w := f.tightenStrategy("example-trend", c.limit, c.value, phoneAddr); w.Header().Get("Location") != "/strategies/example-trend?strategy="+c.result+"#result" {
+			t.Errorf("%s %s went back to %q, want the %s result", c.limit, c.value, w.Header().Get("Location"), c.result)
+		}
+	}
+	wantIn(t, f.page("/settings"), "example-trend: stops for a day after losing: $50.00 to $30.00",
 		"example-trend: largest share of its book in one sector: 30% (0.30) to 20% (0.20)")
 	o = f.propose(signals.KindBuy, "BBB", "1", "12.00")
 	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "approved")

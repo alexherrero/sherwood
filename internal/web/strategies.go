@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 
@@ -15,10 +16,11 @@ import (
 	"github.com/alexherrero/sherwood/internal/money"
 )
 
-// Settings lists each strategy in the strategy file with its own limits in
-// force and whether it is paused. A strategy pauses when its book falls its
-// max_loss_from_peak below its highest value; only you resume it, here, on an
-// approval device, with a reason.
+// Each strategy's page shows its own limits in force and whether it is
+// paused, and Settings lists them all. A strategy pauses when its book falls
+// its max_loss_from_peak below its highest value; only you resume it, from
+// its page, on an approval device, with a reason. Its limits are tightened
+// there too.
 const (
 	resumePath = "/settings/strategies/resume"
 	// tightenStrategyPath tightens one of a strategy's limits, with the
@@ -50,6 +52,8 @@ var strategyResults = map[string]pushResult{
 // strategyView is one strategy's limits and pause.
 type strategyView struct {
 	Name string
+	// Href is the strategy's page.
+	Href string
 	// Capital is the strategy's capital in the strategy file; Given is the
 	// capital it has been given, when that differs. Waiting says why a
 	// strategy never given its capital is still waiting, or is "".
@@ -103,7 +107,7 @@ func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx) ([]strategyView
 	out := make([]strategyView, 0, len(s.strategy.Strategies))
 	for _, def := range s.strategy.Strategies {
 		a := applied[def.Name]
-		v := strategyView{Name: def.Name, Capital: cents(def.Capital)}
+		v := strategyView{Name: def.Name, Href: strategiesPath + "/" + url.PathEscape(def.Name), Capital: cents(def.Capital)}
 		switch g := given[def.Name]; {
 		case !g.Funded:
 			v.Waiting = fmt.Sprintf("The unassigned book has %s of cash, short of it, so the strategy makes no buys. "+
@@ -141,7 +145,15 @@ func (s *Server) mountStrategies() {
 	s.HandleChange(tightenStrategyPath, http.HandlerFunc(s.tightenStrategy), ApprovalDevicesOnly)
 }
 
-func backToStrategies(w http.ResponseWriter, r *http.Request, result string) {
+// backToStrategies goes back to the strategy's page, at its result; to
+// Settings for a name the strategy file lacks.
+func (s *Server) backToStrategies(w http.ResponseWriter, r *http.Request, name, result string) {
+	for _, def := range s.strategy.Strategies {
+		if def.Name == name {
+			http.Redirect(w, r, strategiesPath+"/"+url.PathEscape(name)+"?"+strategyField+"="+result+"#result", http.StatusSeeOther)
+			return
+		}
+	}
 	http.Redirect(w, r, settingsPath+"?strategy="+result+"#strategies", http.StatusSeeOther)
 }
 
@@ -152,11 +164,11 @@ func (s *Server) resume(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case err == nil:
 		s.logger.Warn("strategy resumed", "strategy", name, "change_source", "phone")
-		backToStrategies(w, r, "resumed")
+		s.backToStrategies(w, r, name, "resumed")
 	case errors.Is(err, books.ErrNotPaused):
-		backToStrategies(w, r, "notpaused")
+		s.backToStrategies(w, r, name, "notpaused")
 	case errors.Is(err, books.ErrNoReason):
-		backToStrategies(w, r, "noreason")
+		s.backToStrategies(w, r, name, "noreason")
 	default:
 		refuse(w, r, "the handler failed", http.StatusInternalServerError,
 			"The resume could not be recorded, so the strategy is still paused. Try again.")
@@ -173,15 +185,15 @@ func (s *Server) tightenStrategy(w http.ResponseWriter, r *http.Request) {
 	case err == nil:
 		s.logger.Warn("limit tightened", "setting", c.Setting, "old_value", c.Old, "new_value", c.New,
 			"change_source", string(limits.Phone))
-		backToStrategies(w, r, "tightened")
+		s.backToStrategies(w, r, name, "tightened")
 	case errors.Is(err, limits.ErrLooser):
-		backToStrategies(w, r, "looser")
+		s.backToStrategies(w, r, name, "looser")
 	case errors.Is(err, limits.ErrSame):
-		backToStrategies(w, r, "same")
+		s.backToStrategies(w, r, name, "same")
 	case errors.Is(err, limits.ErrInvalid):
-		backToStrategies(w, r, "invalid")
+		s.backToStrategies(w, r, name, "invalid")
 	case errors.Is(err, limits.ErrUnknown):
-		backToStrategies(w, r, "unknown")
+		s.backToStrategies(w, r, name, "unknown")
 	default:
 		refuse(w, r, "the handler failed", http.StatusInternalServerError,
 			"The limit could not be recorded, so it is unchanged. Try again.")

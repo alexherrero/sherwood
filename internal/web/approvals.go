@@ -68,6 +68,9 @@ type approvalsData struct {
 	Cards  []approvalCard
 	// Propose is the Propose now card, or nil when no signals are recorded.
 	Propose *proposeNow
+	// Hand lists the strategies you can place an order by hand for, on an
+	// approval device; empty elsewhere.
+	Hand []handLink
 }
 
 // approvalCard is one order waiting for approval. Every figure is text
@@ -162,6 +165,9 @@ func loadApprovals(s *Server, r *http.Request) (any, error) {
 	now := s.clock.Now()
 	if d.Propose, err = s.proposeCard(ctx, tx, now); err != nil {
 		return nil, err
+	}
+	if s.fromApprovalDevice(r) {
+		d.Hand = s.handLinksAll()
 	}
 	for _, o := range waiting {
 		c, err := s.card(ctx, tx, o, now)

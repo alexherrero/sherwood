@@ -1,9 +1,13 @@
 package web
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +26,18 @@ import (
 // when value is "".
 func (f *fixture) bookValue(strategy, date, value, peak, skipped string) {
 	f.t.Helper()
+	f.bookValueRun("after-close", strategy, date, value, peak, skipped)
+}
+
+// bookValueRun is bookValue for the named run.
+func (f *fixture) bookValueRun(run, strategy, date, value, peak, skipped string) {
+	f.t.Helper()
 	var cash, held, v, pk any
 	if skipped == "" {
 		cash, held, v, pk = value, "0.00", value, peak
 	}
 	if _, err := f.store.Writer().Exec(`INSERT INTO book_values (strategy, trading_date, run, at, cash, holdings_value, value, peak, skipped)
-		VALUES (?, ?, 'after-close', ?, ?, ?, ?, ?, ?)`, strategy, date, store.FormatTime(f.clock.Now()), cash, held, v, pk, skipped); err != nil {
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, strategy, date, run, store.FormatTime(f.clock.Now()), cash, held, v, pk, skipped); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -68,12 +78,13 @@ func (f *fixture) filledAs(strategy string, k signals.Kind, symbol, price, cost 
 	}
 }
 
-func TestStrategiesBeforeAnyValueIsRecorded(t *testing.T) {
+func TestHomeListsTheStrategiesBeforeAnyValueIsRecorded(t *testing.T) {
 	f, _ := newTradingFixture(t)
-	body := f.page(strategiesPath)
-	wantIn(t, body, "<h1>Strategies</h1>", "No values recorded yet.", "example-trend", "example-pullback",
-		"No value recorded yet: the first comes after the next evening run.", "None yet", "No closed trades", "0 of 10", "0 of 5")
-	wantNotIn(t, body, "<svg class=\"chart-svg\"")
+	body := f.page("/")
+	wantIn(t, body, "The chart starts with the first one.", `id="strategy-example-trend">example-trend`,
+		`id="strategy-example-pullback">example-pullback`,
+		"No value recorded yet: the first comes after the next evening run.", "0 of 10 holdings", "0 of 5 holdings")
+	wantNotIn(t, body, "<svg class=\"chart-svg\"", "compare-chart")
 }
 
 func TestStrategiesShowsEachStrategysFigures(t *testing.T) {
@@ -94,43 +105,79 @@ func TestStrategiesShowsEachStrategysFigures(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	body := f.page(strategiesPath)
+	body := f.page("/")
 	section := func(name string) string {
 		t.Helper()
-		i := strings.Index(body, `aria-labelledby="strategy-`+name+`"`)
+		i := strings.Index(body, `id="strategy-`+name+`"`)
 		if i < 0 {
-			t.Fatalf("no card for %s in:\n%s", name, body)
+			t.Fatalf("no row for %s in:\n%s", name, body)
 		}
 		rest := body[i:]
-		if j := strings.Index(rest, "</section>"); j > 0 {
+		if j := strings.Index(rest, "</li>"); j > 0 {
 			rest = rest[:j]
 		}
 		return rest
 	}
 	trend := section("example-trend")
-	// Over three months, from the 1 October value: 1100 against 1200. Since
-	// the start: 1100 against 1000. The worst drop: 900 against 1200.
-	wantIn(t, trend, "$1,100.00", `<span class="gain-pill delta delta--down"><span aria-hidden="true">▼ </span>−8.3%`,
-		`<span class="delta delta--up"><span aria-hidden="true">▲ </span>&#43;10.0%</span>`, "<dd>−25.0%</dd>",
-		"<dd>0 of 10</dd>", "<dd>3</dd>", `<dd>50%<span class="row-meta">1 of 2 sells</span></dd>`, `href="/strategies/example-trend"`)
+	// Over three months, from the 1 October value: 1100 against 1200.
+	wantIn(t, trend, "$1,100.00", `<span class="stock-row-pct delta delta--down"><span aria-hidden="true">▼ </span>−8.3%`,
+		"0 of 10 holdings")
+	wantIn(t, body, `<a class="stock-row strategy-row" href="/strategies/example-trend">`)
 	pullback := section("example-pullback")
 	wantIn(t, pullback, `<span class="tag tag--paused">Paused</span>`,
-		"Not valued at the Mon 16 Nov 2026 close: no checked close for KO.", "<dd>0.0%</dd>", "<dd>0 of 5</dd>",
-		"None yet")
-	wantNotIn(t, pullback, "gain-pill")
-	wantIn(t, body, `<section class="strategy-unassigned" aria-label="Unassigned">`, "$250.00")
+		"Not valued at the Mon 16 Nov 2026 close: no checked close for KO.", "0 of 5 holdings")
+	wantNotIn(t, pullback, "stock-row-pct")
+	wantIn(t, body, `<span class="stock-row-symbol">Unassigned</span>`, "$250.00")
 
-	// The chart: a line each, named at its end, hidden from screen readers
-	// and said in words beneath.
+	// Each strategy's own page keeps its fuller figures. Since the start:
+	// 1100 against 1000. The worst drop: 900 against 1200.
+	page := f.page("/strategies/example-trend")
+	wantIn(t, page, `<span class="delta delta--up"><span aria-hidden="true">▲ </span>&#43;10.0%</span>`, "<dd>−25.0%</dd>",
+		"<dd>3</dd>", `<dd>50% <span class="row-meta">1 of 2 sells</span></dd>`)
+
+	// The chart: the whole account's line, then a line each, named at its
+	// end, hidden from screen readers and said in words beneath. The
+	// account on 1 October is 1200 + 500, on 2 November 900 + 550, and on
+	// 16 November it is not known: example-pullback was not valued.
 	wantIn(t, body, `<svg class="chart-svg" viewBox="0 0 1000 320" aria-hidden="true" focusable="false">`,
-		`<g class="chart-series--1">`, `<g class="chart-series--2">`,
-		`>example-trend</text>`, `>example-pullback</text>`,
-		"<figcaption class=\"chart-text\">Chart of each strategy&#39;s value over the past three months, as a change from the start: example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
-		`<a href="/strategies"`+` aria-current="true">3M</a>`)
+		`<g class="chart-series--total">`, `<g class="chart-series--1">`, `<g class="chart-series--2">`,
+		`>Account</text>`, `>example-trend</text>`, `>example-pullback</text>`,
+		"<figcaption class=\"chart-text\">Chart of the whole account&#39;s and each strategy&#39;s value over the past three months, as a change from the start: the whole account −14.7% to Mon 2 Nov 2026; example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
+		`<a href="/"`+` aria-current="true">3M</a>`, `<a href="/?range=1w">1W</a>`)
+	inOrder(t, body, `<g class="chart-series--total">`, `<g class="chart-series--1">`)
 
 	// All goes back to the first value; an unknown range is three months.
-	wantIn(t, f.page(strategiesPath+"?range=all"), `▲ </span>&#43;10.0%<span class="visually-hidden"> over the whole record</span>`)
-	wantIn(t, f.page(strategiesPath+"?range=made-up"), `aria-current="true">3M</a>`)
+	wantIn(t, f.page("/?range=all"), `▲ </span>&#43;10.0%<span class="visually-hidden"> over the whole record</span>`)
+	wantIn(t, f.page("/?range=made-up"), `aria-current="true">3M</a>`)
+}
+
+func TestTheAccountLineAddsEveryBook(t *testing.T) {
+	d := func(s string) time.Time { return date(t, s) }
+	m := money.MustParseMoney
+	rows := []strategyRow{
+		// A coin book valued on a Saturday as well.
+		{Name: "coins", series: []point{{d("2026-11-13"), m("100.00")}, {d("2026-11-14"), m("110.00")}, {d("2026-11-16"), m("120.00")}}},
+		// A stock book with no record on the Saturday, and one skipped.
+		{Name: "stocks", series: []point{{d("2026-11-13"), m("200.00")}, {d("2026-11-16"), m("210.00")}},
+			skips: []time.Time{d("2026-11-17")}},
+		// A book that starts later adds nothing before it.
+		{Name: "late", series: []point{{d("2026-11-16"), m("50.00")}}},
+	}
+	got := totalSeries(rows)
+	want := []struct{ date, value string }{{"2026-11-13", "300"}, {"2026-11-14", "310"}, {"2026-11-16", "380"}}
+	if len(got) != len(want) {
+		t.Fatalf("totals %v, want %v", got, want)
+	}
+	for i, w := range want {
+		if !got[i].date.Equal(d(w.date)) || !got[i].value.Decimal().Equal(m(w.value).Decimal()) {
+			t.Errorf("total %d = %s on %s, want %s on %s", i, got[i].value, day(got[i].date), w.value, w.date)
+		}
+	}
+	// A later value after the skip makes the total known again.
+	rows[1].series = append(rows[1].series, point{d("2026-11-18"), m("220.00")})
+	if got := totalSeries(rows); len(got) != 4 || !got[3].value.Decimal().Equal(m("390.00").Decimal()) {
+		t.Errorf("totals after the book is valued again: %v", got)
+	}
 }
 
 func TestTheLinesChartNeedsTwoDates(t *testing.T) {
@@ -151,7 +198,7 @@ func TestTheLinesChartNeedsTwoDates(t *testing.T) {
 	if gap := c.Lines[1].LabelY - c.Lines[0].LabelY; gap < markLabelHeight-markLabelGap && -gap < markLabelHeight-markLabelGap {
 		t.Errorf("names %d apart, want at least %d", gap, markLabelHeight-markLabelGap)
 	}
-	if c.Lines[0].Path != "M0,304L720,16" || c.Zero != 304 {
+	if c.Lines[0].Path != "M0,304L660,16" || c.Zero != 304 {
 		t.Errorf("line a %q, zero at %d", c.Lines[0].Path, c.Zero)
 	}
 }
@@ -168,15 +215,21 @@ func TestTheWinRateRoundsToTheNearestPercent(t *testing.T) {
 	}
 }
 
-func TestPortfolioLinksToStrategies(t *testing.T) {
+func TestTheOldStrategiesPageForwardsToHome(t *testing.T) {
 	f := newFixture(t)
-	f.recordHoldings("2026-11-16T14:00:00Z", "100.00")
-	wantIn(t, f.page("/portfolio"), `<a href="/strategies">Compare strategies<span aria-hidden="true"> ›</span></a>`)
+	for path, to := range map[string]string{strategiesPath: "/", strategiesPath + "?range=1y": "/?range=1y"} {
+		if w := f.do(req{method: http.MethodGet, path: path}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != to {
+			t.Errorf("GET %s = %d to %q, want 303 to %q", path, w.Code, w.Header().Get("Location"), to)
+		}
+	}
+	// A strategy's own page sits under Home and leads back to it.
+	tf, _ := newTradingFixture(t)
+	wantIn(t, tf.page(strategiesPath+"/example-trend"), `<a class="back-link" href="/"><span aria-hidden="true">‹ </span>Home</a>`)
 }
 
-func TestThePaperRecordLinksToStrategies(t *testing.T) {
+func TestThePaperRecordLinksToHome(t *testing.T) {
 	f := newLiveFixture(t, config.ModePaper, 5, nil)
-	wantIn(t, f.page("/settings"), `<a href="/strategies">Compare the strategies' records<span aria-hidden="true"> ›</span></a>`)
+	wantIn(t, f.page("/settings"), `<a href="/">Compare the strategies' records on Home<span aria-hidden="true"> ›</span></a>`)
 }
 
 // One recorded value measures no time, so no return is shown; a sell
@@ -212,9 +265,10 @@ func TestOneValueShowsNoReturnAndAPartFilledSellCountsOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := f.page(strategiesPath)
-	wantIn(t, body, "$1,000.00", "<dd>Not available</dd>", "<dd>1</dd>", `<dd>0%<span class="row-meta">0 of 1 sell</span></dd>`)
-	wantNotIn(t, body, "gain-pill")
+	body := f.page("/")
+	wantIn(t, body, "$1,000.00")
+	wantNotIn(t, body, "stock-row-pct")
+	wantIn(t, f.page(strategiesPath+"/example-trend"), "<dd>Not available</dd>", "<dd>1</dd>", `<dd>0% <span class="row-meta">0 of 1 sell</span></dd>`)
 }
 
 func TestTooManyNamesStayOnTheChart(t *testing.T) {
@@ -299,4 +353,66 @@ func TestMyStocksFiltersByStrategy(t *testing.T) {
 	unknown := f.page("/portfolio?book=%3Cb%3Enope")
 	wantIn(t, unknown, "No strategy named &lt;b&gt;nope.", "Showing the whole portfolio instead.",
 		`<a href="/portfolio" aria-current="true">All</a>`, "10 sh")
+}
+
+// A later run on the same date decides that date: valued then skipped is
+// not known, skipped then valued is.
+func TestTheAccountLineFollowsTheNewestRunOfADate(t *testing.T) {
+	d := func(s string) time.Time { return date(t, s) }
+	m := money.MustParseMoney
+	rows := []strategyRow{
+		{Name: "a", series: []point{{d("2026-11-13"), m("100.00")}, {d("2026-11-16"), m("110.00")}}, skips: []time.Time{d("2026-11-16")}},
+		{Name: "b", series: []point{{d("2026-11-13"), m("100.00")}, {d("2026-11-16"), m("100.00")}}},
+	}
+	if got := totalSeries(rows); len(got) != 1 {
+		t.Errorf("a's newest 16 Nov record is skipped, so 16 Nov has no total; got %d totals", len(got))
+	}
+
+	f, _ := newTradingFixture(t)
+	f.bookValue("example-trend", "2026-11-13", "100.00", "100.00", "")
+	f.bookValue("example-trend", "2026-11-16", "", "", "no checked close for KO")
+	f.bookValueRun("after-close-retry-1", "example-trend", "2026-11-16", "110.00", "110.00", "")
+	f.bookValue("example-pullback", "2026-11-13", "100.00", "100.00", "")
+	f.bookValue("example-pullback", "2026-11-16", "100.00", "100.00", "")
+	f.bookValueRun("after-close-retry-1", "example-pullback", "2026-11-16", "", "", "no checked close for KO")
+	tx, err := f.store.Reader().Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	got, _, err := f.srv.strategyRows(context.Background(), tx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range got {
+		want := 0
+		if row.Name == "example-pullback" {
+			want = 1
+		}
+		if len(row.skips) != want {
+			t.Errorf("%s skips %v, want %d", row.Name, row.skips, want)
+		}
+	}
+}
+
+// A strategy name with a slash or a space still links to its own page.
+func TestAStrategysLinksEscapeItsName(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "strategy.example.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sf, err := config.ParseStrategy(bytes.ReplaceAll(b, []byte("example-pullback"), []byte("50/50 pullback")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, cfg *Config) { cfg.Strategy = sf })
+	for _, page := range []string{"/settings", "/"} {
+		m := regexp.MustCompile(`href="(/strategies/50[^"]*)"`).FindStringSubmatch(f.page(page))
+		if m == nil {
+			t.Fatalf("%s: no link to the strategy page", page)
+		}
+		if w := f.do(req{method: http.MethodGet, path: m[1]}); w.Code != http.StatusOK {
+			t.Errorf("%s links to %q, which answers %d", page, m[1], w.Code)
+		}
+	}
 }

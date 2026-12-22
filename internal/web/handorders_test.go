@@ -297,3 +297,48 @@ func TestHandOrdersNeedAnApprovalDevice(t *testing.T) {
 		t.Error("the card shows on a device that is not an approval device")
 	}
 }
+
+// A stock's page links each strategy that holds it to that strategy's hand
+// order form, filled in for the stock, on an approval device only.
+func TestAStocksPageLinksToTheHandOrderForm(t *testing.T) {
+	f := handFixture(t, true, nil)
+	body := f.phonePage("/stock/KO")
+	buy := handPage + "?symbol=KO&amp;side=buy#hand-order"
+	sell := handPage + "?symbol=KO&amp;side=sell#hand-order"
+	wantIn(t, body, `<a href="`+buy+`">Buy more<span class="visually-hidden"> for test-hold</span></a>`,
+		`<a href="`+sell+`">Sell<span class="visually-hidden"> from test-hold</span></a>`)
+	wantNotIn(t, f.page("/stock/KO"), "row-actions")
+
+	// The links fill the form: the symbol to buy, or the holding to sell.
+	wantIn(t, f.phonePage(handPage+"?symbol=KO&side=buy"), `id="hand-buy-symbol" name="symbol" autocapitalize="characters" autocomplete="off" required value="KO">`)
+	wantIn(t, f.phonePage(handPage+"?symbol=KO&side=sell"), `<option value="KO" selected>KO · 5 sh</option>`)
+	page := f.phonePage(handPage + "?symbol=MSFT&side=sell")
+	wantIn(t, page, `<option value="KO">KO · 5 sh</option>`)
+	wantNotIn(t, page, "selected", `required value=`)
+
+	// The unassigned book and a strategy with its own runs get no links.
+	line := bookLine{strategy: holdings.Unassigned}
+	f.srv.handLinks(&line, "KO")
+	coin := newFixtureWith(t, config.ModePaper, func(_ *fixture, c *Config) { c.Strategy = coinStrategy(t) })
+	scheduled := bookLine{strategy: "test-coin"}
+	coin.srv.handLinks(&scheduled, "KO")
+	if line.Buy != "" || scheduled.Buy != "" || scheduled.Sell != "" {
+		t.Errorf("links %q, %q, want none", line.Buy, scheduled.Buy)
+	}
+}
+
+// A strategy's page leads with a link to its hand order card, and Approvals
+// lists the strategies to order for by hand, on an approval device.
+func TestHandOrdersAreATapAway(t *testing.T) {
+	f := handFixture(t, false, nil)
+	inOrder(t, f.phonePage(handPage), `<a class="page-link" href="#hand-order">Buy or sell</a>`, `id="hand-order"`)
+	wantNotIn(t, f.page(handPage), "Buy or sell")
+
+	approvals := f.phonePage("/approvals")
+	wantIn(t, approvals, `id="hand-orders">Place an order by hand</h2>`,
+		`<a class="row row-link" href="/strategies/test-hold#hand-order"><span class="row-label">test-hold</span>`)
+	wantNotIn(t, f.page("/approvals"), `id="hand-orders"`)
+
+	coin := newFixtureWith(t, config.ModePaper, func(_ *fixture, c *Config) { c.Strategy = coinStrategy(t) })
+	wantNotIn(t, coin.phonePage("/approvals"), "/strategies/test-coin#hand-order")
+}

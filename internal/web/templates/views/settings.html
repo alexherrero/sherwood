@@ -101,52 +101,13 @@
 <h2 class="card-title" id="strategies">Strategies</h2>
 </div>
 <div class="card-body stack">
-<p>Each strategy trades its own book within its own limits, measured against that book alone: the shares and cash no strategy owns never count. A strategy starts with its capital, moved from the unassigned cash. It stops trading for a session after its shares lose its daily loss limit in one trading day. It pauses when its book falls too far below its highest value: its buys are refused, and its stops keep working. Only you resume it, here.</p>
-</div>
-{{- range .Strategies}}
-<div class="card-body stack">
-<p class="field-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}</p>
-<p>Capital {{.Capital}}{{if .Waiting}}. {{.Waiting}}{{else if .Given}}; given {{.Given}} so far, and sherwood fund-books on the NAS moves the difference{{end}}.</p>
-{{- if .Paused}}
-<p>Paused {{.PausedAt}}. {{.Paused}}</p>
-{{- end}}
+<p>Each strategy trades its own book within its own limits, measured against that book alone: the shares and cash no strategy owns never count. A strategy starts with its capital, moved from the unassigned cash. It stops trading for a session after its shares lose its daily loss limit in one trading day. It pauses when its book falls too far below its highest value: its buys are refused, and its stops keep working. Only you resume it, from its page, where you also tighten its limits.</p>
 </div>
 <ul class="rows">
-{{- range .Limits}}
-<li class="row"><span class="row-label">{{.Words}}{{if .Tightened}}<span class="row-meta">Tightened {{.Tightened}}</span>{{else if .Inherited}}<span class="row-meta">From the top-level limits</span>{{end}}</span><span class="row-value">{{.Value}}</span></li>
+{{- range .Strategies}}
+<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}<span class="row-meta">Capital {{.Capital}}{{if .Waiting}}. {{.Waiting}}{{else if .Given}}; given {{.Given}} so far, and sherwood fund-books on the NAS moves the difference{{end}}.</span>{{if .Paused}}<span class="row-meta">Paused {{.PausedAt}}. {{.Paused}}</span>{{end}}</span><span class="row-value">Limits<span aria-hidden="true"> ›</span></span></a></li>
 {{- end}}
 </ul>
-<form class="card-body stack" method="post" action="/settings/strategies/limits">
-<input type="hidden" name="csrf_token" value="{{$.Token}}">
-<input type="hidden" name="strategy" value="{{.Name}}">
-<div class="field">
-<label class="field-label" for="tighten-{{.Name}}">{{.Name}}'s limit to tighten</label>
-<select class="field-input" id="tighten-{{.Name}}" name="limit" required>
-{{- range .Limits}}
-<option value="{{.Key}}">{{.Words}} (now {{if .Current}}{{.Current}}{{else}}not set{{end}})</option>
-{{- end}}
-</select>
-</div>
-<div class="field">
-<label class="field-label" for="tighten-{{.Name}}-value">New value</label>
-<input class="field-input" id="tighten-{{.Name}}-value" name="value" type="text" inputmode="decimal" autocomplete="off" maxlength="20" required>
-<p class="field-hint">Only a tighter value is accepted, and only from an approval device. It applies to this strategy alone.</p>
-</div>
-<button type="submit" class="button button--full">Tighten {{.Name}}'s limit</button>
-</form>
-{{- if .Paused}}
-<form class="card-body stack" method="post" action="/settings/strategies/resume">
-<input type="hidden" name="csrf_token" value="{{$.Token}}">
-<input type="hidden" name="strategy" value="{{.Name}}">
-<div class="field">
-<label class="field-label" for="resume-{{.Name}}">Why resume {{.Name}}</label>
-<input class="field-input" id="resume-{{.Name}}" name="reason" type="text" autocomplete="off" maxlength="500" required>
-<p class="field-hint">Your reason is recorded with the resume. Only an approval device can resume a strategy.</p>
-</div>
-<button type="submit" class="button button--primary button--full">Resume {{.Name}}</button>
-</form>
-{{- end}}
-{{- end}}
 </section>
 <section class="card" aria-labelledby="paper-record">
 <div class="card-head">
@@ -159,7 +120,7 @@
 <li class="row"><span class="row-label">Now<span class="row-meta">Cash and holdings at their latest checked closes</span></span><span class="row-value">{{if .Now}}{{.Now}}{{else}}Not valued: a holding has no checked close yet{{end}}</span></li>
 {{if .Now}}<li class="row"><span class="row-label">Return</span><span class="row-value delta {{.Return.Class}}">{{.Return.Text}}</span></li>{{end}}
 <li class="row"><span class="row-label">Weeks so far<span class="row-meta">Live mode needs at least {{$.Data.Gate.MinWeeks}}. Weeks in live mode do not count.</span></span><span class="row-value">{{$.Data.Gate.PaperWeeks}}</span></li>
-<li class="row"><span class="row-label">Holdings<span class="row-meta"><a href="/portfolio">Open Portfolio</a></span></span><span class="row-value">{{.Holdings}}</span></li>
+<li class="row"><span class="row-label">Holdings<span class="row-meta"><a href="/portfolio">Open Holdings</a></span></span><span class="row-value">{{.Holdings}}</span></li>
 <li class="row"><span class="row-label">Orders filled<span class="row-meta">{{.Fills}} fills in all</span></span><span class="row-value">{{.Filled}}</span></li>
 <li class="row"><span class="row-label">Orders approved or open</span><span class="row-value">{{.Open}}</span></li>
 <li class="row"><span class="row-label">Orders waiting for approval</span><span class="row-value">{{.Waiting}}</span></li>
@@ -172,7 +133,7 @@
 </div>
 {{- end}}
 {{- end}}
-<p class="card-foot"><a href="/strategies">Compare the strategies' records<span aria-hidden="true"> ›</span></a></p>
+<p class="card-foot"><a href="/">Compare the strategies' records on Home<span aria-hidden="true"> ›</span></a></p>
 </section>
 <section class="card" aria-labelledby="live">
 <div class="card-head">

@@ -100,3 +100,14 @@ The plan is archived to .harness/PLAN.archive.20261122-live-trading.md. All six 
 
 ## 2026-12-20 — Plan done: dividends paid into the books
 v2.9.0 (PR #191, f8e90ab). Migration 0018; internal/dividends.Record; reconciliation records paid dividends before comparing cash (live: helper op `dividends`; paper: stored records on the ex-date); paper_only dividends left out of live cash comparison; reinvested halts. Deployed to the NAS 2026-12-20 01:40 ET.
+
+## 2026-12-20 — hand orders and Propose now (v2.10.0)
+
+- Operator asked to direct strategies with one-time actions. Chose: buy by hand, sell by hand, Propose now; every risk check including the daily cap; placing approves; paper and live.
+- Built Propose now first (`internal/web/proposenow.go`), then hand orders (`internal/web/handorders.go`, `orders.New.Hand`/`HandKey`), strategy-page card, docs.
+- The adversarial review caught sells adding up past the book and a shared notice; both fixed with tests (`sellsUnder`/`oversold`, id-keyed notices).
+- PR #192 → 872de90, v2.10.0 released, deployed 21:24 ET. Mistake: a chained command tagged v2.10.0 on the old commit after the merge failed; the tag and release were deleted and redone. Lesson: never chain tag/release after a merge with `| tail` hiding its exit status.
+
+## 2026-12-21 — Home opens on your money (branch home-redesign)
+
+Design from agy (Gemini) on the operator's brief; operator ruled: Home as agy proposed, % chart, all four extras. Built in commits 508c2ba (Home, Holdings rename, Strategies folded into Home, order shortcuts, strategy settings on its page), 1cde993 (design amendment 2026-12-21, views table, how-tos), and the review-fix commit (escaped strategy links; same-date skip hides the total). go test ./..., golangci-lint v2.15.0 clean; check-wiki unchanged from main (14 structural, 3 soft, all pre-existing). Plan archived to PLAN.archive.20261221-home-redesign.md. Release (v2.11.0) and NAS deploy wait for the operator's go.

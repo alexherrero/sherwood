@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"time"
 
@@ -131,6 +132,11 @@ type bookLine struct {
 	Priced                    bool
 	Value                     string
 	Gain                      delta
+	// Buy and Sell open the strategy's hand order form for the stock, on an
+	// approval device for a strategy that takes hand orders; "" otherwise.
+	Buy, Sell string
+
+	strategy string
 }
 
 // storedBar is one stored close and the day's sources.
@@ -231,6 +237,11 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 	if held != nil {
 		if d.Position, err = positionOf(ctx, tx, *held, set, bar, checked); err != nil {
 			return nil, err
+		}
+		if s.fromApprovalDevice(r) && !coins.IsSymbol(sym) {
+			for i := range d.Position.Books {
+				s.handLinks(&d.Position.Books[i], sym)
+			}
 		}
 	}
 	if !coins.IsSymbol(sym) {
@@ -373,6 +384,16 @@ func lowestStop(sugs []suggestionView) (money.Price, bool) {
 	return low, found
 }
 
+// handLinks sets a book line's Buy and Sell links to its strategy's hand
+// order form for sym, when the strategy takes hand orders.
+func (s *Server) handLinks(line *bookLine, sym string) {
+	if _, why := s.handDef(line.strategy); why != "" {
+		return
+	}
+	base := strategiesPath + "/" + url.PathEscape(line.strategy) + "?" + handSymbolParam + "=" + url.QueryEscape(sym) + "&" + handSideParam + "="
+	line.Buy, line.Sell = base+"buy#hand-order", base+"sell#hand-order"
+}
+
 // positionOf is the Your position card. The share of the portfolio is shown
 // only when every holding has a usable close, as Portfolio's total is.
 func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holdings.Set, bar *storedBar, checked bool) (positionView, error) {
@@ -383,7 +404,7 @@ func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holding
 	}
 	for _, name := range bs.Owners(h.Symbol) {
 		bh, _ := bs.Find(name, h.Symbol)
-		line := bookLine{Name: name, Shares: bh.Quantity.String(), AverageCost: dollars(bh.AverageCost)}
+		line := bookLine{Name: name, Shares: bh.Quantity.String(), AverageCost: dollars(bh.AverageCost), strategy: name}
 		if name == holdings.Unassigned {
 			line.Name = "Unassigned"
 		}

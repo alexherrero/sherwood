@@ -74,7 +74,7 @@ type view struct {
 var views = []view{
 	{path: "/", name: "Home", content: "home", load: loadHome},
 	{path: approvalsPath, name: "Approvals", content: "approvals", load: loadApprovals},
-	{path: "/portfolio", name: "Portfolio", content: "portfolio", load: loadPortfolio},
+	{path: "/portfolio", name: "Holdings", content: "portfolio", load: loadPortfolio},
 	{path: activityPath, name: "Activity", content: "activity", load: loadActivity},
 	{path: settingsPath, name: "Settings", content: "settings", load: loadSettings},
 }
@@ -83,8 +83,15 @@ var views = []view{
 // in views, which lists pages with one fixed address each.
 var stockView = view{path: stockPrefix + "{symbol}", name: "Stock", content: "stock", tab: "/portfolio", load: loadStock}
 
-// strategiesView compares the strategies, under Portfolio.
-var strategiesView = view{path: strategiesPath, name: "Strategies", content: "strategies", tab: "/portfolio", load: loadStrategiesPage}
+// redirectStrategies sends the old Strategies page on to Home, which now
+// compares the strategies, keeping the chart's range.
+func redirectStrategies(w http.ResponseWriter, r *http.Request) {
+	to := "/"
+	if rg := r.URL.Query().Get("range"); rg != "" {
+		to += "?range=" + url.QueryEscape(rg)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
 
 // feedPath was the Feed view's address; it now forwards to Portfolio's AI
 // Ideas, which shows the same candidates.
@@ -115,7 +122,7 @@ type tab struct {
 var tabs = []tab{
 	{path: "/", label: "Home", icon: "home"},
 	{path: approvalsPath, label: "Approve", icon: "approve"},
-	{path: "/portfolio", label: "Portfolio", icon: "portfolio"},
+	{path: "/portfolio", label: "Holdings", icon: "portfolio"},
 	{path: activityPath, label: "Activity", icon: "activity"},
 	{path: settingsPath, label: "Settings", icon: "settings"},
 }
@@ -276,12 +283,12 @@ func (s *Server) mountShell() {
 		s.HandleRead(v.pattern(), s.viewHandler(v))
 	}
 	s.HandleRead(stockView.pattern(), s.viewHandler(stockView))
-	s.HandleRead(strategiesView.pattern(), s.viewHandler(strategiesView))
 	s.HandleRead(bookPageView.pattern(), s.viewHandler(bookPageView))
 	// The old Orders address is a redirect, not a page, so it is not listed
 	// with the read routes; the guards still wrap it.
 	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))
 	s.mux.Handle(http.MethodGet+" "+feedPath, http.HandlerFunc(redirectFeed))
+	s.mux.Handle(http.MethodGet+" "+strategiesPath, http.HandlerFunc(redirectStrategies))
 	s.HandleRead(staticPattern, http.HandlerFunc(serveStatic))
 	s.HandleRead(workerPath, http.HandlerFunc(serveWorker))
 }

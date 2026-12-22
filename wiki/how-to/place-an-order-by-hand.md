@@ -19,8 +19,8 @@ The card on the strategy's page names the day before you place anything. In pape
 
 ## Buy or sell for one strategy
 
-1. Open **Portfolio**, tap a strategy's name in the filters, then tap through to its page. Or open it from **Strategies**.
-2. Scroll to **Place an order by hand**. The card shows only on an approval device.
+1. Open the strategy's page: tap its row on **Home**, or its name under **Place an order by hand** on **Approve**. To buy more of a stock you hold or sell it, open the stock from **Holdings** instead and tap **Buy more** or **Sell** beside the strategy: the form opens with the stock filled in.
+2. Tap **Buy or sell** at the top of the strategy's page to jump to **Place an order by hand**. The card shows only on an approval device.
 3. To buy, type the stock symbol and either the dollars to spend or the shares. Then tap **Place buy**.
    - The buy is a day limit order. The limit is a small margin (`buy_limit_margin`, in the [settings and strategy file reference](../reference/settings-and-strategy-files)) above the latest checked close.
    - Dollars buy as many whole shares as they cover at that limit. Fractional shares work only when `fractional_shares` is on.

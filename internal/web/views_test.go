@@ -160,19 +160,17 @@ func (f *fixture) recordHoldings(asOf, cash string, hs ...holdings.Holding) {
 // --- Home ---
 
 func TestHomeBannerSaysTheModeInWords(t *testing.T) {
+	// Paper mode needs no banner: the header's PAPER pill says it.
 	paper := newFixtureMode(t, config.ModePaper).page("/")
-	wantIn(t, paper,
-		`<section class="mode-banner mode-banner--paper" aria-label="Trading mode">`,
-		`<span class="mode-tag">Paper</span>`,
-		"Paper trading: no real money moves.")
-	wantNotIn(t, paper, "Live trading", "mode-banner--live")
+	wantIn(t, paper, `<span class="mode-pill mode-pill--paper">PAPER</span>`)
+	wantNotIn(t, paper, "Live trading", "mode-banner")
 
 	live := newFixtureWith(t, config.ModeLive, func(_ *fixture, cfg *Config) { cfg.LiveTrading = true }).page("/")
 	wantIn(t, live,
 		`<section class="mode-banner mode-banner--live" aria-label="Trading mode">`,
 		`<span class="mode-tag">Live</span>`,
 		"Live trading: orders you approve are placed with the broker and use real money.")
-	wantNotIn(t, live, "Paper trading", "mode-banner--paper", "Live trading is off")
+	wantNotIn(t, live, "mode-banner--paper", "Live trading is off")
 
 	// Live mode without the live adapter says why nothing is sent.
 	off := newFixtureMode(t, config.ModeLive).page("/")
@@ -185,19 +183,18 @@ func TestHomeBannerSaysTheModeInWords(t *testing.T) {
 func TestHomeWithNothingRecorded(t *testing.T) {
 	body := newFixture(t).page("/")
 	wantIn(t, body,
-		"Nothing is halted.",
-		"Prices have not been checked yet.",
+		"Prices not checked yet",
 		`<h2 class="card-title" id="stop-switch">Stop switch</h2>`,
 		`<span class="badge badge--passed">Off</span>`,
 		`<form class="card-body stack" method="post" action="/stop-switch/on">`,
 		`<button type="submit" class="button button--destructive button--full">Stop all trading</button>`,
-		"No job has run yet.")
-	wantNotIn(t, body, "notice--halt", "/stop-switch/reset", "Last reset", `role="status"`)
+		"After each evening run, sherwood records what every strategy's book is worth.")
+	wantNotIn(t, body, "notice--halt", "/stop-switch/reset", "Last reset", `role="status"`, "compare-chart")
 }
 
-// Home shows the latest after-close run, not every job's last run: the full
-// list moved to Activity's Jobs filter (activity_test.go).
-func TestHomeShowsTheLastAfterCloseRunNotEveryJob(t *testing.T) {
+// Home warns of the latest after-close run only when it failed; the full
+// list of jobs is on Activity's Jobs filter (activity_test.go).
+func TestHomeWarnsOfAFailedAfterCloseRun(t *testing.T) {
 	f := newFixture(t)
 	f.recordJob("after-close", "2026-11-12", "succeeded", "2026-11-12T21:30:00Z", "2026-11-12T21:31:00Z", "an older run")
 	f.recordJob("after-close-retry-1", "2026-11-13", "failed", "2026-11-13T23:00:00Z", "2026-11-13T23:00:05Z", "the price source timed out")
@@ -205,10 +202,13 @@ func TestHomeShowsTheLastAfterCloseRunNotEveryJob(t *testing.T) {
 	f.recordJob("morning-job", "2026-11-16", "running", "2026-11-16T14:00:00Z", "", "")
 	body := f.page("/")
 	wantIn(t, body,
-		`Last after-close, for Fri 13 Nov 2026: <span class="badge badge--blocked">Failed</span>`,
-		"the price source timed out",
-		`<a href="/activity?show=jobs">All jobs</a>`)
-	wantNotIn(t, body, "an older run", "made-up skip", "morning-job", "Scheduled jobs", "No job has run yet.")
+		"<strong>The last after-close run, for Fri 13 Nov 2026, failed.</strong>",
+		"the price source timed out", `<a href="/activity?show=jobs">See the jobs</a>`)
+	wantNotIn(t, body, "an older run", "made-up skip", "morning-job")
+
+	ok := newFixture(t)
+	ok.recordJob("after-close", "2026-11-13", "succeeded", "2026-11-13T21:30:00Z", "2026-11-13T21:31:00Z", "all good")
+	wantNotIn(t, ok.page("/"), "The last after-close run", "all good")
 }
 
 func TestHomeShowsAHaltAndItsCause(t *testing.T) {
@@ -219,7 +219,7 @@ func TestHomeShowsAHaltAndItsCause(t *testing.T) {
 		priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "10.00"},
 		priceCheck{symbol: "BBBB", held: true, outcome: "disagreed", close: "20.00"})
 	body := f.page("/")
-	wantIn(t, body, "Nothing is halted.", "Prices were last checked for Fri 13 Nov 2026.")
+	wantIn(t, body, "Prices checked for Fri 13 Nov 2026")
 	wantNotIn(t, body, "notice--halt", "BBBB")
 
 	if _, _, err := f.stop.Throw(context.Background(), halt.PriceDisagreement,

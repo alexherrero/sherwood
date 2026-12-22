@@ -60,11 +60,40 @@ type handForm struct {
 	Session, GoesOut string
 	// Held lists the book's stocks, for the sell form.
 	Held []handHolding
+	// Buy fills the buy form's symbol, when a link asked for a buy.
+	Buy string
 }
 
-// handHolding is one stock the book holds.
+// handHolding is one stock the book holds; Selected picks it in the sell
+// form, when a link asked to sell it.
 type handHolding struct {
 	Symbol, Shares string
+	Selected       bool
+}
+
+// A link to a strategy's page can fill its hand order form: which stock,
+// and whether to buy or sell it, as a stock's page links each strategy that
+// holds the stock.
+const (
+	handSymbolParam = "symbol"
+	handSideParam   = "side"
+)
+
+// prefill fills the form from a link's symbol and side. A sell picks the
+// holding only when the book holds it.
+func (f *handForm) prefill(symbol, side string) {
+	symbol = strings.ToUpper(strings.TrimSpace(symbol))
+	if symbol == "" || len(symbol) > 20 {
+		return
+	}
+	switch side {
+	case "buy":
+		f.Buy = symbol
+	case "sell":
+		for i := range f.Held {
+			f.Held[i].Selected = f.Held[i].Symbol == symbol
+		}
+	}
 }
 
 // handTokenOf draws a one-time token for a hand order form.
@@ -107,6 +136,23 @@ func (s *Server) handDef(name string) (config.StrategyDef, string) {
 		return def, ""
 	}
 	return config.StrategyDef{}, name + " is not in the strategy file, so it takes no orders."
+}
+
+// handLink is a strategy that takes hand orders, linked to its form.
+type handLink struct {
+	Name, Href string
+}
+
+// handLinksAll lists the strategy file's strategies that take hand orders,
+// in its order.
+func (s *Server) handLinksAll() []handLink {
+	var out []handLink
+	for _, def := range s.strategy.Strategies {
+		if _, why := s.handDef(def.Name); why == "" {
+			out = append(out, handLink{Name: def.Name, Href: strategiesPath + "/" + url.PathEscape(def.Name) + "#hand-order"})
+		}
+	}
+	return out
 }
 
 // handCard is the strategy page's hand order card, or nil when the strategy
