@@ -36,9 +36,10 @@ case "$FILE" in
   #   ruff check "$FILE" 2>&1 || exit 1
   #   ;;
 
-  # Go — vet the containing package
+  # Go — vet the edited file's own package. The path is absolute and v1/ is a
+  # second module, so run it from the file's folder.
   *.go)
-    go vet "./$(dirname "$FILE")/..." 2>&1 || exit 1
+    (cd "$(dirname "$FILE")" && go vet .) 2>&1 || exit 1
     ;;
 
   # Rust — check (fast; no codegen)
