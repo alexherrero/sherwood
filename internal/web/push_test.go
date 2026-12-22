@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os/exec"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/notify"
@@ -214,5 +216,19 @@ func TestTheWorkerShowsPushesAndOpensOnlyTheAppsOwnViews(t *testing.T) {
 		if !reads[a.Path()] {
 			t.Errorf("alert %s opens %s, which is not a view", a.Name(), a.Path())
 		}
+	}
+}
+
+// Tapping a notification opens its view whatever the app was showing. The
+// scripts run under Node against fakes; without Node the test is skipped.
+func TestTappingANotificationOpensItsView(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node is not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "node", "testdata/notification.js", "sw.js", "static/app.js").CombinedOutput()
+	if err != nil {
+		t.Errorf("notification.js: %v\n%s", err, out)
 	}
 }
