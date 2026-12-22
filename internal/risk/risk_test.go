@@ -318,14 +318,32 @@ func TestEachLimit(t *testing.T) {
 		{"a strategy not in the file has no book", buy, func(o *Order, s *Snapshot) { o.Strategy = "made-up-gone" },
 			CheckCash, false, `The strategy file has no strategy "made-up-gone"`},
 
-		// On the watchlist or held.
+		// On the strategy's own list, the watchlist or held.
 		{"on the watchlist", buy, nil, CheckWatchlist, true, "CCC is on the watchlist"},
 		{"already held", buy, func(o *Order, _ *Snapshot) { o.Symbol, o.Price = "BBB", p("50.50") },
 			CheckWatchlist, true, "BBB is already held"},
 		{"neither", buy, func(o *Order, s *Snapshot) {
 			o.Symbol = "EEE"
 			s.LastCloses["EEE"] = p("10.00")
-		}, CheckWatchlist, false, "EEE is neither on the watchlist nor held"},
+		}, CheckWatchlist, false, "EEE is not on test's own list or the watchlist, and is not held"},
+		{"on the strategy's own list only", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "EEE"
+			s.LastCloses["EEE"] = p("10.00")
+			b := s.Books["test"]
+			b.Stocks = []string{"EEE"}
+			s.Books["test"] = b
+		}, CheckWatchlist, true, "EEE is on test's own list"},
+		{"a coin on the strategy's own list", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			b := s.Books["test"]
+			b.Stocks = []string{"CRYPTO:BTC"}
+			s.Books["test"] = b
+		}, CheckWatchlist, true, "CRYPTO:BTC is on test's own list"},
+		{"on another strategy's list only", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "EEE"
+			s.LastCloses["EEE"] = p("10.00")
+			s.Books["other"] = Book{Stocks: []string{"EEE"}}
+		}, CheckWatchlist, false, "EEE is not on test's own list or the watchlist, and is not held"},
 
 		// Limit price near the last close.
 		{"limit at the distance", buy, func(o *Order, _ *Snapshot) { o.Price = p("10.50") },

@@ -342,3 +342,23 @@ func TestHandOrdersAreATapAway(t *testing.T) {
 	coin := newFixtureWith(t, config.ModePaper, func(_ *fixture, c *Config) { c.Strategy = coinStrategy(t) })
 	wantNotIn(t, coin.phonePage("/approvals"), "/strategies/test-coin#hand-order")
 }
+
+// TestAHandBuyFromTheStrategysOwnList checks a strategy buys a stock on its
+// own list that is not on the watchlist, and is refused one that is only on
+// another strategy's list.
+func TestAHandBuyFromTheStrategysOwnList(t *testing.T) {
+	f := handFixture(t, false, func(_ *fixture, c *Config) {
+		c.Checker = risk.Standard{}
+		c.Strategy.Watchlist = []string{"AAPL"}
+	})
+	f.placeHand("test-hold", phoneAddr, "own-a", handSide, "buy", handSymbol, "KO", handShares, "1")
+	f.placeHand("test-hold", phoneAddr, "own-b", handSide, "buy", handSymbol, "MSFT", handShares, "1")
+	var got []string
+	for _, o := range f.ordersFor("2026-11-17") {
+		got = append(got, o.Symbol+" "+string(o.State))
+	}
+	if strings.Join(got, "|") != "KO approved|MSFT blocked" {
+		t.Fatalf("orders %q, want KO placed and MSFT refused", got)
+	}
+	wantIn(t, f.page(f.next), "MSFT is not on test-hold&#39;s own list or the watchlist, and is not held.")
+}

@@ -110,4 +110,8 @@ v2.9.0 (PR #191, f8e90ab). Migration 0018; internal/dividends.Record; reconcilia
 
 ## 2026-12-21 — Home opens on your money (branch home-redesign)
 
-Design from agy (Gemini) on the operator's brief; operator ruled: Home as agy proposed, % chart, all four extras. Built in commits 508c2ba (Home, Holdings rename, Strategies folded into Home, order shortcuts, strategy settings on its page), 1cde993 (design amendment 2026-12-21, views table, how-tos), and the review-fix commit (escaped strategy links; same-date skip hides the total). go test ./..., golangci-lint v2.15.0 clean; check-wiki unchanged from main (14 structural, 3 soft, all pre-existing). Plan archived to PLAN.archive.20261221-home-redesign.md. Release (v2.11.0) and NAS deploy wait for the operator's go.
+Design from agy (Gemini) on the operator's brief; operator ruled: Home as agy proposed, % chart, all four extras. Built in commits 508c2ba (Home, Holdings rename, Strategies folded into Home, order shortcuts, strategy settings on its page), 1cde993 (design amendment 2026-12-21, views table, how-tos), and the review-fix commit (escaped strategy links; same-date skip hides the total). go test ./..., golangci-lint v2.15.0 clean; check-wiki unchanged from main (14 structural, 3 soft, all pre-existing). Plan archived to PLAN.archive.20261221-home-redesign.md. PR #193 → 8d26d3c, v2.11.0 released, deployed 2026-12-22 01:28 ET.
+
+## 2026-12-22 — a strategy may buy its own list (branch strategy-own-stocks)
+
+Checking v2.11.0 on the NAS showed every buy proposed so far blocked by "On the watchlist or held": coins cannot be on the watchlist, so no coin buy could pass, and two strategies' stocks were not listed there. Operator approved the fix. `risk.Book.Stocks` (filled by `risk.NewBooks` from the strategy file) now passes the check. The crypto tests had covered sells only; `TestACoinOnTheStrategysOwnListIsBought` runs a coin buy from proposal to fill.

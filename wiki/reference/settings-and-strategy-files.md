@@ -311,7 +311,7 @@ Limits can move in only one direction from the phone, and that is on purpose.
 |---|---|---|
 | list of stock symbols | no | Well-formed symbols, no repeats; may be empty |
 
-The stocks the rules may buy besides the ones you already hold. A buy of a stock that is neither on the watchlist in force nor already held is refused by the risk check, so list every stock a strategy may buy here as well as in its `stocks`.
+Stocks to follow and that any strategy may buy, besides its own `stocks`. The risk check refuses a buy of a stock that is not in the strategy's `stocks`, on the watchlist in force or already held. A strategy's own stocks do not need repeating here.
 
 #### Adding a stock from AI Ideas
 
@@ -399,7 +399,7 @@ Each strategy has these fields:
 - **`name`** identifies the strategy in signals, orders, errors and its book (see [Strategy books](#strategy-books)). `unassigned` is taken by the book of shares and cash no strategy owns. Errors: `strategies[1].name is missing`, `strategy name "example-trend" is used more than once`, `strategy name "unassigned" is reserved for the shares and cash no strategy owns; choose another name`.
 - **`capital`** is the dollars the strategy starts with, such as `capital: "1000.00"`. It comes from the unassigned book's cash, so the account must hold that much cash that no strategy has been given (see [Strategy books](#strategy-books)). Changing it in the file moves no cash by itself: `sherwood fund-books` on the NAS moves the difference. Errors: `strategy "example-trend": capital is missing; give the dollars the strategy starts with, such as capital: "1000.00"`, `strategy "example-trend": capital is 0, but it must be greater than 0`.
 - **`portfolio_share`** is no longer used. A file that still has it is refused with a message naming `capital`: `strategy "example-trend": portfolio_share is no longer used: each strategy is given a dollar amount at the start. Replace portfolio_share with capital, such as capital: "1000.00", the dollars it starts with from the unassigned cash`.
-- **`stocks`** are the symbols this strategy may trade, written like the watchlist's. Errors: `strategy "example-trend": stocks is missing or empty`, `strategy "example-trend": stocks[0] is "aapl", which is not a stock symbol (…)`, `strategy "example-trend": stocks lists AAPL more than once`.
+- **`stocks`** are the symbols this strategy may trade, written like the watchlist's. They do not need to be on the watchlist too. Errors: `strategy "example-trend": stocks is missing or empty`, `strategy "example-trend": stocks[0] is "aapl", which is not a stock symbol (…)`, `strategy "example-trend": stocks lists AAPL more than once`.
 - **`include_watchlist`** turns on running this strategy's rules over the watchlist in force as well as its own `stocks`: the file's watchlist plus any stock added from AI Ideas (see [Adding a stock from AI Ideas](#adding-a-stock-from-ai-ideas)). Its own stocks come first and each watched stock is added once. It also widens a `momentum_ranking`, which then ranks the watched stocks alongside the strategy's own. Leave it out, or write `false`, and the strategy looks only at its own `stocks`. `sherwood check-strategy` prints a line for each strategy that sets it. The back-test runs such a strategy over the file's watchlist, since stocks added from the app live only in the database on the NAS.
 - **`rules`** are the rules the strategy runs, described below. Error: `strategy "example-trend": rules is missing or empty`.
 

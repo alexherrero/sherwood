@@ -107,7 +107,8 @@ type Snapshot struct {
 	// only for a strategy whose sector limit is set.
 	Sectors map[string]string
 	// Watchlist is the watchlist in force: the strategy file's, plus the
-	// stocks added from the phone app (limits.Watchlist).
+	// stocks added from the phone app (limits.Watchlist). A strategy may
+	// also buy what its own list names; see Book.Stocks.
 	Watchlist []string
 
 	// Held is the shares held of each stock. A stock with zero shares, or
@@ -138,6 +139,9 @@ type Snapshot struct {
 type Book struct {
 	// Limits are the strategy's limits in force.
 	Limits config.StrategyLimits
+	// Stocks are the stocks and coins the strategy file lists for the
+	// strategy: it may buy these whether or not they are on the watchlist.
+	Stocks []string
 	// Held is the shares the book holds of each stock.
 	Held map[string]money.Quantity
 	// Cash is the book's cash, before its open buys settle.
@@ -147,15 +151,19 @@ type Book struct {
 	Paused string
 }
 
-// NewBooks builds Snapshot.Books from each strategy's limits in force
-// (limits.StrategiesInForce), each book's shares and cash, and each paused
-// strategy's reason, by strategy name. A strategy with nothing recorded yet
-// gets an empty book.
-func NewBooks(lims map[string]config.StrategyLimits, held map[string]map[string]money.Quantity,
+// NewBooks builds Snapshot.Books from the strategy file, for each strategy's
+// own stocks, each strategy's limits in force (limits.StrategiesInForce),
+// each book's shares and cash, and each paused strategy's reason, by
+// strategy name. A strategy with nothing recorded yet gets an empty book.
+func NewBooks(file *config.Strategy, lims map[string]config.StrategyLimits, held map[string]map[string]money.Quantity,
 	cash map[string]money.Money, paused map[string]string) map[string]Book {
+	stocks := make(map[string][]string, len(file.Strategies))
+	for _, def := range file.Strategies {
+		stocks[def.Name] = def.Stocks
+	}
 	out := make(map[string]Book, len(lims))
 	for name, l := range lims {
-		out[name] = Book{Limits: l, Held: held[name], Cash: cash[name], Paused: paused[name]}
+		out[name] = Book{Limits: l, Stocks: stocks[name], Held: held[name], Cash: cash[name], Paused: paused[name]}
 	}
 	return out
 }
@@ -181,7 +189,7 @@ const (
 	CheckHoldings    = "Number of holdings"
 	CheckSectorShare = "One sector's share of the strategy's book"
 	CheckCash        = "Cash only"
-	CheckWatchlist   = "On the watchlist or held"
+	CheckWatchlist   = "On the strategy's list, the watchlist or held"
 	CheckLimitPrice  = "Limit price near the last close"
 	CheckSharesHeld  = "Shares held"
 	CheckSameDay     = "No buy and sell of one stock in one day"

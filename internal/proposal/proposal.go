@@ -603,7 +603,7 @@ func (p *Proposer) snapshot(now time.Time, in *inputs, lim config.Limits, own ma
 		Watchlist: watched,
 		Held:      in.held,
 		Cash:      in.cash,
-		Books:     risk.NewBooks(own, bookHeld, bookCash, in.paused),
+		Books:     risk.NewBooks(p.cfg.Strategy, own, bookHeld, bookCash, in.paused),
 		// The session's previous close is the signal's date's close.
 		LastCloses:    in.closes,
 		PriorCloses:   in.prior,

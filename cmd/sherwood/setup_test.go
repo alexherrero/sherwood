@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -164,18 +163,10 @@ func TestSkillExampleStrategyValidates(t *testing.T) {
 			}
 		}
 	}
-	// The watchlist holds the same placeholders, and every stock a strategy
-	// may buy, since the risk check refuses a buy of a stock not watched.
+	// The watchlist holds the same kind of placeholders.
 	for _, sym := range s.Watchlist {
 		if !placeholder.MatchString(sym) {
 			t.Errorf("watchlist: %q is not a placeholder symbol", sym)
-		}
-	}
-	for _, def := range s.Strategies {
-		for _, sym := range def.Stocks {
-			if !slices.Contains(s.Watchlist, sym) {
-				t.Errorf("strategy %s: %s is not on the watchlist, so the risk check would refuse its buys", def.Name, sym)
-			}
 		}
 	}
 	if !strings.Contains(out, "include_watchlist: example-pullback also runs its rules over the watchlist") {
