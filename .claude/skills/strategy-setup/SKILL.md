@@ -75,7 +75,7 @@ Write `$WORK/strategy.yaml`. Start it with a comment saying it was written by th
 
 For each strategy:
 
-- Give it a short lower-case name, a `capital` in dollars with cents (such as `capital: "1000.00"`), its `stocks` and its `rules`. Put every stock any strategy lists on the `watchlist` too: the risk check refuses a buy of a stock that is neither watched nor held.
+- Give it a short lower-case name, a `capital` in dollars with cents (such as `capital: "1000.00"`), its `stocks` and its `rules`. A strategy may buy its own `stocks` whether or not they are on the `watchlist`.
 - Ask whether this strategy should also look at stocks the operator adds from the research feed. If yes, set `include_watchlist: true`: its rules then run over the watchlist in force (the file's watchlist plus anything added with the Feed view's "Add to watchlist" tap) as well as its own `stocks`. Pick a strategy whose rules suit an unfamiliar stock, such as a pullback or trend rule with a stop, and say that an added stock's buys still pass the risk check and wait for approval. A `momentum_ranking` that opts in ranks the watched stocks too. Leave it out for a strategy meant to trade only its own list.
 - Keep every `capital` together within the amount from step 2. The first after-close run with that much unassigned cash moves each strategy's capital into its book, whole or not at all; a strategy waits, and Settings says so, until the cash is there. After you change a capital later, `sherwood fund-books` on the NAS moves the difference.
 - Use well-known, heavily traded stocks in the operator's chosen sectors, or the ones they named. Say that picking today's well-known names makes any back-test look better than it would have been in real time.

@@ -543,7 +543,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Watchlist:     watched,
 		Held:          held,
 		Cash:          cash,
-		Books:         risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
+		Books:         risk.NewBooks(s.strategy, own, bookHeld, bookCash, books.Reasons(paused)),
 		LastCloses:    closes,
 		PriorCloses:   prior,
 		DayOrders:     day,

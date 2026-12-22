@@ -33,10 +33,10 @@ limits:
   price_cross_check_tolerance: 0.02  # how far the two price sources may disagree
   min_paper_weeks: 4               # weeks of paper trading before live mode can be turned on
 
-# Stocks the rules may buy besides those already held: list every stock a
-# strategy may buy here too. "Add to watchlist" on a candidate in the app's
-# Feed view adds a stock to the watchlist in force without changing this
-# file; the additions last until this file changes. Write a stock here to
+# Stocks to follow, which any strategy may also buy. A strategy may always
+# buy its own stocks, listed here or not. "Add to watchlist" on a candidate in
+# the app's AI Ideas adds a stock to the watchlist in force without changing
+# this file; the additions last until this file changes. Write a stock here to
 # keep it for good.
 watchlist:
   - AAPL

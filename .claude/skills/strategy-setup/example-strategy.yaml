@@ -25,8 +25,8 @@ limits:
   price_cross_check_tolerance: 0.02
   min_paper_weeks: 4
 
-# Every stock a strategy may buy, because the risk check refuses a buy of a
-# stock that is neither watched nor held. In the app, "Add to watchlist" on
+# Stocks to follow, which any strategy may also buy. A strategy may always buy
+# its own stocks, listed here or not. In the app, "Add to watchlist" on
 # a research-feed candidate adds a stock to the watchlist in force until this
 # file changes.
 watchlist: [TECH1, TECH2, INDU1, HLTH1, STPL1, ENRG1, FINC1, UTIL1, HLTH2,

@@ -429,7 +429,10 @@ func (c checker) cash() Result {
 		dollars(c.value), dollars(free), c.o.Strategy, dollars(own)))
 }
 
-// watchlist: the stock is on the watchlist or already held. Applies to buys.
+// watchlist: the stock is on the strategy's own list, on the watchlist or
+// already held. Another strategy's list does not count. A coin can only be
+// on a strategy's own list: the watchlist holds stocks only. Applies to
+// buys.
 func (c checker) watchlist() Result {
 	const name = CheckWatchlist
 	switch {
@@ -437,8 +440,10 @@ func (c checker) watchlist() Result {
 		return pass(name, fmt.Sprintf("%s is already held.", c.o.Symbol))
 	case slices.Contains(c.s.Watchlist, c.o.Symbol):
 		return pass(name, fmt.Sprintf("%s is on the watchlist.", c.o.Symbol))
+	case slices.Contains(c.s.Books[c.o.Strategy].Stocks, c.o.Symbol):
+		return pass(name, fmt.Sprintf("%s is on %s's own list.", c.o.Symbol, c.o.Strategy))
 	default:
-		return refuse(name, fmt.Sprintf("%s is neither on the watchlist nor held.", c.o.Symbol))
+		return refuse(name, fmt.Sprintf("%s is not on %s's own list or the watchlist, and is not held.", c.o.Symbol, c.o.Strategy))
 	}
 }
 
@@ -480,14 +485,25 @@ func (c checker) sharesHeld() Result {
 }
 
 // sameDay: no buying and selling the same stock on the same day. Applies to
-// buys and ordinary sells.
+// buys and ordinary sells. A coin may be traded both ways: the rule keeps
+// clear of the pattern-day-trader rule, which covers stocks only, and a coin
+// held overnight is sold in the morning and bought again that afternoon. But
+// a coin its stop has sold today is not bought back today: with the shares
+// gone, the daily loss limit no longer sees that loss.
 func (c checker) sameDay() Result {
 	const name = CheckSameDay
+	coin := coins.IsSymbol(c.o.Symbol)
 	for _, d := range c.s.DayOrders {
+		if coin && d.Kind != ProtectiveSell {
+			continue
+		}
 		if d.Symbol == c.o.Symbol && d.Kind.IsSell() != c.o.Kind.IsSell() {
 			return refuse(name, fmt.Sprintf("%s already has a %s today, so this %s would trade it both ways in one day.",
 				c.o.Symbol, d.Kind, c.o.Kind))
 		}
+	}
+	if coin {
+		return pass(name, fmt.Sprintf("%s is a coin, so it may be bought and sold in one day.", c.o.Symbol))
 	}
 	return pass(name, fmt.Sprintf("%s has no opposite order today.", c.o.Symbol))
 }

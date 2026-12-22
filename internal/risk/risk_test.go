@@ -318,14 +318,32 @@ func TestEachLimit(t *testing.T) {
 		{"a strategy not in the file has no book", buy, func(o *Order, s *Snapshot) { o.Strategy = "made-up-gone" },
 			CheckCash, false, `The strategy file has no strategy "made-up-gone"`},
 
-		// On the watchlist or held.
+		// On the strategy's own list, the watchlist or held.
 		{"on the watchlist", buy, nil, CheckWatchlist, true, "CCC is on the watchlist"},
 		{"already held", buy, func(o *Order, _ *Snapshot) { o.Symbol, o.Price = "BBB", p("50.50") },
 			CheckWatchlist, true, "BBB is already held"},
 		{"neither", buy, func(o *Order, s *Snapshot) {
 			o.Symbol = "EEE"
 			s.LastCloses["EEE"] = p("10.00")
-		}, CheckWatchlist, false, "EEE is neither on the watchlist nor held"},
+		}, CheckWatchlist, false, "EEE is not on test's own list or the watchlist, and is not held"},
+		{"on the strategy's own list only", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "EEE"
+			s.LastCloses["EEE"] = p("10.00")
+			b := s.Books["test"]
+			b.Stocks = []string{"EEE"}
+			s.Books["test"] = b
+		}, CheckWatchlist, true, "EEE is on test's own list"},
+		{"a coin on the strategy's own list", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			b := s.Books["test"]
+			b.Stocks = []string{"CRYPTO:BTC"}
+			s.Books["test"] = b
+		}, CheckWatchlist, true, "CRYPTO:BTC is on test's own list"},
+		{"on another strategy's list only", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "EEE"
+			s.LastCloses["EEE"] = p("10.00")
+			s.Books["other"] = Book{Stocks: []string{"EEE"}}
+		}, CheckWatchlist, false, "EEE is not on test's own list or the watchlist, and is not held"},
 
 		// Limit price near the last close.
 		{"limit at the distance", buy, func(o *Order, _ *Snapshot) { o.Price = p("10.50") },
@@ -363,6 +381,18 @@ func TestEachLimit(t *testing.T) {
 		{"sell after a buy", sell, func(_ *Order, s *Snapshot) {
 			s.DayOrders = []DayOrder{{Symbol: "BBB", Kind: Buy, Value: m("50.00")}}
 		}, CheckSameDay, false, "BBB already has a buy today, so this sell would trade it both ways"},
+		{"a coin sold today may be bought", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: Sell, Value: m("10.00")}}
+		}, CheckSameDay, true, "CRYPTO:BTC is a coin, so it may be bought and sold in one day"},
+		{"a coin its stop sold today is not bought back", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: ProtectiveSell, Value: m("10.00")}}
+		}, CheckSameDay, false, "CRYPTO:BTC already has a protective sell today"},
+		{"a coin bought today may be sold", sell, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: Buy, Value: m("10.00")}}
+		}, CheckSameDay, true, "CRYPTO:BTC is a coin, so it may be bought and sold in one day"},
 
 		// Stop switch off and broker healthy.
 		{"switch off, broker answering", sell, nil, CheckSwitch, true, "stop switch is off"},

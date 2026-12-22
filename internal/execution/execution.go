@@ -434,7 +434,7 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 		Sectors:       e.strategy.Sectors,
 		Watchlist:     watched,
 		Cash:          cash,
-		Books:         risk.NewBooks(own, bookHeld, bookCash, books.Reasons(paused)),
+		Books:         risk.NewBooks(e.strategy, own, bookHeld, bookCash, books.Reasons(paused)),
 		LastCloses:    r.closes,
 		PriorCloses:   prior,
 		DayOrders:     dayOrders,

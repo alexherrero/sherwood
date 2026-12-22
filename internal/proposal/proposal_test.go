@@ -313,6 +313,23 @@ func TestRunningTwiceMakesOneOrderPerKey(t *testing.T) {
 	}
 }
 
+// A strategy buys a stock on its own list that the watchlist does not name.
+func TestABuyFromTheStrategysOwnListWaitsForApproval(t *testing.T) {
+	h := newHarness(t)
+	h.strategy.Watchlist = nil
+	h.propose(t, h.day)
+	for _, o := range h.orders(t) {
+		if o.Symbol != "AAA" {
+			continue
+		}
+		if o.State != orders.AwaitingApproval || !strings.Contains(o.Verdict, "AAA is on test-breakout's own list.") {
+			t.Fatalf("the buy is %s: %s", o.State, o.Verdict)
+		}
+		return
+	}
+	t.Fatal("no buy of AAA")
+}
+
 func TestTheNotificationCarriesOnlyTheCount(t *testing.T) {
 	h := newHarness(t)
 	h.propose(t, h.day)
