@@ -114,4 +114,6 @@ Design from agy (Gemini) on the operator's brief; operator ruled: Home as agy pr
 
 ## 2026-12-22 — a strategy may buy its own list (branch strategy-own-stocks)
 
-Checking v2.11.0 on the NAS showed every buy proposed so far blocked by "On the watchlist or held": coins cannot be on the watchlist, so no coin buy could pass, and two strategies' stocks were not listed there. Operator approved the fix. `risk.Book.Stocks` (filled by `risk.NewBooks` from the strategy file) now passes the check. The crypto tests had covered sells only; `TestACoinOnTheStrategysOwnListIsBought` runs a coin buy from proposal to fill.
+Checking v2.11.0 on the NAS showed every buy proposed so far blocked by "On the watchlist or held": coins cannot be on the watchlist, so no coin buy could pass, and two strategies' stocks were not listed there. Operator approved the fix. `risk.Book.Stocks` (filled by `risk.NewBooks` from the strategy file) now passes the check. The crypto tests had covered sells only; `TestACoinIsBoughtSoldAndBoughtAgainOvernight` runs a coin through buy, sell and buy again.
+
+The review also found the same-day rule blocked every second night's coin buy (09:25 sell, 15:50 buy). Operator approved exempting coins (`checker.sameDay`); stocks keep it. Known, not fixed: proposal and the approval card measure a coin's daily loss from the previous stock trading day, not the previous calendar day as the send does.

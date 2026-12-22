@@ -80,18 +80,9 @@ func newCrypto(t *testing.T, strategy *config.Strategy, sat time.Time, held ...h
 	if err := a.registerRuns(h.sched); err != nil {
 		t.Fatal(err)
 	}
-	// The crypto close job's check of Friday's UTC day: the close the paper
-	// account is valued at.
+	// Friday's close is the close the paper account is valued at.
 	for d := day(t, "2026-11-20"); !d.After(day(t, "2026-11-27")); d = d.AddDate(0, 0, 1) {
-		b := pricestest.Bar("CRYPTO:BTC", d.Format(clock.DateLayout), "50000.00", "50000.00", "50000.00", "50000.00", 10)
-		h.primary.Add(b)
-		h.check.Add(b)
-	}
-	f := &prices.Fetcher{Primary: h.primary, Check: h.check, Clock: clock.NewFake(sat.Add(-time.Hour)),
-		Calendar: clock.NYSE(), Store: h.store, Log: log, HistoryDays: 5}
-	if _, err := f.FetchCryptoDay(context.Background(), day(t, "2026-11-27"), prices.Stocks{Watched: []string{"CRYPTO:BTC"}},
-		strategy.Limits.PriceCrossCheckTolerance); err != nil {
-		t.Fatal(err)
+		h.cryptoClose(t, strategy, d.Format(clock.DateLayout), "50000.00")
 	}
 	if _, _, err := holdings.Record(context.Background(), h.store, holdings.Snapshot{Source: holdings.SourceImport,
 		AsOf: sat.Add(-2 * time.Hour), Cash: money.MustParseMoney("1000.00"),
@@ -100,6 +91,22 @@ func newCrypto(t *testing.T, strategy *config.Strategy, sat time.Time, held ...h
 	}
 	holdingstest.Own(t, h.store, "test-coin")
 	return h
+}
+
+// cryptoClose is the crypto close job's check of BTC's close on the UTC day
+// date, which both sources give as price.
+func (h *runsHarness) cryptoClose(t *testing.T, strategy *config.Strategy, date, price string) {
+	t.Helper()
+	b := pricestest.Bar("CRYPTO:BTC", date, price, price, price, price, 10)
+	h.primary.Add(b)
+	h.check.Add(b)
+	log, _ := loggingtest.New(t)
+	f := &prices.Fetcher{Primary: h.primary, Check: h.check, Clock: h.clock,
+		Calendar: clock.NYSE(), Store: h.store, Log: log, HistoryDays: 5}
+	if _, err := f.FetchCryptoDay(context.Background(), day(t, date), prices.Stocks{Watched: []string{"CRYPTO:BTC"}},
+		strategy.Limits.PriceCrossCheckTolerance); err != nil {
+		t.Fatal(err)
+	}
 }
 
 // A coin has no resting stop at the broker. At a run whose checked price is
@@ -150,9 +157,10 @@ func TestACoinsStopIsCheckedAtEachRunAndSellsAtOnce(t *testing.T) {
 
 // A coin can never be on the watchlist, so a strategy buys it from its own
 // list: the 15:50 run's buy passes the risk check, waits for approval, passes
-// it again when the 16:00 run sends it, and fills at the next run. Every
-// price and amount is made up.
-func TestACoinOnTheStrategysOwnListIsBought(t *testing.T) {
+// it again when the 15:55 run sends it, and fills at 16:00. The next morning
+// it is sold, and that afternoon bought again: the rule against buying and
+// selling in one day is for stocks. Every price and amount is made up.
+func TestACoinIsBoughtSoldAndBoughtAgainOvernight(t *testing.T) {
 	head, _, ok := strings.Cut(readRepoFile(t, "strategy.example.yaml"), "\nwatchlist:\n")
 	if !ok {
 		t.Fatal("the example file has no watchlist block")
@@ -164,7 +172,7 @@ strategies:
   - name: test-coin
     capital: "1000.00"
     stocks: [CRYPTO:BTC]
-    runs: ["09:20", "15:50", "16:00"]
+    runs: ["09:20", "09:25", "09:30", "15:50", "15:55", "16:00"]
     days: every_day
     paper_only: true
     limits: {max_holdings: 1, max_stock_share: 0.50, max_sector_share: 1}
@@ -177,25 +185,43 @@ strategies:
 	if err != nil {
 		t.Fatal(err)
 	}
-	buyAt, sendAt, fillAt := at(t, "2026-11-28", 15, 50), at(t, "2026-11-28", 16, 0), at(t, "2026-11-29", 9, 20)
-	h := newCrypto(t, strategy, buyAt)
+	h := newCrypto(t, strategy, at(t, "2026-11-28", 15, 50))
+	run := func(date string, hour, minute int, price string) {
+		t.Helper()
+		when := at(t, date, hour, minute)
+		h.quote(when, "CRYPTO:BTC", price)
+		h.runAt(t, when)
+	}
+	check := func(step string, want ...string) {
+		t.Helper()
+		got := h.strings(t, `SELECT trading_date || ' ' || kind || ' ' || state FROM orders ORDER BY id`)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("%s: orders %q, want %q\n%q", step, got, want, h.strings(t, `SELECT ifnull(reason, '') FROM order_history ORDER BY id`))
+		}
+	}
 
-	h.quote(buyAt, "CRYPTO:BTC", "50000.00")
-	h.runAt(t, buyAt)
-	want := []string{"2026-11-28 CRYPTO:BTC buy day_limit_buy awaiting_approval 2026-11-28T21:00:00.000000000Z"}
-	if got := h.orderLines(t); !reflect.DeepEqual(got, want) {
-		t.Fatalf("orders after the 15:50 run %q, want %q\n%s\n%q", got, want, h.runLogs.String(),
-			h.strings(t, `SELECT ifnull(reason, '') FROM order_history ORDER BY id`))
-	}
+	run("2026-11-28", 15, 50, "50000.00")
+	check("Saturday 15:50", "2026-11-28 buy awaiting_approval")
 	approve(t, h.acHarness, 1)
-	h.quote(sendAt, "CRYPTO:BTC", "50100.00")
-	h.runAt(t, sendAt)
-	if got := h.strings(t, `SELECT state FROM orders WHERE id = 1`); got[0] != "accepted" {
-		t.Fatalf("the approved buy is %s at 16:00\n%s", got[0], h.runLogs.String())
-	}
-	h.quote(fillAt, "CRYPTO:BTC", "50200.00")
-	h.runAt(t, fillAt)
-	if got := h.strings(t, `SELECT state || ' ' || (SELECT price FROM fills WHERE order_id = 1) FROM orders WHERE id = 1`); got[0] != "filled 50200.00" {
-		t.Errorf("the buy is %q at the next run, want filled at 50200.00\n%s", got[0], h.runLogs.String())
-	}
+	run("2026-11-28", 15, 55, "50050.00")
+	check("Saturday 15:55", "2026-11-28 buy accepted")
+	run("2026-11-28", 16, 0, "50100.00")
+	check("Saturday 16:00", "2026-11-28 buy filled")
+	// The crypto close job checks Saturday's UTC day that evening.
+	h.clock.Set(at(t, "2026-11-28", 20, 15))
+	h.cryptoClose(t, strategy, "2026-11-28", "50100.00")
+
+	run("2026-11-29", 9, 20, "50200.00")
+	check("Sunday 09:20", "2026-11-28 buy filled", "2026-11-29 sell awaiting_approval")
+	approve(t, h.acHarness, 2)
+	run("2026-11-29", 9, 25, "50200.00")
+	run("2026-11-29", 9, 30, "50200.00")
+	check("Sunday 09:30", "2026-11-28 buy filled", "2026-11-29 sell filled")
+
+	run("2026-11-29", 15, 50, "50300.00")
+	check("Sunday 15:50", "2026-11-28 buy filled", "2026-11-29 sell filled", "2026-11-29 buy awaiting_approval")
+	approve(t, h.acHarness, 3)
+	run("2026-11-29", 15, 55, "50300.00")
+	run("2026-11-29", 16, 0, "50300.00")
+	check("Sunday 16:00", "2026-11-28 buy filled", "2026-11-29 sell filled", "2026-11-29 buy filled")
 }

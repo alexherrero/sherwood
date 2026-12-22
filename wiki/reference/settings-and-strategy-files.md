@@ -483,6 +483,7 @@ A strategy can hold coins beside stocks, ETFs and bond ETFs, or coins alone. Wri
 
 - **The allowed coins** are the ones both free price sources price around the clock. Any other coin is refused at start.
 - **`runs` is required.** A coin is priced and traded only at a strategy's own runs, never by the after-close job. A strategy holding only coins may set `days: every_day` to run on weekends and holidays too.
+- **Same-day trades are allowed.** A coin may be bought and sold on one day; the risk check refuses that for a stock.
 - **Quantities are fractional**, rounded down to the coin's quantity increment; limit prices round to its price increment.
 - **No resting stop.** The broker holds no stop order for a coin. At each run, the strategy's stop rules are checked against the run's checked price; a coin below its stop gets a protective limit sell that goes out at that same run, with no approval, and fills at the next run.
 - **Daily closes** are the UTC calendar day. The crypto-close job at 20:15 ET every day fetches the day that has just closed from both sources, cross-checks it, and stores it; a held coin whose sources disagree halts trading, as a stock's does.

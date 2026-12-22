@@ -381,6 +381,14 @@ func TestEachLimit(t *testing.T) {
 		{"sell after a buy", sell, func(_ *Order, s *Snapshot) {
 			s.DayOrders = []DayOrder{{Symbol: "BBB", Kind: Buy, Value: m("50.00")}}
 		}, CheckSameDay, false, "BBB already has a buy today, so this sell would trade it both ways"},
+		{"a coin sold today may be bought", buy, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: Sell, Value: m("10.00")}}
+		}, CheckSameDay, true, "CRYPTO:BTC is a coin, so it may be bought and sold in one day"},
+		{"a coin bought today may be sold", sell, func(o *Order, s *Snapshot) {
+			o.Symbol = "CRYPTO:BTC"
+			s.DayOrders = []DayOrder{{Strategy: "test", Symbol: "CRYPTO:BTC", Kind: Buy, Value: m("10.00")}}
+		}, CheckSameDay, true, "CRYPTO:BTC is a coin, so it may be bought and sold in one day"},
 
 		// Stop switch off and broker healthy.
 		{"switch off, broker answering", sell, nil, CheckSwitch, true, "stop switch is off"},
