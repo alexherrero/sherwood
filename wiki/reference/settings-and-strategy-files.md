@@ -285,6 +285,8 @@ A missing limit gives `limits.<name> is missing`, for example `limits.max_order_
 
 `max_stock_share`, `max_order_value`, `max_orders_per_day`, `max_loss_from_peak`, `daily_loss_limit` and `max_sector_share` are each strategy's defaults: a strategy that leaves one out of its own [`limits`](#a-strategys-own-limits) uses the value here. Every one of them is measured against that strategy's own book, so stocks and cash no strategy owns, such as stocks you manage by hand, never count toward a limit.
 
+A single order can go over one of these limits, `max_limit_distance` or `max_holdings` with **Send anyway** on Orders. The limit stays as it is for every other order.
+
 - **`max_stock_share`** is the largest share of a strategy's book one stock may hold after a buy fills: the book's cash plus its shares at their last closes. The risk check applies it to buys.
 - **`max_order_value`** is the largest value of a single order, in dollars. It applies to buys and ordinary sells. Protective sells (stop-loss and trailing-stop sells) skip it, so a holding that has grown past it still keeps a stop for every share.
 - **`max_orders_per_day`** is the most orders one strategy sends in one trading day; other strategies' orders do not count. Protective sells, which cut a loss, do not count against it and are never blocked by it. Error when below 1: `limits.max_orders_per_day is 0, but it must be at least 1`.

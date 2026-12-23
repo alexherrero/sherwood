@@ -546,7 +546,7 @@ func riskKind(o orders.Order) risk.Kind {
 
 // dayOrder is o as one of the session's other orders.
 func (r *run) dayOrder(o orders.Order) risk.DayOrder {
-	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
+	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Override: o.Overrides}
 	switch {
 	case o.Price != nil:
 		d.Value = o.Price.Mul(o.Quantity)
@@ -630,7 +630,7 @@ func (r *run) switchOn(ctx context.Context) (bool, error) {
 // check runs the risk check on o now, with also counted among the day's orders.
 func (r *run) check(o orders.Order, qty money.Quantity, also ...risk.DayOrder) risk.Verdict {
 	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Quantity: qty, Session: o.Date,
-		SendAt: o.SendAt}
+		SendAt: o.SendAt, Override: o.Overrides}
 	if o.Price != nil {
 		ro.Price = *o.Price
 	}

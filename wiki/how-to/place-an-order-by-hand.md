@@ -28,7 +28,7 @@ The card on the strategy's page names the day before you place anything. In pape
 4. To sell, pick one of the strategy's holdings, then type the shares or tick **Sell them all**. Then tap **Place sell**. It sells at the open.
 5. The page says what happened:
    - **Placed and approved:** the order waits for 09:35. It shows under **Recent orders**, and in **Activity** with its history.
-   - **Not placed: the risk check refused it:** the order is recorded as blocked, with the reason. A common reason is the daily order limit: a strategy that already has three orders for the day takes no fourth.
+   - **Not placed: the risk check refused it:** the order is recorded as blocked, with the reason. A common reason is the daily order limit: a strategy that already has three orders for the day takes no fourth. If only a limit you set stopped it, open **Orders** and tap **Send anyway** on it before 09:35. The page lists what it goes over, and a second tap sends it.
    - **Not placed:** nothing was recorded. The notice says why. For example, the stock has no checked close yet, or the strategy holds fewer shares than you asked to sell.
 
 A stock needs a checked close before you can buy it by hand. If it has none, add it to the watchlist in the strategy file or from the Feed. The next evening run then checks its price.

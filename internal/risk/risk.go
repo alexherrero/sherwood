@@ -64,6 +64,9 @@ type Order struct {
 	// order sent at 09:35 ET. A scheduled order's market-open rule reads the
 	// market hours table at the moment it is sent, extended hours included.
 	SendAt *time.Time
+	// Override names the checks whose limits you chose to go over for this
+	// order. Only a limit of yours can be gone over; see Result.Limit.
+	Override []string
 }
 
 // DayOrder is one of the session's other orders that count against today's
@@ -85,6 +88,10 @@ type DayOrder struct {
 	// Open is true for a buy whose cash is promised but not yet out of
 	// Snapshot.Cash: approved or sent, and not yet settled.
 	Open bool
+	// Override is the order's own Order.Override. It goes on top of those
+	// limits, so they don't count it against the day's other orders. Its cash
+	// always counts.
+	Override []string
 }
 
 // Snapshot is everything the check reads besides the order.
@@ -218,6 +225,12 @@ type Result struct {
 	Passed bool
 	// Detail says in plain words why it passed or was refused.
 	Detail string
+	// Limit is true on a refusal by a limit you set, measured and gone over.
+	// You may override that. A refusal without it is a fact, such as the cash
+	// or the shares held, or a limit that could not be measured, and stands.
+	Limit bool
+	// Overridden is true when Order.Override lets a refusal by a limit go.
+	Overridden bool
 }
 
 // Verdict is the risk check's answer: every check that applies to the order,
@@ -233,22 +246,34 @@ func (v Verdict) Passed() bool {
 		return false
 	}
 	for _, r := range v.Results {
-		if !r.Passed {
+		if !r.Passed && !r.Overridden {
 			return false
 		}
 	}
 	return true
 }
 
-// Refusals returns the checks that refused the order.
+// Refusals returns the checks that refused the order, but not those you
+// overrode.
 func (v Verdict) Refusals() []Result {
 	var out []Result
 	for _, r := range v.Results {
-		if !r.Passed {
+		if !r.Passed && !r.Overridden {
 			out = append(out, r)
 		}
 	}
 	return out
+}
+
+// Overridable reports whether limits you set are all that refuses the order.
+func (v Verdict) Overridable() bool {
+	ref := v.Refusals()
+	for _, r := range ref {
+		if !r.Limit {
+			return false
+		}
+	}
+	return len(ref) > 0
 }
 
 // Reason gives the refusal reasons in one line, for a blocked order's stored
@@ -264,7 +289,7 @@ func (v Verdict) Reason() string {
 	return strings.Join(parts, " ")
 }
 
-// String lists every check on its own line, passed or refused, for the
+// String lists every check on its own line, passed, overridden or refused, for the
 // approval card and the order's stored verdict.
 func (v Verdict) String() string {
 	if len(v.Results) == 0 {
@@ -275,9 +300,12 @@ func (v Verdict) String() string {
 		if i > 0 {
 			b.WriteByte('\n')
 		}
-		if r.Passed {
+		switch {
+		case r.Passed:
 			b.WriteString("Passed: ")
-		} else {
+		case r.Overridden:
+			b.WriteString("Overridden: ")
+		default:
 			b.WriteString("Refused: ")
 		}
 		b.WriteString(r.Check)

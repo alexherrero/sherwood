@@ -16,7 +16,7 @@ import (
 )
 
 const orderColumns = `id, idempotency_key, strategy, symbol, trading_date, side, kind, order_type,
-	quantity, price, state, reason, risk_verdict, strategy_hash, created_at, updated_at, send_at`
+	quantity, price, state, reason, risk_verdict, strategy_hash, created_at, updated_at, send_at, overrides`
 
 // Get reads one order by id, or ErrNotFound.
 func Get(ctx context.Context, q Querier, id int64) (Order, error) {
@@ -116,10 +116,11 @@ func scanOrder(r scanner) (Order, error) {
 		o                         Order
 		date, side, kind, typ, st string
 		price, verdict, sendAt    sql.NullString
+		overrides                 sql.NullString
 		created, updated          string
 	)
 	err := r.Scan(&o.ID, &o.Key, &o.Strategy, &o.Symbol, &date, &side, &kind, &typ,
-		&o.Quantity, &price, &st, &o.Reason, &verdict, &o.StrategyHash, &created, &updated, &sendAt)
+		&o.Quantity, &price, &st, &o.Reason, &verdict, &o.StrategyHash, &created, &updated, &sendAt, &overrides)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Order{}, err
 	}
@@ -128,6 +129,9 @@ func scanOrder(r scanner) (Order, error) {
 	}
 	o.Side, o.Kind, o.Type, o.State = signals.Side(side), signals.Kind(kind), Type(typ), State(st)
 	o.Verdict = verdict.String
+	if overrides.Valid {
+		o.Overrides = strings.Split(overrides.String, "\n")
+	}
 	if price.Valid {
 		p, err := money.ParsePrice(price.String)
 		if err != nil {

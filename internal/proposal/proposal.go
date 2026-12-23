@@ -670,7 +670,7 @@ func dayOrders(list []orders.Order, except int64, closes map[string]money.Price)
 		default:
 			continue
 		}
-		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Kind)}
+		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o.Kind), Override: o.Overrides}
 		switch {
 		case o.Price != nil:
 			d.Value = o.Price.Mul(o.Quantity)

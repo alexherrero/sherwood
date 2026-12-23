@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -118,6 +119,10 @@ type Order struct {
 	// SendAt is the run of its strategy's schedule the order goes out at,
 	// or nil for an order of the default schedule, sent at 09:35 ET.
 	SendAt *time.Time
+	// Overrides names the risk checks whose limits you chose to go over when
+	// you approved the order (risk.Order.Override). It is empty again once the
+	// order is declined or waits.
+	Overrides []string
 }
 
 // Scheduled reports whether the order goes out at one of its strategy's
@@ -264,6 +269,9 @@ type Change struct {
 	Verdict string
 	// At is when the change happened, from the injected clock.
 	At time.Time
+	// Overrides names the limits your approval goes over (Order.Overrides).
+	// Only your own approval may set it.
+	Overrides []string
 }
 
 func (c Change) check() error {
@@ -276,6 +284,13 @@ func (c Change) check() error {
 		return fmt.Errorf("%w: a change needs a reason", ErrInvalid)
 	case c.At.IsZero():
 		return fmt.Errorf("%w: a change needs a time", ErrInvalid)
+	case len(c.Overrides) > 0 && (c.To != Approved || c.Actor != Operator):
+		return fmt.Errorf("%w: only your own approval overrides a limit", ErrInvalid)
+	}
+	for _, name := range c.Overrides {
+		if name == "" || strings.Contains(name, "\n") {
+			return fmt.Errorf("%w: a check named %q", ErrInvalid, name)
+		}
 	}
 	return nil
 }
@@ -474,6 +489,49 @@ func Restore(ctx context.Context, tx *sql.Tx, id int64, reason string, at time.T
 
 func (e Event) yourDecline() bool { return e.To == Declined && e.Actor == Operator }
 
+// ErrNotRefused is Reopen's refusal of an order the risk check did not refuse
+// as it was proposed.
+var ErrNotRefused = errors.New("orders: only an order refused as it was proposed can be reopened")
+
+// Reopen moves an order the risk check refused as it was proposed to
+// awaiting_approval, so you can approve it over the limit that refused it. Like
+// Restore it is not in the state machine's table. An order refused at its send
+// returns ErrNotRefused, since its send has passed.
+func Reopen(ctx context.Context, tx *sql.Tx, id int64, reason string, at time.Time) (Order, error) {
+	o, err := Get(ctx, tx, id)
+	if err != nil {
+		return Order{}, err
+	}
+	ok, err := Reopens(ctx, tx, o)
+	if err != nil {
+		return Order{}, err
+	}
+	if !ok {
+		return Order{}, fmt.Errorf("%w: order %d", ErrNotRefused, id)
+	}
+	c := Change{To: AwaitingApproval, Actor: Operator, Reason: reason, At: at}
+	if err := c.check(); err != nil {
+		return Order{}, err
+	}
+	return write(ctx, tx, o, c)
+}
+
+// Reopens reports whether Reopen would take o.
+func Reopens(ctx context.Context, q Querier, o Order) (bool, error) {
+	if o.State != Blocked || o.Protective() {
+		return false, nil
+	}
+	hist, err := History(ctx, q, o.ID)
+	if err != nil {
+		return false, err
+	}
+	return len(hist) > 0 && hist[len(hist)-1].refusedAtProposal(), nil
+}
+
+func (e Event) refusedAtProposal() bool {
+	return e.From == Proposed && e.To == Blocked && e.Actor == Risk
+}
+
 // write records a move that has been checked.
 func write(ctx context.Context, tx *sql.Tx, o Order, c Change) (Order, error) {
 	if c.At.Before(o.Updated) {
@@ -481,9 +539,16 @@ func write(ctx context.Context, tx *sql.Tx, o Order, c Change) (Order, error) {
 			ErrInvalid, store.FormatTime(c.At), store.FormatTime(o.Updated))
 	}
 	at := store.FormatTime(c.At)
-	var verdict any
+	var verdict, overrides any
 	if c.Verdict != "" {
 		verdict = c.Verdict
+	}
+	switch c.To {
+	case Approved, Declined, AwaitingApproval:
+		o.Overrides = c.Overrides
+	}
+	if len(o.Overrides) > 0 {
+		overrides = strings.Join(o.Overrides, "\n")
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO order_history
 		(order_id, from_state, to_state, actor, reason, risk_verdict, at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -491,8 +556,8 @@ func write(ctx context.Context, tx *sql.Tx, o Order, c Change) (Order, error) {
 		return Order{}, fmt.Errorf("orders: recording order %d's move to %s: %w", o.ID, c.To, err)
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE orders
-		SET state = ?, risk_verdict = coalesce(?, risk_verdict), updated_at = ? WHERE id = ?`,
-		string(c.To), verdict, at, o.ID); err != nil {
+		SET state = ?, risk_verdict = coalesce(?, risk_verdict), updated_at = ?, overrides = ? WHERE id = ?`,
+		string(c.To), verdict, at, overrides, o.ID); err != nil {
 		return Order{}, fmt.Errorf("orders: moving order %d to %s: %w", o.ID, c.To, err)
 	}
 	o.State = c.To
@@ -606,7 +671,7 @@ func Replay(k signals.Kind, history []Event) (State, error) {
 			if e.To != Proposed {
 				return "", fmt.Errorf("%w: the first event goes to %q, not %q", ErrCorrupt, e.To, Proposed)
 			}
-		} else if e.To == AwaitingApproval && e.Actor == Operator && history[i-1].yourDecline() { //nolint:gosec // i is at least 1 here
+		} else if e.To == AwaitingApproval && e.Actor == Operator && (history[i-1].yourDecline() || history[i-1].refusedAtProposal()) { //nolint:gosec // i is at least 1 here
 			at = e.To
 			continue
 		} else if err := check(e.OrderID, k, e.From, e.To); err != nil {

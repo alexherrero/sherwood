@@ -270,6 +270,9 @@ func (s *Server) hand(ctx context.Context, rq handRequest, device string) (notic
 			}
 			out = notice{Class: "notice--warning", Title: "Not placed: the risk check refused it.",
 				Body: why + " The order is recorded as blocked and will not be sent."}
+			if v.Overridable() {
+				out.Body = why + " It will not be sent unless you choose Send anyway on Orders."
+			}
 			return nil
 		}
 		if o, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.AwaitingApproval, Actor: orders.Risk, At: now,
