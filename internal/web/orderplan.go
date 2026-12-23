@@ -57,8 +57,6 @@ type orderPlan struct {
 	// Approve lists the orders Approve all sends back: those still waiting
 	// that the risk check passes now.
 	Approve []int64
-	// Stopped are the orders you approved that would not go now.
-	Stopped []int64
 	// Held is why nothing at all goes out now, or "": the stop switch is on,
 	// or the broker is not answering.
 	Held string
@@ -152,6 +150,9 @@ type orderCard struct {
 	value   money.Money
 	buy     bool
 	blocked bool // refused as it was proposed, so it never waited for you
+	// uncounted are the orders you approved that its check here left out: those
+	// a limit has stopped, and those that go after it.
+	uncounted []int64
 }
 
 // Waits reports whether the order still waits for a decision of yours.
@@ -428,9 +429,9 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 		if held != "" {
 			p.Held = held
 		}
-		if c.State == cardRefused && o.State == orders.Approved {
-			p.Stopped = append(p.Stopped, o.ID)
-		}
+		c.uncounted = slices.DeleteFunc(slices.Clone(yours), func(id int64) bool {
+			return slices.ContainsFunc(through, func(b placed) bool { return b.order.ID == id })
+		})
 		if c.Waits() && now.Before(c.at) {
 			p.Approve = append(p.Approve, o.ID)
 		}

@@ -227,3 +227,31 @@ func TestAnOrderRefusedDuringAHaltIsNotOnHold(t *testing.T) {
 	wantIn(t, page, "order--refused", "The risk check refused it when it was proposed.")
 	wantNotIn(t, page, "1 order on hold", "order--going", "Orders, 1 waiting", "Send AAPL anyway")
 }
+
+// An approved order that goes later doesn't refuse Send anyway for a reason the
+// page never showed. The outcome names what the order leaves no room for.
+func TestALaterOrderDoesNotRefuseSendAnyway(t *testing.T) {
+	f := handFixture(t, false, func(_ *fixture, c *Config) { c.Checker = risk.Standard{} })
+	f.placeHand("test-hold", phoneAddr, "a", handSide, "buy", handSymbol, "AAPL", handShares, "3")
+	f.placeHand("test-hold", phoneAddr, "b", handSide, "buy", handSymbol, "AAPL", handShares, "1")
+	f.tightenStrategy("test-hold", "max_order_value", "25.00", phoneAddr) // the first no longer goes
+	f.tightenStrategy("test-hold", "max_stock_share", "0.07", phoneAddr)  // the two together are over this
+	o := f.ordersFor(session)[0]
+	wantIn(t, f.sendAnyway(o.ID, shownLimits(f.phonePage("/approvals"))...), "AAPL will be sent anyway.",
+		"It leaves no room for AAPL, which won&#39;t go now.")
+}
+
+// A decline that lets a stopped order go again says what that pushes out.
+func TestADeclineSaysWhatItPushesOut(t *testing.T) {
+	f := handFixture(t, false, func(_ *fixture, c *Config) { c.Checker = risk.Standard{} })
+	for i, shares := range []string{"1", "2", "3"} {
+		if i == 2 {
+			f.tightenStrategy("test-hold", "max_orders_per_day", "1", phoneAddr)
+		}
+		f.placeHand("test-hold", phoneAddr, "p-"+shares, handSide, "buy", handSymbol, "AAPL", handShares, shares)
+	}
+	list := f.ordersFor(session)
+	wantIn(t, f.sendAnyway(list[2].ID, risk.CheckOrderCount), "AAPL will be sent anyway.")
+	page := f.phonePage(f.act(declinePath, list[0].ID, fromAddr(phoneAddr)).Header().Get("Location"))
+	wantIn(t, page, "AAPL now fits instead.", "That leaves no room for AAPL, which won&#39;t go now.")
+}

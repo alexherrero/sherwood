@@ -257,8 +257,9 @@ func (s *Server) override(w http.ResponseWriter, r *http.Request) {
 		if o.Overrides, why = c.goesOver(shown); why != "" {
 			return "refused", nil, nil
 		}
-		// An approved order that won't go takes no place, here as on the page.
-		v, refused, err := s.refusal(ctx, tx, o, now, before.Stopped...)
+		// The check here counts what the page's did, so what the page offers is
+		// not refused for something it never showed.
+		v, refused, err := s.refusal(ctx, tx, o, now, c.uncounted...)
 		if why = refused; err != nil || why != "" {
 			return "refused", nil, err
 		}
@@ -370,8 +371,13 @@ func (s *Server) decline(w http.ResponseWriter, r *http.Request) {
 			s.logger.Error("orders not planned after a decline", "reason", err.Error())
 		}
 		if in := newcomers(before, after); len(in) > 0 {
-			s.tell(w, r, notice{Class: "notice--warning", Title: "Declined " + o.Symbol + ". " + wordList(in) + " now fits instead.",
-				Body: "It was over a limit before. Decline it too if you don't want it."})
+			n := notice{Class: "notice--warning", Title: "Declined " + o.Symbol + ". " + wordList(in) + " now fits instead.",
+				Body: "It was over a limit before. Decline it too if you don't want it."}
+			delete(before, o.ID)
+			if out := newcomers(after, before); len(out) > 0 {
+				n.Body += " That leaves no room for " + wordList(out) + ", which won't go now."
+			}
+			s.tell(w, r, n)
 			return
 		}
 	}
