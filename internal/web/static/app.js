@@ -46,6 +46,9 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.startMessages();
 }
 
+// An iPhone shows a tap's :active style only on a page that listens for touches.
+document.addEventListener('touchstart', function () {}, { passive: true });
+
 // A link to a folded part of a page opens it.
 function unfold() {
   if (!window.location.hash) {

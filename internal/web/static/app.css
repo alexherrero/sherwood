@@ -51,18 +51,21 @@
   color-scheme: light dark;
 
   /* Light theme palette */
-  --bg: #f3f6f4;
-  --surface: #edf2ee;
+  --bg: #f4f2ea;
+  --surface: #eceae0;
   --surface-card: #ffffff;
-  --text: #0c1710;
-  --muted: #465a4d;
+  --text: #111f16;
+  --muted: #415247;
   --line: #55695c;
-  --line-subtle: #d9e2dc;
+  --line-subtle: #dfe4da;
 
   /* Brand & interactive accents (from pine icon #14532d / #dcfce7) */
-  --brand: #14532d;
+  --brand: #0c331d;
+  --brand-mid: #124728;
+  --brand-end: #165931;
   --on-brand: #ffffff;
-  --brand-tint: #dcfce7;
+  --on-brand-muted: #dcfce7;
+  --brand-tint: #9ef0b8;
   --accent: #14532d;
   --on-accent: #ffffff;
   --focus: #1d4ed8;
@@ -75,8 +78,10 @@
   /* The Approve tab's count: amber with a dark number in both themes */
   --badge: #f59e0b;
   --on-badge: #1c1203;
-  --danger: #8b1e1e;
-  --danger-bg: #fceeee;
+  --danger: #991b1b;
+  --danger-bg: #fff1f2;
+  /* How a pressed row or quiet button answers the finger */
+  --press: rgb(20 83 45 / 0.09);
 
   /* Sizing, spacing & geometry tokens */
   --tap: 3rem;
@@ -84,26 +89,31 @@
   --side: 13.75rem;
   --radius-sm: 0.5rem;
   --radius: 0.75rem;
+  --radius-lg: 1.25rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
   --space-4: 1rem;
   --space-5: 1.5rem;
+  /* The page's side margins: a phone's, or what centers the column on a wider
+     screen. The green panel at a page's top reaches back across them. */
+  --edge-left: max(calc(var(--space-4) + env(safe-area-inset-left)), calc((100vw - var(--col-max)) / 2));
+  --edge-right: max(calc(var(--space-4) + env(safe-area-inset-right)), calc((100vw - var(--col-max)) / 2));
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0b100d;
-    --surface: #17221b;
-    --surface-card: #121b15;
-    --text: #f1f6f2;
-    --muted: #b3c2b7;
+    --bg: #0a110d;
+    --surface: #1b2b21;
+    --surface-card: #131f18;
+    --text: #f0f5f1;
+    --muted: #b2c4b7;
     --line: #8a9b8f;
-    --line-subtle: #29372e;
+    --line-subtle: #26362c;
 
-    --brand: #0f2417;
-    --on-brand: #f1f6f2;
-    --brand-tint: #9ef0b8;
+    --brand: #0b2215;
+    --brand-mid: #11321f;
+    --brand-end: #153e26;
     --accent: #9ef0b8;
     --on-accent: #0b100d;
     --focus: #9cc3ff;
@@ -115,6 +125,7 @@
     --badge: #fcd34d;
     --danger: #fca5a5;
     --danger-bg: #2d1416;
+    --press: rgb(158 240 184 / 0.12);
   }
 }
 
@@ -143,20 +154,28 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Top application bar */
+/* The installed app draws under the phone's clock, which is white: this keeps
+   green behind it once the page scrolls. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 12;
+  height: env(safe-area-inset-top);
+  background: var(--brand);
+}
+
+/* Top application bar. The page's green panel (.page-head) carries on from it
+   in the same color, so the two read as one. */
 .bar {
   background: var(--brand);
   color: var(--on-brand);
-  border-bottom: 1px solid var(--line);
-  padding: calc(var(--space-3) + env(safe-area-inset-top)) calc(var(--space-4) + env(safe-area-inset-right)) var(--space-3) calc(var(--space-4) + env(safe-area-inset-left));
+  padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--edge-right) var(--space-2) var(--edge-left);
 }
 
 .bar-inner {
-  max-width: var(--col-max);
-  margin: 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-3);
 }
 
@@ -200,11 +219,11 @@ body {
 main {
   flex: 1;
   width: 100%;
-  max-width: var(--col-max);
-  margin: 0 auto;
-  padding: var(--space-4) calc(var(--space-4) + env(safe-area-inset-right)) var(--space-5) calc(var(--space-4) + env(safe-area-inset-left));
+  padding: 0 var(--edge-right) var(--space-5) var(--edge-left);
 }
 
+/* The green panel at the top of every page: its title, and the one thing the
+   page is about. Everything in it sits on deep green in both themes. */
 .page-head {
   display: flex;
   flex-wrap: wrap;
@@ -212,7 +231,19 @@ main {
   gap: var(--space-2) var(--space-3);
   min-height: var(--tap);
   align-items: center;
-  margin: 0 0 var(--space-3);
+  margin: 0 calc(-1 * var(--edge-right)) var(--space-4) calc(-1 * var(--edge-left));
+  padding: var(--space-1) var(--edge-right) var(--space-4) var(--edge-left);
+  border-radius: 0 0 1.625rem 1.625rem;
+  background: var(--brand-mid) linear-gradient(180deg, var(--brand) 0%, var(--brand-mid) 60%, var(--brand-end) 100%);
+  color: var(--on-brand);
+}
+
+.page-head a {
+  color: var(--brand-tint);
+}
+
+.page-head :focus-visible {
+  outline-color: var(--brand-tint);
 }
 
 h1 {
@@ -347,7 +378,7 @@ a {
 .card {
   background: var(--surface-card);
   border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   padding: var(--space-4);
   margin-bottom: var(--space-4);
 }
@@ -545,7 +576,7 @@ button,
   min-width: var(--tap);
   padding: 0.625rem 1.25rem;
   border: 2px solid var(--accent);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius);
   background: var(--accent);
   color: var(--on-accent);
   font: inherit;
@@ -555,6 +586,28 @@ button,
   text-align: center;
   text-decoration: none;
   cursor: pointer;
+  touch-action: manipulation;
+}
+
+/* A tap answers at once: buttons sink a little, rows and quiet links tint. */
+button:active,
+.button:active {
+  transform: scale(0.98);
+  filter: brightness(0.92);
+}
+
+.stock-row:active,
+.row-link:active,
+.home-waiting:active,
+.home-status a:active,
+.segments a:active,
+.views a:active,
+.add-link:active,
+.page-link:active,
+.back-link:active,
+.stop-link:active,
+summary:active {
+  background-color: var(--press);
 }
 
 .button--secondary {
@@ -684,11 +737,15 @@ input[type="checkbox"] {
   min-height: var(--tap);
   margin-left: auto;
   padding: 0 var(--space-4);
-  border: 1.5px solid var(--danger);
+  border: 1.5px solid #fecdd3;
   border-radius: 999px;
-  color: var(--danger);
+  background: #2b1d20;
   font-weight: 700;
   text-decoration: none;
+}
+
+.page-head .stop-link {
+  color: #fecdd3;
 }
 
 /* Orders waiting: one tappable bar, shown only when any wait. */
@@ -1046,7 +1103,7 @@ input[type="checkbox"] {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  min-height: 2.5rem;
+  min-height: var(--tap);
   margin-top: calc(-1 * var(--space-2));
   color: var(--accent);
   font-weight: 600;
@@ -1320,14 +1377,27 @@ input[type="checkbox"] {
   margin: var(--space-3) 0 0;
 }
 
+/* A list's heading stands on the page and its rows are the sheet. */
 .stock-list {
-  padding-bottom: var(--space-2);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.stock-list > .card-head {
+  padding: 0 var(--space-1);
+  margin-bottom: var(--space-2);
 }
 
 .stock-rows {
   margin: 0;
   padding: 0;
+  overflow: hidden;
   list-style: none;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
 }
 
 .stock-rows li + li {
@@ -1340,14 +1410,14 @@ input[type="checkbox"] {
   align-items: center;
   gap: var(--space-3);
   min-height: 4rem;
-  padding: var(--space-2) 0;
+  padding: var(--space-2) var(--space-4);
   color: var(--text);
   text-decoration: none;
 }
 
 .stock-row:focus-visible {
   outline: 3px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
 .stock-row-name {
@@ -1831,7 +1901,7 @@ details[open] > summary .chevron {
     height: 5rem;
     display: flex;
     align-items: center;
-    border-bottom: 0;
+    padding: 0 var(--space-4);
   }
 
   .bar-inner {
@@ -1895,11 +1965,18 @@ details[open] > summary .chevron {
 
   main {
     max-width: 48rem;
+    margin: 0 auto;
     padding: var(--space-5) var(--space-5) 3rem;
   }
 
   main:has(.columns) {
     max-width: 73rem;
+  }
+
+  .page-head {
+    margin: 0 0 var(--space-4);
+    padding: var(--space-3) var(--space-5);
+    border-radius: var(--radius-lg);
   }
 
   .columns {

@@ -49,6 +49,7 @@ function appPage() {
       location: { assign: (p) => did.push('go ' + p), reload: () => did.push('reload') },
     },
     document: {
+      addEventListener() {},
       getElementById: (id) => (id === 'main' ? main : null),
       createElement: () => ({ setAttribute() {} }),
     },
