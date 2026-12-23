@@ -366,25 +366,35 @@ func (c checker) holdings() Result {
 	if limit < 1 {
 		return refuse(name, fmt.Sprintf("%s's limit (max_holdings) is not set.", c.o.Strategy))
 	}
-	stocks := make(map[string]bool)
+	stocks, beyond := make(map[string]bool), make(map[string]bool)
 	for sym, q := range b.Held {
 		if !q.IsZero() {
 			stocks[sym] = true
 		}
 	}
 	for _, d := range c.s.DayOrders {
-		if d.Kind == Buy && d.Open && d.Strategy == c.o.Strategy && !d.beyond(name) {
-			stocks[d.Symbol] = true
+		if d.Kind == Buy && d.Open && d.Strategy == c.o.Strategy {
+			if d.beyond(name) {
+				beyond[d.Symbol] = true
+			} else {
+				stocks[d.Symbol] = true
+			}
 		}
 	}
 	stocks[c.o.Symbol] = true
 	n := len(stocks)
-	if n > limit {
-		no := over
-		if n > config.MaxHoldings {
-			no = refuse // sherwood's own ceiling
+	all := n
+	for sym := range beyond {
+		if !stocks[sym] {
+			all++
 		}
-		return no(name, fmt.Sprintf("After this buy %s's book would have %d holdings, over the limit of %d.", c.o.Strategy, n, limit))
+	}
+	// Sherwood's own ceiling counts every buy, and is not yours to go over.
+	if all > config.MaxHoldings {
+		return refuse(name, fmt.Sprintf("After this buy %s's book would have %d holdings, over the limit of %d that sherwood allows.", c.o.Strategy, all, config.MaxHoldings))
+	}
+	if n > limit {
+		return over(name, fmt.Sprintf("After this buy %s's book would have %d holdings, over the limit of %d.", c.o.Strategy, n, limit))
 	}
 	return pass(name, fmt.Sprintf("After this buy %s's book would have %d holdings; the limit is %d.", c.o.Strategy, n, limit))
 }

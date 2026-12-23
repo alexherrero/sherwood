@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/orders"
@@ -192,4 +193,37 @@ func TestSendAnywayNeedsAnApprovalDevice(t *testing.T) {
 	if w.Code == 303 || f.order(o.ID).State != orders.Blocked {
 		t.Errorf("status %d, order %s", w.Code, f.order(o.ID).State)
 	}
+}
+
+// An approved order a limit has stopped takes no place on the page, so it must
+// not be what refuses Send anyway for a reason the page never showed.
+func TestAStoppedOrderDoesNotRefuseSendAnyway(t *testing.T) {
+	f := handFixture(t, false, func(_ *fixture, c *Config) { c.Checker = risk.Standard{} })
+	for _, token := range []string{"a", "b"} {
+		f.placeHand("test-hold", phoneAddr, token, handSide, "buy", handSymbol, "AAPL", handShares, "2")
+	}
+	f.tightenStrategy("test-hold", "max_orders_per_day", "1", phoneAddr) // the second no longer goes
+	f.placeHand("test-hold", phoneAddr, "c", handSide, "buy", handSymbol, "AAPL", handShares, "2")
+	o := f.ordersFor(session)[2]
+	p, err := f.srv.plan(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ := p.find(o.ID); !c.CanOverride || len(c.Limits) != 1 || c.Limits[0].Name != risk.CheckOrderCount {
+		t.Fatalf("offered %+v", c.Limits)
+	}
+	wantIn(t, f.sendAnyway(o.ID, risk.CheckOrderCount), "AAPL will be sent anyway.")
+}
+
+// An order refused while the switch is on is refused, not on hold.
+func TestAnOrderRefusedDuringAHaltIsNotOnHold(t *testing.T) {
+	f := handFixture(t, false, func(_ *fixture, c *Config) { c.Checker = risk.Standard{} })
+	if _, _, err := f.stop.Throw(context.Background(), halt.Operator, "made up"); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Set(f.clock.Now().Add(time.Second))
+	f.placeHand("test-hold", phoneAddr, "a", handSide, "buy", handSymbol, "AAPL", handShares, "2")
+	page := f.phonePage("/approvals")
+	wantIn(t, page, "order--refused", "The risk check refused it when it was proposed.")
+	wantNotIn(t, page, "1 order on hold", "order--going", "Orders, 1 waiting", "Send AAPL anyway")
 }

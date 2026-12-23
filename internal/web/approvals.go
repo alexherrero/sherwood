@@ -209,13 +209,13 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 }
 
 // refusal runs the risk check on o as an approval does, and says why it can't
-// be approved now, or "".
-func (s *Server) refusal(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Verdict, string, error) {
+// be approved now, or "". skip are orders to leave out of the day's.
+func (s *Server) refusal(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, skip ...int64) (risk.Verdict, string, error) {
 	why, err := execution.Oversold(ctx, tx, o, money.Quantity{})
 	if err != nil {
 		return risk.Verdict{}, "", err
 	}
-	snap, err := s.snapshot(ctx, tx, o, now)
+	snap, err := s.snapshot(ctx, tx, o, now, skip...)
 	if err != nil {
 		return risk.Verdict{}, "", err
 	}
@@ -257,7 +257,8 @@ func (s *Server) override(w http.ResponseWriter, r *http.Request) {
 		if o.Overrides, why = c.goesOver(shown); why != "" {
 			return "refused", nil, nil
 		}
-		v, refused, err := s.refusal(ctx, tx, o, now)
+		// An approved order that won't go takes no place, here as on the page.
+		v, refused, err := s.refusal(ctx, tx, o, now, before.Stopped...)
 		if why = refused; err != nil || why != "" {
 			return "refused", nil, err
 		}

@@ -2,6 +2,7 @@ package risk
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -112,5 +113,25 @@ func TestAnOverriddenOrderTakesNoPlace(t *testing.T) {
 	s.DayOrders = []DayOrder{other}
 	if r := find(t, Check(o, s), CheckCash); r.Passed {
 		t.Errorf("the cash it promised was not counted: %+v", r)
+	}
+}
+
+// Sherwood's own ceiling counts the buys that go over yours, and holds.
+func TestAnOverrideNeverPassesTheHoldingsCeiling(t *testing.T) {
+	o, s := buy(), snapshot()
+	b := s.Books[o.Strategy]
+	b.Held, b.Limits.MaxHoldings = map[string]money.Quantity{}, config.MaxHoldings-2
+	for i := range config.MaxHoldings - 2 {
+		b.Held["H"+strconv.Itoa(i)] = q("1")
+	}
+	s.Books[o.Strategy] = b
+	o.Override = every
+	for i := range 3 {
+		o.Symbol = "NEW" + strconv.Itoa(i)
+		r := checker{o: o, s: s}.holdings()
+		if want := i < 2; r.Passed || r.Limit != want {
+			t.Errorf("new holding %d: %+v, want overridable %t", i+1, r, want)
+		}
+		s.DayOrders = append(s.DayOrders, DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: Buy, Open: true, Override: every})
 	}
 }

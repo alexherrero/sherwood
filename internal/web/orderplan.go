@@ -57,6 +57,8 @@ type orderPlan struct {
 	// Approve lists the orders Approve all sends back: those still waiting
 	// that the risk check passes now.
 	Approve []int64
+	// Stopped are the orders you approved that would not go now.
+	Stopped []int64
 	// Held is why nothing at all goes out now, or "": the stop switch is on,
 	// or the broker is not answering.
 	Held string
@@ -426,6 +428,9 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 		if held != "" {
 			p.Held = held
 		}
+		if c.State == cardRefused && o.State == orders.Approved {
+			p.Stopped = append(p.Stopped, o.ID)
+		}
 		if c.Waits() && now.Before(c.at) {
 			p.Approve = append(p.Approve, o.ID)
 		}
@@ -629,9 +634,13 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 			c.Refused = []string{why}
 		}
 	}
-	if c.blocked && v.Passed() {
+	switch {
+	case c.blocked && v.Passed():
 		c.Refused = []string{"The risk check refused it when it was proposed. It would pass now."}
 		c.CanOverride = true
+	case c.blocked && len(c.Refused) == 0:
+		// Only the switch or the broker stops it now, but it does not wait either.
+		c.Refused = []string{"The risk check refused it when it was proposed."}
 	}
 	if c.CanOverride {
 		why, err := execution.Oversold(ctx, tx, o, selling)
