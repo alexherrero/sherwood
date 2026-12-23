@@ -1,19 +1,16 @@
 ---
-description: Implement exactly one task from .harness/PLAN.md. Stop after one.
-argument-hint: [optional — "task N" to pick a specific task instead of the next unchecked one]
+description: Run the plan's steps in order to the end. Stop only on a failed safety check or a real decision.
+argument-hint: [optional — "step N" (or "task N") to start at a specific step]
 ---
 
-You are running the **work** phase of agentic-harness. The full spec is at `harness/phases/03-work.md` in the harness repo (also copied to this project if the harness was installed into it). Read that spec and follow it.
+Run the plan. [`AGENTS.md`](../../AGENTS.md) says where it lives, when to stop for the operator, and how the work lands.
 
 **Argument (if any):** $ARGUMENTS
 
-**Non-negotiable constraints for this phase:**
-1. **One task per session.** Do not start the next task, even if it looks easy.
-2. **Gates must be green before the task is marked `[x]`.** No "I'll fix this next session" on failed gates.
-3. **Never edit or delete a failing test to make it pass.** If a test is wrong, surface it and stop.
-4. **Feed full error output back** on gate failures — do not summarize.
-5. **Cap iterations at 5 per gate.** If not green after 5, stop and report.
-6. **Do not silently expand task scope.** If it turns out bigger than planned, stop and ask.
-7. **End by updating `PLAN.md` (mark `[x]`), `progress.md` (append line), and committing.** Then stop.
-
-Start by reading `.harness/PLAN.md`, `.harness/progress.md`, and the project's `AGENTS.md` / `CLAUDE.md`. Identify the next unchecked task (or the one the user specified). Confirm the task and its verification criterion with the user before writing code.
+1. Read `AGENTS.md`, the plan and its `progress.md`.
+2. Take the next unchecked step, or the one named above.
+3. Check that the step is safe to start: nothing on the `AGENTS.md` stop list, nothing irreversible, no open decision, no bigger than planned, and a check that can run. If it fails, stop and say why. If it passes, start without asking.
+4. Make the change and its tests, then run the checks. Fix what fails, reading the full error. After three failures of the same check, stop and report.
+5. Mark the step done, add a line to `progress.md`, and commit.
+6. Go back to 2 until no step is left.
+7. Open the pull request, or one per step if the plan says so, land it as `AGENTS.md` says, and report what you checked and what you did not.
