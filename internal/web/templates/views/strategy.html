@@ -39,7 +39,7 @@
 <div class="col-main">
 <section class="card stock-price" aria-labelledby="book-value">
 <div class="summary-top">
-<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Shares and cash</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
+<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Shares and cash{{if .Cash}}, {{.Cash}} of it cash{{end}}</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
 {{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.RangeWords}}</span></span>{{end}}
 </div>
 {{with .Chart -}}

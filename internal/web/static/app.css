@@ -82,6 +82,12 @@
   --danger-bg: #fff1f2;
   /* How a pressed row or quiet button answers the finger */
   --press: rgb(20 83 45 / 0.09);
+  /* The strategies' lines, in a list; the green panel lightens them */
+  --series-1: #14532d;
+  --series-2: #b45309;
+  --series-3: #1d4ed8;
+  --series-4: #9d174d;
+  --series-5: #415247;
 
   /* Sizing, spacing & geometry tokens */
   --tap: 3rem;
@@ -126,6 +132,11 @@
     --danger: #fca5a5;
     --danger-bg: #2d1416;
     --press: rgb(158 240 184 / 0.12);
+    --series-1: #9ef0b8;
+    --series-2: #fde68a;
+    --series-3: #93c5fd;
+    --series-4: #f9a8d4;
+    --series-5: #b2c4b7;
   }
 }
 
@@ -210,9 +221,9 @@ body::before {
 }
 
 .mode-pill--live {
-  background: var(--on-brand);
-  color: var(--brand);
-  border-color: var(--on-brand);
+  background: #f59e0b;
+  color: #1c1203;
+  border-color: #f59e0b;
 }
 
 /* Main reading column */
@@ -222,9 +233,64 @@ main {
   padding: 0 var(--edge-right) var(--space-5) var(--edge-left);
 }
 
-/* The green panel at the top of every page: its title, and the one thing the
-   page is about. Everything in it sits on deep green in both themes. */
+/* What stands on deep green, in both themes: the panel at the top of every
+   page, and a .panel lower down. Its parts keep their own rules and take these
+   colors. */
+.page-head,
+.panel {
+  --text: #ffffff;
+  --muted: #dcfce7;
+  --line: #dcfce7;
+  --line-subtle: rgb(220 252 231 / 0.18);
+  --surface: rgb(6 24 14 / 0.34);
+  --accent: #9ef0b8;
+  --on-accent: #092616;
+  --focus: #9ef0b8;
+  --gain: #9ef0b8;
+  --danger: #fecaca;
+  --warn: #fde68a;
+  --press: rgb(220 252 231 / 0.16);
+  --series-1: #9ef0b8;
+  --series-2: #fde68a;
+  --series-3: #93c5fd;
+  --series-4: #f9a8d4;
+  --series-5: #dcfce7;
+  background: var(--brand-mid) linear-gradient(180deg, var(--brand) 0%, var(--brand-mid) 60%, var(--brand-end) 100%);
+  color: var(--text);
+}
+
+.panel {
+  margin-bottom: var(--space-4);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+}
+
+.page-head .card,
+.panel .card {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+
+/* The range or view chosen, on green. */
+.page-head .segments a[aria-current="true"],
+.panel .segments a[aria-current="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+.page-head .segments ul,
+.panel .segments ul {
+  margin-bottom: 0;
+}
+
+/* The panel at the top of every page: its title, and the one thing the page is
+   about. */
 .page-head {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   justify-content: space-between;
@@ -234,16 +300,6 @@ main {
   margin: 0 calc(-1 * var(--edge-right)) var(--space-4) calc(-1 * var(--edge-left));
   padding: var(--space-1) var(--edge-right) var(--space-4) var(--edge-left);
   border-radius: 0 0 1.625rem 1.625rem;
-  background: var(--brand-mid) linear-gradient(180deg, var(--brand) 0%, var(--brand-mid) 60%, var(--brand-end) 100%);
-  color: var(--on-brand);
-}
-
-.page-head a {
-  color: var(--brand-tint);
-}
-
-.page-head :focus-visible {
-  outline-color: var(--brand-tint);
 }
 
 h1 {
@@ -315,6 +371,32 @@ a {
   color: var(--warn);
   border: 3px double var(--warn);
   font-weight: 600;
+}
+
+.mode-banner p,
+.mode-banner ul {
+  margin: 0;
+  flex: 0 0 100%;
+}
+
+.mode-banner ul {
+  padding-left: 1.25rem;
+  font-weight: 500;
+}
+
+/* A notice's own link, a full tap high. */
+.notice-link,
+.notice-link a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: inherit;
+  font-weight: 700;
+}
+
+.notice .notice-link {
+  display: block;
+  margin: 0 0 calc(-1 * var(--space-2));
 }
 
 .mode-tag {
@@ -417,6 +499,10 @@ a {
 
 .card-body {
   margin-bottom: var(--space-3);
+}
+
+.card > .card-body:last-child {
+  margin-bottom: 0;
 }
 
 .card-foot {
@@ -605,7 +691,6 @@ button:active,
 .add-link:active,
 .page-link:active,
 .back-link:active,
-.stop-link:active,
 summary:active {
   background-color: var(--press);
 }
@@ -730,22 +815,60 @@ input[type="checkbox"] {
   margin: 0;
 }
 
-/* 12. Home */
+/* 12. Home (.home-head, .stop-link, .home-waiting, .summary-moves,
+ *     .summary-well, .compare-account)
+ *     On a calm day the panel holds the account's value and its chart, and the
+ *     orders bar overlaps its lower edge. When something needs you, that comes
+ *     first and the money follows in a panel of its own. */
+.home-head--money {
+  display: block;
+  padding-bottom: 2.375rem;
+}
+
+/* The account's value is the heading people see; the page's name stays for
+   screen readers. */
+.home-head--money > h1 {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.stop-card textarea {
+  height: 4.5rem;
+}
+
+/* The stop link sits in the header's row, opposite the mode. Its whole height
+   takes the tap; the pill drawn in it is smaller. */
 .stop-link {
+  position: absolute;
+  top: -2.75rem;
+  right: var(--edge-right);
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   min-height: var(--tap);
-  margin-left: auto;
   padding: 0 var(--space-4);
-  border: 1.5px solid #fecdd3;
-  border-radius: 999px;
-  background: #2b1d20;
+  color: #fecdd3;
+  font-size: 0.9375rem;
   font-weight: 700;
   text-decoration: none;
 }
 
-.page-head .stop-link {
-  color: #fecdd3;
+.stop-link::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0.4375rem 0;
+  border: 1px solid rgb(254 205 211 / 0.6);
+  border-radius: 999px;
+  background: #2b1d20;
+}
+
+.stop-link:active::before {
+  background: #51303a;
 }
 
 /* Orders waiting: one tappable bar, shown only when any wait. */
@@ -755,15 +878,46 @@ input[type="checkbox"] {
   justify-content: space-between;
   gap: var(--space-3);
   min-height: var(--tap);
-  margin-bottom: var(--space-4);
-  border-left: 4px solid var(--badge);
+  position: relative;
+  padding: var(--space-3) var(--space-4) var(--space-3) 1.25rem;
   color: inherit;
   text-decoration: none;
 }
 
-.home-waiting > span:first-child {
+.home-waiting::before {
+  content: "";
+  position: absolute;
+  inset: 0.625rem auto 0.625rem 0.4375rem;
+  width: 4px;
+  border-radius: 999px;
+  background: var(--badge);
+}
+
+.home-head--money + .columns .home-waiting {
+  margin-top: -2.5rem;
+  box-shadow: 0 10px 26px -10px rgb(13 53 30 / 0.3);
+}
+
+.home-waiting-count {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  height: 2.25rem;
+  padding: 0 var(--space-2);
+  border-radius: 0.6875rem;
+  background: var(--badge);
+  color: var(--on-badge);
+  font-weight: 700;
+}
+
+.home-waiting-text {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
+  line-height: 1.35;
 }
 
 .home-waiting-go {
@@ -1366,6 +1520,65 @@ input[type="checkbox"] {
   font-weight: 500;
 }
 
+/* On green the label stands over its figure. */
+.page-head .summary-total .row-meta,
+.panel .summary-total .row-meta {
+  order: -1;
+  line-height: 1.4;
+}
+
+.summary-moves {
+  margin: var(--space-1) 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
+.summary-well {
+  display: grid;
+  grid-template-columns: minmax(0, 1.95fr) minmax(0, 1fr);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: 0.875rem;
+  background: var(--surface);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.summary-well > div + div {
+  padding-left: var(--space-3);
+  border-left: 1px solid var(--line-subtle);
+}
+
+.summary-well dt {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.summary-well dd {
+  margin: 0;
+  font-weight: 700;
+}
+
+.summary-cost {
+  display: block;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+/* The account's change over the chart's range, with a sample of its line. */
+.compare-account {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0 var(--space-3);
+  margin: var(--space-3) 0 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+
 .summary-split,
 .summary-day {
   margin: var(--space-2) 0 0;
@@ -1529,11 +1742,11 @@ input[type="checkbox"] {
 }
 
 .chart-series--total { color: var(--text); }
-.chart-series--1 { color: var(--gain); }
-.chart-series--2 { color: var(--line); }
-.chart-series--3 { color: var(--focus); }
-.chart-series--4 { color: var(--warn); }
-.chart-series--5 { color: var(--muted); }
+.chart-series--1 { color: var(--series-1); }
+.chart-series--2 { color: var(--series-2); }
+.chart-series--3 { color: var(--series-3); }
+.chart-series--4 { color: var(--series-4); }
+.chart-series--5 { color: var(--series-5); }
 
 .chart-series--2 .chart-line { stroke-dasharray: 24 10; }
 .chart-series--3 .chart-line { stroke-dasharray: 8 8; }
@@ -1977,6 +2190,30 @@ details[open] > summary .chevron {
     margin: 0 0 var(--space-4);
     padding: var(--space-3) var(--space-5);
     border-radius: var(--radius-lg);
+  }
+
+  .stop-link {
+    top: var(--space-2);
+    right: var(--space-4);
+  }
+
+  /* The figures beside the chart. */
+  .home-head--money,
+  .panel:has(.compare-chart) {
+    display: grid;
+    grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr);
+    align-items: center;
+    gap: var(--space-5);
+    padding: var(--space-5);
+  }
+
+  .home-head--money > .compare-chart {
+    padding-right: 5rem;
+  }
+
+  .home-head--money + .columns .home-waiting {
+    margin-top: 0;
+    box-shadow: none;
   }
 
   .columns {

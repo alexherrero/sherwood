@@ -58,6 +58,9 @@ type portfolioData struct {
 	// says why it is missing.
 	DayChange *delta
 	DayWhy    string
+	// AccountDay is the same change measured against Total, cash and all, so
+	// it can stand beside it; nil when Total or DayChange is missing.
+	AccountDay *delta
 
 	// The rest is Portfolio's alone; Home reads only the summary above.
 
@@ -468,6 +471,10 @@ func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings
 		if allPrev && len(hs) > 0 {
 			c := gainOf(value, before)
 			d.DayChange = &c
+			if cash != nil {
+				a := gainOf(value.Add(*cash), before.Add(*cash))
+				d.AccountDay = &a
+			}
 		} else if len(hs) > 0 {
 			d.DayWhy = "Today's change is not shown until every holding has a close stored for the trading day before its latest."
 		}

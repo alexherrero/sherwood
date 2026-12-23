@@ -145,6 +145,8 @@ func TestStrategiesShowsEachStrategysFigures(t *testing.T) {
 		"<figcaption class=\"visually-hidden\">Chart of the whole account&#39;s and each strategy&#39;s value over the past three months, as a change from the start: the whole account −14.7% to Mon 2 Nov 2026; example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
 		`<a href="/"`+` aria-current="true">3M</a>`, `<a href="/?range=1w">1W</a>`)
 	inOrder(t, body, `<g class="chart-series--total">`, `<g class="chart-series--1">`)
+	// The account's own change stands above its line.
+	wantIn(t, body, `Past 3 months <span class="delta delta--down"><span aria-hidden="true">▼ </span>−14.7%</span>`)
 
 	// All goes back to the first value; an unknown range is three months.
 	wantIn(t, f.page("/?range=all"), `▲ </span>&#43;10.0%<span class="visually-hidden"> over the whole record</span>`)

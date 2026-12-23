@@ -43,6 +43,10 @@ const compareDefault = "3m"
 var compareRangeWords = map[string]string{"1w": "the past week", "1m": "the past month",
 	"3m": "the past three months", "1y": "the past year", "all": "the whole record"}
 
+// compareRangeShort say each range beside a figure.
+var compareRangeShort = map[string]string{"1w": "Past week", "1m": "Past month",
+	"3m": "Past 3 months", "1y": "Past year", "all": "Since the start"}
+
 // compareRangeOf reads the range parameter; anything else is the default.
 func compareRangeOf(r *http.Request) stockRange {
 	k := r.URL.Query().Get("range")
@@ -92,6 +96,11 @@ type compareData struct {
 	// RangeWords says the selected range in full, such as "the past three
 	// months".
 	RangeWords string
+	// RangeShort says it in a few words, such as "Past 3 months", and Account
+	// is the whole account's change over it, as its line on the chart ends;
+	// nil when the chart has no such line.
+	RangeShort string
+	Account    *pill
 	// Chart is nil when the range holds fewer than two dates.
 	Chart     *linesView
 	ChartText string
@@ -179,7 +188,7 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	if err != nil {
 		return compareData{}, err
 	}
-	d := compareData{RangeWords: compareRangeWords[rg.key], Ranges: rangeLinks(base, rg)}
+	d := compareData{RangeWords: compareRangeWords[rg.key], RangeShort: compareRangeShort[rg.key], Ranges: rangeLinks(base, rg)}
 	if end.IsZero() {
 		d.Strategies = rows[:len(rows)-1]
 		return d, nil
@@ -192,6 +201,7 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	if in := inRange(totalSeries(rows), from); len(in) > 1 {
 		if l, ok := lineOf(accountLine, in); ok {
 			l.Total = true
+			d.Account = pillOf(in[len(in)-1].value, in[0].value)
 			lines = append(lines, l)
 			words = append(words, fmt.Sprintf("the whole account %s to %s", pctOf(in[len(in)-1].value, in[0].value), day(in[len(in)-1].date)))
 		}

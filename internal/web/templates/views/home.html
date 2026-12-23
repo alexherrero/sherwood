@@ -1,8 +1,9 @@
 {{define "content" -}}
 {{with .Data -}}
-<header class="page-head">
+<header class="page-head home-head{{if not .NeedsYou}} home-head--money{{end}}">
 <h1>Home</h1>
 {{if not .Switch.On}}<a class="stop-link" href="#stop">Stop</a>{{end}}
+{{if not .NeedsYou}}{{template "home-money" .}}{{end}}
 </header>
 {{if .Live -}}
 <section class="mode-banner mode-banner--live" aria-label="Trading mode">
@@ -12,7 +13,9 @@
 {{- else if .Gate.Restart -}}
 <p>Live mode is confirmed, but live trading is not on yet: restart sherwood on the NAS to start it. Until then nothing is sent to the broker.</p>
 {{- else -}}
-<p>Live trading is off: nothing is sent to the broker until all four of the live-mode conditions hold.{{range .Gate.Reasons}} {{.}}{{end}} <a href="/settings#live">Open Settings</a></p>
+<p>Live trading is off: nothing is sent to the broker until all four of the live-mode conditions hold.</p>
+{{with .Gate.Reasons}}<ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<a class="notice-link" href="/settings#live">Open Settings</a>
 {{- end}}
 </section>
 {{- end}}
@@ -36,7 +39,7 @@
 <section class="card" aria-labelledby="protective-stops">
 <div class="card-head">
 <h2 class="card-title" id="protective-stops">Protective stops</h2>
-<span class="badge {{if .Switch.StopsCancelled}}badge--blocked{{else}}badge--passed{{end}}">{{if .Switch.StopsCancelled}}Cancelled{{else}}In place{{end}}</span>
+<span class="badge {{if .Switch.StopsCancelled}}badge--blocked{{else if .Switch.Resting}}badge--passed{{else}}badge--waiting{{end}}">{{if .Switch.StopsCancelled}}Cancelled{{else if .Switch.Resting}}In place{{else}}None right now{{end}}</span>
 </div>
 {{if .Switch.StopsCancelled -}}
 <div class="card-body stack">
@@ -45,7 +48,7 @@
 {{- else -}}
 <form class="card-body stack" method="post" action="/stop-switch/stops">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
-<p>{{if eq .Switch.Resting 0}}No protective stop is resting at the broker.{{else if eq .Switch.Resting 1}}1 protective stop is resting at the broker.{{else}}{{.Switch.Resting}} protective stops are resting at the broker.{{end}} They stay in place while the switch is on, so your holdings stay protected. Cancel them only if you mean to leave every holding without a stop.</p>
+<p>{{if eq .Switch.Resting 0}}No protective stop is resting at the broker. The next send still places them while the switch is on.{{else}}{{if eq .Switch.Resting 1}}1 protective stop is resting at the broker.{{else}}{{.Switch.Resting}} protective stops are resting at the broker.{{end}} They stay in place while the switch is on, so your holdings stay protected.{{end}} Cancel them only if you mean to leave every holding without a stop.</p>
 <div class="field">
 <label class="field-label" for="confirm-stops"><input type="checkbox" id="confirm-stops" name="confirm" value="yes" required> I understand my holdings will have no stop orders until I reset the switch.</label>
 </div>
@@ -54,79 +57,20 @@
 {{- end}}
 </section>
 {{- end}}
-{{with .LastClose}}{{if eq .Outcome "Failed" -}}
+{{with .LastClose}}{{if $.Data.CloseFailed -}}
 <section class="notice notice--warning" aria-label="Last after-close run">
 <p class="notice-title"><strong>The last after-close run, for {{.Date}}, failed.</strong></p>
-<p>{{if .Detail}}{{.Detail}} {{end}}<a href="/activity?show=jobs">See the jobs</a></p>
+{{with .Detail}}<p>{{.}}</p>{{end}}
+<p class="notice-link"><a href="/activity?show=jobs">See the jobs</a></p>
 </section>
 {{- end}}{{end}}
+{{if .NeedsYou -}}
+{{template "home-orders" .}}
+<div class="panel">{{template "home-money" .}}</div>
+{{- end}}
 <div class="columns">
 <div class="col-main">
-{{with .Orders}}{{if .Total -}}
-<a class="card home-waiting" href="/approvals">
-<span><strong>{{if .Held}}{{.Total}} {{if eq .Total 1}}order{{else}}orders{{end}} on hold{{else if .Asking}}{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval{{else}}{{.Going}} {{if eq .Going 1}}order goes{{else}}orders go{{end}} out{{end}}</strong><span class="row-meta">{{if .Held}}{{.Held}}{{else}}{{with .When}}{{if $.Data.Orders.Asking}}By {{end}}{{.}}{{else}}At different times{{end}}{{if not .Asking}}, unless you decline{{end}}{{end}}</span></span>
-<span class="home-waiting-go">Review<span aria-hidden="true"> ›</span></span>
-</a>
-{{- end}}{{end}}
-<section class="card portfolio-summary" aria-label="Account value">
-{{with .Portfolio -}}
-{{if not .Imported -}}
-{{if .HasCash -}}
-<p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}. No holdings imported yet.</span></p>
-{{- else -}}
-<p class="summary-total">Not available<span class="row-meta">Holdings not imported yet.</span></p>
-{{- end}}
-{{- else if .Unpriced -}}
-<p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
-{{- else -}}
-<div class="summary-top">
-<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">Account value, with cash</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
-<span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span>
-</div>
-<p class="summary-split">Holdings {{.Value}} · Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
-<p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
-{{- end}}
-{{- end}}
-</section>
-{{with .Compare -}}
-{{if .Recorded -}}
-<section class="card compare-chart" aria-labelledby="compare-title">
-<div class="card-head">
-<h2 class="card-title card-title--caps" id="compare-title">Change in value</h2>
-<span class="card-subtitle series"><svg class="swatch chart-series--total" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>Account</span>
-</div>
-{{with .Chart -}}
-<figure class="chart chart--lines">
-<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
-<line class="chart-ref" x1="0" y1="{{.Zero}}" x2="{{.Width}}" y2="{{.Zero}}"/>
-{{- range .Lines}}
-<g class="{{.Class}}">
-<path class="chart-line" d="{{.Path}}"/>
-<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
-</g>
-{{- end}}
-</svg>
-<figcaption class="visually-hidden">{{$.Data.Compare.ChartText}}</figcaption>
-</figure>
-{{- else -}}
-<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
-{{- end}}
-<nav class="segments chart-ranges" aria-label="Chart range">
-<ul>
-{{- range .Ranges}}
-<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
-{{- end}}
-</ul>
-</nav>
-<details class="info">
-{{template "info" "this chart"}}
-<p>Every line starts at 0%. Account is all the strategies and unassigned money together. Values are recorded after each evening run at the checked closes; the latest is from {{.AsOf}}.</p>
-</details>
-</section>
-{{- end}}
-{{- end}}
-</div>
-<div class="col-side">
+{{if not .NeedsYou}}{{template "home-orders" .}}{{end}}
 {{with .Compare -}}
 <section class="card stock-list" aria-labelledby="home-strategies">
 <div class="card-head">
@@ -137,7 +81,7 @@
 <ul class="stock-rows">
 {{- range .Strategies}}
 <li><a class="stock-row strategy-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{with .Line}}<svg class="swatch {{.}}" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>{{end}}{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{if .Cash}} · Cash {{.Cash}}{{end}}</span>{{if not .Valued}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
+<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{with .Line}}<svg class="swatch {{.}}" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>{{end}}{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}</span>{{if not .Valued}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
 {{if .Valued -}}
 <span class="stock-row-value">{{.Value}}{{with .Range}}<span class="stock-row-pct delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.Compare.RangeWords}}</span></span>{{end}}</span>
 {{- end}}
@@ -153,14 +97,89 @@
 {{- else -}}
 <p class="card-body">No strategies in the strategy file.</p>
 {{- end}}
-{{if not .Recorded}}<p class="card-foot field-hint">After each evening run, sherwood records what every strategy's book is worth. The chart starts with the first one.</p>{{end}}
+{{if not .Recorded}}<p class="card-foot field-hint">After each evening run, sherwood records what every strategy's book is worth. The chart starts with the first one.</p>{{else -}}
+<details class="info">
+{{template "info" "this chart"}}
+<p>Each strategy is drawn above as the line beside its name; the white line is the account. Every line starts at 0%. Account is all the strategies and unassigned money together. Values are recorded after each evening run at the checked closes; the latest is from {{.AsOf}}.</p>
+</details>
+{{- end}}
 </section>
 {{- end}}
+</div>
+<div class="col-side">
 <p class="home-status"><a href="/activity?show=jobs">{{if .PricesChecked}}Prices checked for {{.PricesChecked}}{{else}}Prices not checked yet{{end}} · {{if .Next.Known}}Next: {{.Next.Name}}, {{.Next.At}}{{else}}The schedule is not known{{end}}<span aria-hidden="true"> ›</span></a></p>
 {{if not .Switch.On}}{{template "stop-card" $}}{{end}}
 </div>
 </div>
 {{- end}}
+{{- end}}
+
+{{/* home-orders is the bar for the orders going out or waiting. */}}
+{{define "home-orders" -}}
+{{with .Orders}}{{if .Total -}}
+<a class="card home-waiting" href="/approvals">
+<span class="home-waiting-count" aria-hidden="true">{{.Total}}</span>
+<span class="home-waiting-text"><strong>{{if .Held}}{{.Total}} {{if eq .Total 1}}order{{else}}orders{{end}} on hold{{else if .Asking}}{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval{{else}}{{.Going}} {{if eq .Going 1}}order goes{{else}}orders go{{end}} out{{end}}</strong><span class="row-meta">{{if .Held}}{{.Held}}{{else}}{{with .When}}{{if $.Orders.Asking}}By {{end}}{{.}}{{else}}At different times{{end}}{{if not .Asking}}, unless you decline{{end}}{{end}}</span></span>
+<span class="home-waiting-go">Review<span aria-hidden="true"> ›</span></span>
+</a>
+{{- end}}{{end}}
+{{- end}}
+
+{{/* home-money is what the account is worth and how it has done. It stands on
+     green: in the page's head, or in a panel of its own below anything that
+     needs you. */}}
+{{define "home-money" -}}
+<section class="card portfolio-summary" aria-label="Account value">
+{{with .Portfolio -}}
+{{if not .Imported -}}
+{{if .HasCash -}}
+<p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}. No holdings imported yet.</span></p>
+{{- else -}}
+<p class="summary-total">Not available<span class="row-meta">Holdings not imported yet.</span></p>
+{{- end}}
+{{- else if .Unpriced -}}
+<p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
+{{- else -}}
+<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">Account value, with cash</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+<ul class="summary-moves">
+{{with .AccountDay}}<li>Today <span class="delta {{.Class}}">{{.Text}}</span></li>{{else}}{{with .DayChange}}<li>Today <span class="delta {{.Class}}">{{.Text}}</span></li>{{else}}{{with .DayWhy}}<li>{{.}}</li>{{end}}{{end}}{{end}}
+</ul>
+<dl class="summary-well">
+<div><dt>Holdings</dt><dd>{{.Value}}<span class="summary-cost"><span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span> vs cost</span></dd></div>
+<div><dt>Cash</dt><dd>{{if .HasCash}}{{.Cash}}{{else}}Not recorded yet{{end}}</dd></div>
+</dl>
+{{- end}}
+{{- end}}
+</section>
+{{with .Compare}}{{if .Recorded -}}
+<section class="card compare-chart" aria-labelledby="compare-title">
+<h2 class="visually-hidden" id="compare-title">Change in value</h2>
+{{with .Account}}<p class="compare-account"><span class="series"><svg class="swatch chart-series--total" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>Account</span> <span class="compare-range">{{$.Compare.RangeShort}} <span class="delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}</span></span></p>{{end}}
+{{with .Chart -}}
+<figure class="chart chart--lines">
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<line class="chart-ref" x1="0" y1="{{.Zero}}" x2="{{.Width}}" y2="{{.Zero}}"/>
+{{- range .Lines}}
+<g class="{{.Class}}">
+<path class="chart-line" d="{{.Path}}"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+</g>
+{{- end}}
+</svg>
+<figcaption class="visually-hidden">{{$.Compare.ChartText}}</figcaption>
+</figure>
+{{- else -}}
+<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
+{{- end}}
+<nav class="segments chart-ranges" aria-label="Chart range">
+<ul>
+{{- range .Ranges}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+</section>
+{{- end}}{{end}}
 {{- end}}
 
 {{/* stop-card is the stop switch: expanded at the top while it is on,

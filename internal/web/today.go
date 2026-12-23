@@ -48,6 +48,16 @@ type homeData struct {
 // waiting is the count on the Orders tab, from the plan Home already holds.
 func (d homeData) waiting() int { return d.Orders.waiting() }
 
+// NeedsYou is true when the page has something to say before your money: live
+// mode, a halt, a failed run, orders on hold or asking for your approval, or
+// the outcome of what you just did.
+func (d homeData) NeedsYou() bool {
+	return d.Live || d.Switch.On || d.Result != nil || d.CloseFailed() || d.Orders.Held != "" || d.Orders.Asking > 0
+}
+
+// CloseFailed is true when the latest after-close run failed.
+func (d homeData) CloseFailed() bool { return d.LastClose != nil && d.LastClose.Outcome == "Failed" }
+
 // nextView is the job that runs next, in words.
 type nextView struct {
 	// Known is false when no schedule was given or it could not say.

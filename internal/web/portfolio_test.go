@@ -42,8 +42,9 @@ func TestPortfolioSummaryShowsTodaysChange(t *testing.T) {
 		"Holdings $330.00, invested $325.00 · Cash $500.00",
 		`<span class="gain-pill delta delta--up"><span aria-hidden="true">▲ </span>&#43;$5.00, up 1.5%</span>`,
 		`Today <span class="delta delta--down">−$2.00, down 0.6%</span>`)
-	// Home reads the same summary.
-	wantIn(t, f.page("/"), `<p class="summary-day">Today <span class="delta delta--down">−$2.00, down 0.6%</span></p>`)
+	// Home says the same change beside the whole account, so its share is of
+	// 332.00 + 500.00, cash and all: 0.2%.
+	wantIn(t, f.page("/"), `<li>Today <span class="delta delta--down">−$2.00, down 0.2%</span></li>`)
 }
 
 func TestPortfolioSaysWhyTodaysChangeIsMissing(t *testing.T) {
