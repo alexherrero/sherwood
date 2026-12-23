@@ -70,7 +70,7 @@ func TestHomeListsWaitingOrdersWithTheirDeadline(t *testing.T) {
 	wantIn(t, body,
 		`<a class="card home-waiting" href="/approvals">`,
 		"<strong>2 orders wait for your approval.</strong>",
-		"Approve by Tue 17 Nov 2026, 9:35 am ET.")
+		"Approve by 9:35 am ET on Tue 17 Nov.")
 	inOrder(t, body, `class="card home-waiting"`, `aria-label="Account value"`)
 
 	f = newFixture(t)

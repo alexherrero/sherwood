@@ -11,110 +11,91 @@
 </section>
 {{- end}}
 {{if .Cards -}}
-<section class="notice notice--info" aria-label="When to approve">
-<p class="notice-title"><strong>Approve before 9:35 am ET on the order's trading day.</strong></p>
-<p>Approved orders are sent at 9:35 am ET, after one more risk check. An order approved after that is never sent: it expires at that evening's after-close. One you leave waiting is declined then too.</p>
-</section>
-<div class="stack">
+{{if .ApproveBy}}<p class="approve-by">Approve by <strong>{{.ApproveBy}}</strong>. Tap an order to see why.</p>{{else}}<p class="approve-by">Tap an order to see why.</p>{{end}}
+{{if not .CanApprove}}<p class="approve-by">Only an approval device can approve or decline.</p>{{end}}
+<div class="orders">
 {{- range .Cards}}
-<section class="card" aria-labelledby="order-{{.ID}}">
-<div class="card-head">
-<h2 class="card-title" id="order-{{.ID}}">{{.Symbol}}</h2>
-<span class="badge {{.Badge}}">{{.Action}}</span>
-</div>
+<section class="card order" aria-labelledby="order-{{.ID}}">
+<details>
+<summary class="order-top">
+<span class="order-text">
+<span class="order-name"><h2 class="card-title" id="order-{{.ID}}">{{.Symbol}}</h2><span class="badge {{.Badge}}">{{.Action}}</span></span>
+<span class="row-meta">{{.Strategy}}{{if and (not $.Data.ApproveBy) (not .Late)}} · by {{.Deadline}}{{end}}</span>
+</span>
+<span class="order-amount">{{.Amount}}</span>
+{{template "chevron"}}
+</summary>
+<p class="order-why">{{.Why}}</p>
+<details class="more">
+<summary>Learn more{{template "chevron"}}</summary>
 <ul class="rows">
 <li class="row"><span class="row-label">Shares</span><span class="row-value num">{{.Shares}}</span></li>
-<li class="row"><span class="row-label">How it trades</span><span class="row-value">{{.Price}}</span></li>
-{{- if .Value}}
-<li class="row"><span class="row-label">Value</span><span class="row-value">{{.Value}}</span></li>
+<li class="row"><span class="row-label">Price</span><span class="row-value">{{.Price}}</span></li>
+<li class="row"><span class="row-label">Goes out</span><span class="row-value">{{.Deadline}}</span></li>
+</ul>
+<h3 class="field-label">How the rule worked it out</h3>
+<ul class="order-steps">
+{{- range .Reason}}
+<li>{{.}}</li>
 {{- end}}
-<li class="row"><span class="row-label">Strategy</span><span class="row-value">{{.Strategy}}</span></li>
-<li class="row"><span class="row-label">Trading day<span class="row-meta">Approve by {{.Deadline}}.</span></span><span class="row-value">{{.Session}}</span></li>
-<li class="row"><span class="row-label">When it goes out</span><span class="row-value">{{.GoesOut}}</span></li>
-<li class="row"><span class="row-label">Why the rule proposed it<span class="row-meta">{{.Reason}}</span></span></li>
 </ul>
 {{with .Explanation -}}
-<div class="card-body">
 <h3 class="field-label">The research feed's explanation</h3>
-<p class="field-hint">Written by an AI from the sources below, in the feed that arrived {{.Arrived}}. It can be wrong, and it does not change the order or its risk check.</p>
 <p class="feed-text">{{.Text}}</p>
+<p class="field-hint">Written by an AI, in the feed that arrived {{.Arrived}}. It can be wrong, and it does not change the order.</p>
 {{template "sources" .Sources}}
-</div>
 {{- end}}
-<div class="card-body stack">
-<h3 class="field-label">Risk check now</h3>
-<p class="field-hint">Run again for this page. Approving runs it once more.</p>
+<details class="more">
+<summary>{{.CheckWords}}{{template "chevron"}}</summary>
 <ul class="rows">
-{{- range .Now}}
-<li class="row"><span class="row-label">{{.Text}}</span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
+{{- range .Checks}}
+<li class="row order-check"><span class="row-label">{{.Name}}<span class="row-meta">{{.Detail}}</span></span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
 {{- end}}
 </ul>
-<h3 class="field-label">Risk check when it was proposed</h3>
-{{if .Stored -}}
-<ul class="rows">
-{{- range .Stored}}
-<li class="row"><span class="row-label">{{.Text}}</span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
-{{- end}}
-</ul>
-{{- else -}}
-<p class="field-hint">No verdict was stored.</p>
-{{- end}}
-</div>
+</details>
+</details>
+</details>
 {{if .Late -}}
-<div class="notice notice--warning">
-<p class="notice-title"><strong>Too late to approve.</strong></p>
-{{if .Scheduled -}}
-<p>Its strategy's run at {{.Deadline}} has passed, so approving it now would send nothing. It is declined at that run. You can decline it now.</p>
-{{- else -}}
-<p>The 9:35 am ET send on {{.Session}} has passed, so approving it now would send nothing. It is declined at that evening's after-close. You can decline it now.</p>
+<p class="order-warning"><strong>Too late to approve.</strong> It was due out at {{.Deadline}}, so you can only decline it.</p>
+{{- else if .Refused -}}
+<p class="order-warning"><strong>The risk check refuses it now.</strong>{{range .Refused}} {{.}}{{end}} Approving it would block it.</p>
 {{- end}}
-</div>
-{{- else if not .NowPassed -}}
-<div class="notice notice--warning">
-<p class="notice-title"><strong>The risk check refuses it now.</strong></p>
-<p>Approving it would block it, and it would not be sent. You can decline it instead.</p>
-</div>
-{{- end}}
-<div class="card-foot button-row">
+<div class="button-row">
 <form method="post" action="/approvals/decline">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
 <input type="hidden" name="order" value="{{.ID}}">
-<button type="submit" class="button button--destructive">Decline</button>
+<button type="submit" class="button button--destructive button--full">Decline<span class="visually-hidden"> {{.Symbol}}</span></button>
 </form>
 {{if not .Late -}}
 <form method="post" action="/approvals/approve">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
 <input type="hidden" name="order" value="{{.ID}}">
-<button type="submit" class="button button--primary">Approve</button>
+<button type="submit" class="button button--primary button--full">Approve<span class="visually-hidden"> {{.Symbol}}</span></button>
 </form>
 {{- end}}
 </div>
-<p class="card-foot field-hint">Only an approval device can approve or decline.</p>
 </section>
 {{- end}}
 </div>
 {{- else -}}
 <section class="card empty-state" aria-label="Waiting orders">
 <p class="empty-title">Nothing is waiting for your approval.</p>
-<p class="empty-body">Buys and ordinary sells the rules propose after the close show here, with the rule's reason and the risk check's verdict.</p>
+<p class="empty-body">Orders the rules want to make show here after the close.</p>
 </section>
 {{- end}}
 {{with .Propose -}}
 <section class="card" aria-labelledby="propose-now">
-<div class="card-head">
 <h2 class="card-title" id="propose-now">Propose now</h2>
-</div>
-<div class="card-body">
-<p>Turn the signals recorded for {{.SignalDate}} into orders for {{.Session}}, as the after-close run does. Use it when that run made no orders, such as for a strategy added after it ran.</p>
-<p class="field-hint">It does not run the rules again. Each order passes the risk check and waits here for your approval. Orders already proposed are left as they are, and nothing is proposed for a session that has already opened.</p>
-</div>
-<div class="card-foot button-row">
+<p class="order-why">Makes the orders for {{.Session}} if the evening run made none.</p>
+<details class="more">
+<summary>Learn more{{template "chevron"}}</summary>
+<p>It turns the signals recorded for {{.SignalDate}} into orders for {{.Session}}, such as for a strategy added after the evening run. It does not run the rules again.</p>
+<p>Each order passes the risk check and waits here for you. Orders already proposed stay as they are, and nothing is proposed once the session has opened.{{if not $.Data.CanApprove}} Only an approval device can propose.{{end}}</p>
+</details>
 <form method="post" action="/approvals/propose">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
-<button type="submit" class="button button--primary">Propose now</button>
+<button type="submit" class="button button--secondary button--full">Propose now</button>
 </form>
-</div>
-<p class="card-foot field-hint">Only an approval device can propose.</p>
 </section>
 {{- end}}
 {{with .Hand -}}
@@ -122,7 +103,7 @@
 <div class="card-head">
 <h2 class="card-title" id="hand-orders">Place an order by hand</h2>
 </div>
-<p class="card-body field-hint">Buy or sell for one strategy yourself. Placing it approves it.</p>
+<p class="card-body field-hint">Placing it approves it.</p>
 <ul class="rows">
 {{- range .}}
 <li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}</span><span class="row-value">Buy or sell<span aria-hidden="true"> ›</span></span></a></li>
@@ -131,4 +112,7 @@
 </section>
 {{- end}}
 {{- end}}
+{{- end}}
+{{define "chevron" -}}
+<svg class="chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
 {{- end}}

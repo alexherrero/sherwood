@@ -1540,3 +1540,141 @@ textarea {
   padding: 0 var(--space-3);
   white-space: nowrap;
 }
+
+/*
+ * 16. Approvals (.approve-by, .orders, .order, .order-top, .order-why,
+ *     .order-warning, .more, .order-steps, .chevron)
+ *     One short card per waiting order: the stock, the action, the amount and
+ *     the two buttons. Tapping its top line opens one sentence on why; Learn
+ *     more inside that opens the figures and the risk check.
+ */
+.approve-by {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+}
+
+.approve-by strong {
+  color: var(--text);
+}
+
+.orders {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
+}
+
+.order {
+  margin-bottom: 0;
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.order-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  margin-bottom: var(--space-3);
+}
+
+.order-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.order-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.order-amount {
+  font-size: 1.0625rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums lining-nums;
+  text-align: right;
+}
+
+.order summary,
+.more > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.order summary::-webkit-details-marker,
+.more > summary::-webkit-details-marker {
+  display: none;
+}
+
+.order summary:focus-visible,
+.more > summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+details[open] > summary > .chevron {
+  transform: rotate(180deg);
+}
+
+.order-why {
+  margin: 0;
+}
+
+.more {
+  margin-bottom: var(--space-3);
+}
+
+.more > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--tap);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.more > summary > .chevron {
+  color: inherit;
+}
+
+.more .field-label {
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.more .row-label {
+  font-size: 0.9375rem;
+}
+
+.more .more {
+  margin: var(--space-2) 0 0;
+}
+
+.order .button-row > * {
+  flex-basis: 6rem;
+}
+
+.order-check {
+  flex-wrap: nowrap;
+}
+
+.order-steps {
+  margin: 0;
+  padding-left: 1.25rem;
+  font-size: 0.9375rem;
+  overflow-wrap: anywhere;
+}
+
+.order-warning {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 4px solid var(--warn);
+  font-size: 0.9375rem;
+}

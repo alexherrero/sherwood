@@ -166,7 +166,7 @@ func (f *fixture) setNow(t *testing.T, eastern string) {
 	f.clock.Set(at)
 }
 
-func TestApprovalsShowsEachWaitingOrderWithBothVerdicts(t *testing.T) {
+func TestApprovalsShowsEachWaitingOrder(t *testing.T) {
 	f := newFixture(t)
 	buy := f.propose(signals.KindBuy, "AAA", "10", "123.45")
 	f.propose(signals.KindTrim, "BBB", "4", "")
@@ -176,16 +176,17 @@ func TestApprovalsShowsEachWaitingOrderWithBothVerdicts(t *testing.T) {
 	wantIn(t, body,
 		"<h1>Approvals</h1>", "2 waiting",
 		`id="order-`+strconv.FormatInt(buy.ID, 10)+`">AAA</h2>`, "BBB",
-		"Day limit $123.45", "$1,234.50 at the limit", "At the open",
-		"Made-up rule: AAA crossed its made-up line",
-		"Tue 17 Nov 2026", "Approve by Tue 17 Nov 2026, 9:35 am ET.",
-		"Approve before 9:35 am ET on the order's trading day.",
-		"expires at that evening's after-close",
-		// The stored verdict, and the check run now.
-		"Order value. Stored at proposal.", "Cash only. Stored cash line.",
-		"Cash only. Cash covers it, made up for the test.",
+		"Approve by <strong>9:35 am ET on Tue 17 Nov</strong>.",
+		`<span class="order-amount">$1,234.50</span>`, "At most $123.45 a share", "Whatever it opens at",
+		`<p class="order-why">Made-up rule: AAA crossed its made-up line.</p>`,
+		`<span class="row-label">Goes out</span><span class="row-value">9:35 am ET on Tue 17 Nov</span>`,
+		// The check, run now.
+		`Cash only<span class="row-meta">Cash covers it, made up for the test.</span>`,
 		`action="/approvals/approve"`, `action="/approvals/decline"`,
 		`name="order" value="`+strconv.FormatInt(buy.ID, 10)+`"`, `name="csrf_token"`)
+	// The verdict stored at proposal is Activity's to show.
+	wantNotIn(t, body, "Stored at proposal.")
+	wantIn(t, f.page("/activity?show=orders"), "Order value. Stored at proposal.")
 	wantNotIn(t, body, "CCC", "Not built yet.", "The risk check refuses it now.")
 
 	o, snap := f.checker.last(t)
@@ -207,7 +208,34 @@ func TestTheCardSaysWhenTheCheckNowRefuses(t *testing.T) {
 	f := newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	f.checker.setRefuse(true)
-	wantIn(t, f.page("/approvals"), "The risk check refuses it now.", "Approving it would block it")
+	wantIn(t, f.page("/approvals"), "The risk check refuses it now.</strong> Cash covers it, made up for the test. Approving it would block it.",
+		"Refused by 1 of 2 risk checks")
+}
+
+// TestACardKeepsItsDetailsClosed checks what a card shows before a tap: the
+// stock, action, strategy, amount and both buttons. The sentence on why is one
+// tap away, and the figures and risk check two.
+func TestACardKeepsItsDetailsClosed(t *testing.T) {
+	f := newFixture(t)
+	f.propose(signals.KindBuy, "AAA", "10", "123.45")
+	body := f.page("/approvals")
+	card := body[strings.Index(body, `<section class="card order"`):]
+	card = card[:strings.Index(card, "</section>")]
+	if strings.Contains(card, "<details open") {
+		t.Error("a card opens by itself")
+	}
+	inOrder(t, card, "<details>", "AAA", "Buy", "steady", "$1,234.50", "</summary>", `class="order-why"`,
+		`<details class="more">`, "Learn more", "Shares", "At most $123.45", "Passes all 2 risk checks", "Cash only",
+		"</details>", "</details>", "</details>", ">Decline<", ">Approve<")
+}
+
+// Only another device is told it cannot approve.
+func TestOnlyAnotherDeviceIsToldItCannotApprove(t *testing.T) {
+	f := newFixture(t)
+	f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	const note = "Only an approval device can approve or decline."
+	wantIn(t, f.page("/approvals"), note)
+	wantNotIn(t, f.phonePage("/approvals"), note)
 }
 
 func TestApproveRechecksAndApproves(t *testing.T) {

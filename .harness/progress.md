@@ -129,3 +129,7 @@ PR #196 → 16b4973, v2.11.2 released, deployed to the NAS 2026-12-22 17:12 ET. 
 ## 2026-12-22 — a tapped notification opens its page (branch notification-opens-its-page)
 
 Operator tapped "buys waiting" and saw Holdings, not Approve. The alert's path was right; the request log could not tell a failed `navigate()` from a slow one (the phone is on FCM, so not the known iPhone bug), so the fix covers both: `sw.js` asks the open page to go (`askToOpen`, one second for an answer, then `navigate()`, then `openWindow()`), and `app.js` shows "Opening…" and goes. `testdata/notification.js` runs both scripts under Node from `TestTappingANotificationOpensItsView`; the page handshake was also run in headless Chromium. Not tested on a phone.
+
+## 2026-12-22 — Approve shows short cards (same branch)
+
+Operator found Approve convoluted: details hidden until expanded, one short sentence on expanding, the rest behind Learn more. Cards now follow that; `plainwhy.go` words each rule's order and tidies the stored reason's figures. The proposal-time verdict moved off the card (Activity still shows it). Looked at in headless Chromium at 375 and 320 px, light and dark, with made-up orders; not on a phone.

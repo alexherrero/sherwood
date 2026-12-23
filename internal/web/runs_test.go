@@ -44,11 +44,17 @@ func (f *fixture) proposeAtRun(symbol, qty, price string) orders.Order {
 // approved until that run.
 func TestApprovalsShowWhenARunsBuyGoesOut(t *testing.T) {
 	f := newFixture(t)
-	f.setNow(t, session+" 11:00")
 	o := f.proposeAtRun("AAA", "10", "12.00")
 	f.propose(signals.KindBuy, "BBB", "10", "12.00") // a 09:35 buy beside it
+	// While both can be approved, each card gives its own time.
+	early := f.page("/approvals")
+	wantIn(t, early, "steady · by 4:00 pm ET on Tue 17 Nov", "steady · by 9:35 am ET on Tue 17 Nov")
+	wantNotIn(t, early, "Approve by <strong>")
+
+	f.setNow(t, session+" 11:00")
 	body := f.page("/approvals")
-	wantIn(t, body, "Goes out at 16:00 ET", "Goes out at 09:35 ET", "Approve by Tue 17 Nov 2026, 4:00 pm ET.")
+	wantIn(t, body, "Approve by <strong>4:00 pm ET on Tue 17 Nov</strong>.",
+		"Too late to approve.</strong> It was due out at 9:35 am ET on Tue 17 Nov, so you can only decline it.")
 	if ro, _ := f.checker.last(t); ro.Symbol == "AAA" && (ro.SendAt == nil || !ro.SendAt.Equal(*o.SendAt)) {
 		t.Errorf("the check was not told the send run: %+v", ro)
 	}
@@ -63,7 +69,7 @@ func TestApprovalsShowWhenARunsBuyGoesOut(t *testing.T) {
 	late := f.proposeAtRun("CCC", "1", "12.00")
 	f.setNow(t, session+" 16:00")
 	body = f.page("/approvals")
-	if !strings.Contains(body, "run at Tue 17 Nov 2026, 4:00 pm ET has passed") {
+	if !strings.Contains(body, "It was due out at 4:00 pm ET on Tue 17 Nov") {
 		i := strings.Index(body, "Too late")
 		t.Fatalf("late notice: %s", body[max(i, 0):min(max(i, 0)+400, len(body))])
 	}
