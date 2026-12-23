@@ -597,30 +597,64 @@ func riskKind(o orders.Order) risk.Kind {
 // session and the closes of the trading day before those, and the session's
 // other orders. An order made at a run is measured from the day before that
 // run to the run's prices, as it was when proposed. A book holding a stock with no close refuses buys and
-// ordinary sells: it fails closed.
+// ordinary sells: it fails closed. skip leaves out more orders than o.
 func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, skip ...int64) (risk.Snapshot, error) {
+	st, err := s.standing(ctx, tx, o, now)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
+	return st.snapshot(ctx, tx, o, skip...)
+}
+
+// standing is all of a snapshot but the session's other orders. It is the same
+// for every order with one standingKey in one read transaction, and nothing
+// changes it once read, so a page reads it once for all of them.
+type standing struct {
+	snap    risk.Snapshot
+	session []orders.Order
+}
+
+func standingKey(o orders.Order) string {
+	key := o.Date.Format(clock.DateLayout)
+	if o.Scheduled() {
+		key += " " + o.Strategy + " " + o.Created.String()
+	}
+	return key
+}
+
+func (st standing) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, skip ...int64) (risk.Snapshot, error) {
+	day, err := dayOrders(ctx, tx, st.session, append(slices.Clone(skip), o.ID), st.snap.LastCloses)
+	if err != nil {
+		return risk.Snapshot{}, err
+	}
+	snap := st.snap
+	snap.DayOrders = day
+	return snap, nil
+}
+
+func (s *Server) standing(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (standing, error) {
 	prev, err := s.calendar.PreviousTradingDay(o.Date)
 	if err != nil {
-		return risk.Snapshot{}, fmt.Errorf("web: %w", err)
+		return standing{}, fmt.Errorf("web: %w", err)
 	}
 	held := map[string]money.Quantity{}
 	set, err := holdings.Current(ctx, tx)
 	if err != nil && !errors.Is(err, holdings.ErrNone) {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	for _, h := range set.Holdings {
 		held[h.Symbol] = h.Quantity
 	}
 	closes, err := prices.LatestCloses(ctx, tx, prev)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	if o.Scheduled() {
 		// An order made at a run is measured against its strategy's latest
 		// checked run prices.
 		run, err := prices.LatestRunPrices(ctx, tx, o.Strategy, now)
 		if err != nil {
-			return risk.Snapshot{}, err
+			return standing{}, err
 		}
 		for sym, p := range run {
 			closes[sym] = p
@@ -634,7 +668,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 			}
 		}
 		if latest, err = prices.LatestRunDate(ctx, tx, o.Strategy, now); err != nil {
-			return risk.Snapshot{}, err
+			return standing{}, err
 		}
 		if latest.IsZero() {
 			latest = clock.MustHours(market).TradingDateOf(o.Created)
@@ -642,63 +676,59 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	}
 	before, err := s.calendar.DayBefore(market, latest)
 	if err != nil {
-		return risk.Snapshot{}, fmt.Errorf("web: %w", err)
+		return standing{}, fmt.Errorf("web: %w", err)
 	}
 	prior, err := prices.LatestCloses(ctx, tx, before)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	bought, err := orders.CoinsBought(ctx, tx, before)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	var cash money.Money
 	switch c, err := holdings.LatestCash(ctx, tx); {
 	case errors.Is(err, holdings.ErrNone):
 	case err != nil:
-		return risk.Snapshot{}, err
+		return standing{}, err
 	default:
 		cash = c.Amount
 	}
 	bookHeld, bookCash, err := holdings.CurrentPositions(ctx, tx)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	paused, err := books.Paused(ctx, tx)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	session, err := orders.ForDate(ctx, tx, o.Date)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	stopped, err := orders.CoinsStoppedOn(ctx, tx, o.Date)
 	if err != nil {
-		return risk.Snapshot{}, err
-	}
-	day, err := dayOrders(ctx, tx, append(session, stopped...), append(skip, o.ID), closes)
-	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	sw, err := halt.Active(ctx, tx)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	// The limits in force: the file's, tightened from the phone app.
 	lim, err := limits.Effective(ctx, tx, s.strategy)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	own, err := limits.StrategiesInForce(ctx, tx, s.strategy)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
 	// The watchlist in force: the file's, plus the phone's additions.
 	watched, err := limits.Watchlist(ctx, tx, s.strategy)
 	if err != nil {
-		return risk.Snapshot{}, err
+		return standing{}, err
 	}
-	return risk.Snapshot{
+	return standing{session: append(session, stopped...), snap: risk.Snapshot{
 		Now:           now,
 		Calendar:      s.calendar,
 		Preview:       true,
@@ -710,10 +740,9 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 		Books:         risk.NewBooks(s.strategy, own, bookHeld, bookCash, bought, books.Reasons(paused)),
 		LastCloses:    closes,
 		PriorCloses:   prior,
-		DayOrders:     day,
 		SwitchOff:     !sw.On(),
 		BrokerHealthy: s.brokerHealthy(ctx),
-	}, nil
+	}}, nil
 }
 
 // dayOrders is the session's other orders that count against its limits,
