@@ -29,7 +29,7 @@ The skill builds sherwood into the work folder and runs `sherwood rules` to read
 
 The skill asks one topic at a time:
 
-- **Goals:** growth over years, a steadier ride, or a mix, and how often you are happy to approve buys on your phone.
+- **Goals:** growth over years, a steadier ride, or a mix, and how often you are happy to look over orders on your phone.
 - **Amount:** how much sherwood will manage, in dollars with cents, such as `10000.00`. The skill splits it between the strategies as each one's `capital`, so it must be cash in the account that no strategy has been given yet. Stocks you manage by hand stay outside every strategy.
 - **Loss tolerance**, as three questions:
   - the loss in one day that should stop a strategy for the next session, which becomes `daily_loss_limit`;

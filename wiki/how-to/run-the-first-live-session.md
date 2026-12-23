@@ -93,7 +93,7 @@ Sherwood reads the conditions only when it starts, which is why the confirmation
 
 ### The evening before
 
-- The after-close run proposes the next day's orders. Approve no more than you mean to try: one small buy is enough for a first day. Approvals' risk check now also checks that the broker is answering.
+- The after-close run proposes the next day's orders. In live mode each one waits for your approval: automatic orders start off, whatever you chose in paper mode. Leave them off, and approve one small buy on **Orders** rather than using **Approve all**. The risk check there now also checks that the broker is answering.
 - At the end of the after-close run, a reconciliation compares sherwood with the broker. In Activity's Jobs list it should have succeeded, and the log says `reconciled with the broker`.
 - Check when the broker session ends. It lasts about a day. If it ends before tomorrow's close, log in again in the morning before 09:00, as in [Log in to the broker on the NAS](log-in-to-the-broker-on-the-nas#1-log-in).
 

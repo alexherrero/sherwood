@@ -31,7 +31,7 @@ This part lets sherwood trade on paper, with every safety rail in place. It adds
 - The execution layer cannot be built without a risk check, and every limit has a passing and a refusing test.
 - Running the signal job twice for the same day creates one order.
 - Every allowed state transition is tested, and an illegal one halts trading.
-- A buy waits for approval and expires at the end of its trading day; a protective sell skips approval and still passes its shorter risk check.
+- A buy waits for approval, or since 2026-12-22 for its send, and expires at the end of its trading day; a protective sell skips approval and still passes its shorter risk check.
 - The stop switch declines waiting buys and cancels open buys while keeping resting protective stops, unless confirmed a second time.
 - A failed fake-broker call moves the order to `unknown`, halts trading and sends no retry.
 - The nightly backup opens and its row counts match.
