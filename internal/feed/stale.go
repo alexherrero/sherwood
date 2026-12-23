@@ -6,8 +6,8 @@ import "time"
 // nightly, so a feed older than this means at least one night was missed,
 // usually because the Mac was asleep. Past it, the app shows a quiet note on
 // the Feed view and drops back to the rules' own reasons on Portfolio and the
-// approval cards. Nothing else changes: trading never reads the feed, and a
-// stale feed sends no alert.
+// approval cards, and one alert says the ideas have stopped (the research-feed
+// job in cmd/sherwood). Nothing else changes: trading never reads the feed.
 const StaleAfter = 36 * time.Hour
 
 // Fresh reports whether an upload taken in at at is still fresh at now. An

@@ -44,6 +44,7 @@ const (
 	kindBackupFailed  kind = "backup_failed"
 	kindBrokerLogin   kind = "broker_login_needed"
 	kindPaused        kind = "strategy_paused"
+	kindIdeasStopped  kind = "ideas_stopped"
 )
 
 // Alert is one notification. Make one with a constructor in this package; the
@@ -104,11 +105,17 @@ func BrokerLoginNeeded() Alert { return Alert{kind: kindBrokerLogin} }
 // the pause and its reason, and is where you resume it.
 func StrategyPaused() Alert { return Alert{kind: kindPaused} }
 
+// IdeasStopped says that the research feed is out of date: the research job on
+// the Mac has stopped, or cannot reach the NAS. Trading does not use the feed.
+// The words leave out "AI", which reads as a stock symbol.
+func IdeasStopped() Alert { return Alert{kind: kindIdeasStopped} }
+
 // Valid reports whether a was made by one of the constructors with sensible
 // values.
 func (a Alert) Valid() bool {
 	switch a.kind {
-	case kindTest, kindTradingHalted, kindJobFailed, kindJobMissed, kindBackupFailed, kindBrokerLogin, kindPaused:
+	case kindTest, kindTradingHalted, kindJobFailed, kindJobMissed, kindBackupFailed, kindBrokerLogin, kindPaused,
+		kindIdeasStopped:
 		return a.count == 0
 	case kindBuysWaiting, kindOrdersGoing:
 		return a.count >= 1 && a.count <= maxCount
@@ -154,6 +161,8 @@ func (a Alert) Text() string {
 		return "Broker login needed"
 	case kindPaused:
 		return "A strategy paused"
+	case kindIdeasStopped:
+		return "Stock ideas have stopped"
 	}
 	return ""
 }
@@ -165,6 +174,10 @@ func (a Alert) Path() string {
 		return "/approvals"
 	case kindTest, kindPaused:
 		return "/settings"
+	case kindIdeasStopped:
+		// Forwards to AI Ideas. The service worker opens only a path of one
+		// word, so the full address, with its query, would open Home.
+		return "/feed"
 	}
 	return "/"
 }

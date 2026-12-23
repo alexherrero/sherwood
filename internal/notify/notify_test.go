@@ -27,6 +27,7 @@ func TestEveryAlertCarriesOnlyShortFixedWords(t *testing.T) {
 		{notify.BackupFailed(), "The nightly backup failed", "/"},
 		{notify.BrokerLoginNeeded(), "Broker login needed", "/"},
 		{notify.StrategyPaused(), "A strategy paused", "/settings"},
+		{notify.IdeasStopped(), "Stock ideas have stopped", "/feed"},
 		{notify.BuysWaiting(1), "1 buy waiting", "/approvals"},
 		{notify.BuysWaiting(2), "2 buys waiting", "/approvals"},
 		{notify.BuysWaiting(99), "99 buys waiting", "/approvals"},
@@ -36,7 +37,13 @@ func TestEveryAlertCarriesOnlyShortFixedWords(t *testing.T) {
 		{notify.OrdersGoing(9), "9 orders going out", "/approvals"},
 		{notify.OrdersGoing(12345), "99+ orders going out", "/approvals"},
 	}
+	// The service worker (internal/web/sw.js, viewPath) opens only a path of
+	// one lower-case word, and takes any other to Home.
+	oneWord := regexp.MustCompile(`^/[a-z]{0,20}$`)
 	for _, c := range cases {
+		if !oneWord.MatchString(c.path) {
+			t.Errorf("tapping %q opens Home, not %s", c.text, c.path)
+		}
 		body, err := c.alert.Payload()
 		if err != nil {
 			t.Fatalf("%s: %v", c.text, err)

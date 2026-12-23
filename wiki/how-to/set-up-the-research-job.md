@@ -181,7 +181,7 @@ The job reads the research skill from your clone each night, so keep the clone o
 
 ## What a stale feed means
 
-A feed stays fresh for 36 hours (the threshold is `feed.StaleAfter` in the code), so one missed night is enough to make it stale. AI Ideas then shows a quiet note saying when the latest feed arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations, until a new feed arrives. You get no notification, because nothing about trading depends on the feed. The rules still run, the risk check still applies, buys still go out or wait for you as your order settings say, and protective stops still work.
+A feed stays fresh for 36 hours (the threshold is `feed.StaleAfter` in the code), so one missed night is enough to make it stale. AI Ideas then shows a quiet note saying when the latest feed arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations, until a new feed arrives. Your phone gets one "Stock ideas have stopped" notification, from a check at 14:00 ET each day, and no more until feeds return and stop again. If no feed has ever arrived you get none, so make sure of the first one in step 4. Nothing about trading depends on the feed: the rules still run, the risk check still applies, buys still go out or wait for you as your order settings say, and protective stops still work.
 
 A stale feed usually means one of these:
 
