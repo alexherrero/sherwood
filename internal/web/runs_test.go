@@ -46,15 +46,15 @@ func TestApprovalsShowWhenARunsBuyGoesOut(t *testing.T) {
 	f := newFixture(t)
 	o := f.proposeAtRun("AAA", "10", "12.00")
 	f.propose(signals.KindBuy, "BBB", "10", "12.00") // a 09:35 buy beside it
-	// While both can be approved, each card gives its own time.
+	// They go at different times, so each order gives its own.
 	early := f.page("/approvals")
-	wantIn(t, early, "steady · by 4:00 pm ET on Tue 17 Nov", "steady · by 9:35 am ET on Tue 17 Nov")
-	wantNotIn(t, early, "Approve by <strong>")
+	const label = `<span class="row-label">Goes out</span><span class="row-value">`
+	wantIn(t, early, "2 orders go out", label+"4:00 pm ET on Tue 17 Nov", label+"9:35 am ET on Tue 17 Nov")
+	wantIn(t, f.page("/"), "At different times")
 
 	f.setNow(t, session+" 11:00")
 	body := f.page("/approvals")
-	wantIn(t, body, "Approve by <strong>4:00 pm ET on Tue 17 Nov</strong>.",
-		"Too late to approve.</strong> It was due out at 9:35 am ET on Tue 17 Nov, so you can only decline it.")
+	wantIn(t, body, "1 order goes out", `<p class="batch-meta">4:00 pm ET on Tue 17 Nov`, ">Too late</span>")
 	if ro, _ := f.checker.last(t); ro.Symbol == "AAA" && (ro.SendAt == nil || !ro.SendAt.Equal(*o.SendAt)) {
 		t.Errorf("the check was not told the send run: %+v", ro)
 	}
@@ -69,7 +69,7 @@ func TestApprovalsShowWhenARunsBuyGoesOut(t *testing.T) {
 	late := f.proposeAtRun("CCC", "1", "12.00")
 	f.setNow(t, session+" 16:00")
 	body = f.page("/approvals")
-	if !strings.Contains(body, "It was due out at 4:00 pm ET on Tue 17 Nov") {
+	if !strings.Contains(body, "Too late</span>") {
 		i := strings.Index(body, "Too late")
 		t.Fatalf("late notice: %s", body[max(i, 0):min(max(i, 0)+400, len(body))])
 	}

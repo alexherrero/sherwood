@@ -76,7 +76,7 @@ func newCrypto(t *testing.T, strategy *config.Strategy, sat time.Time, held ...h
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy,
+	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy, mode: config.ModePaper,
 		halts: h.halts, alerts: h.alerts, paper: h.paper, exec: ex,
 		primary: quoting{h.primary, h.pq}, check: quoting{h.check, h.cq}}
 	if err := a.registerRuns(h.sched); err != nil {
@@ -247,8 +247,9 @@ func TestAnApprovedCoinSellGivesWayToTheStopAtTheSameRun(t *testing.T) {
 	}{
 		{"stopped", "40000.00", []string{"2026-11-28 sell cancelled", "2026-11-28 stop_sell filled"}},
 		// The exit rule still sees the coins at 15:55, so it proposes a
-		// second sell, which nobody approves.
-		{"not stopped", "46500.00", []string{"2026-11-28 sell filled", "2026-11-29 sell declined"}},
+		// second sell. The first fills before that one's send, so it is
+		// refused: nothing is left to sell.
+		{"not stopped", "46500.00", []string{"2026-11-28 sell filled", "2026-11-29 sell blocked"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newCrypto(t, cryptoStrategy(t), sat, holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.002"),
@@ -272,6 +273,31 @@ func TestAnApprovedCoinSellGivesWayToTheStopAtTheSameRun(t *testing.T) {
 				t.Errorf("trading halted: %q", h.strings(t, `SELECT cause FROM halts`))
 			}
 		})
+	}
+}
+
+// With no tap the same holds: a sell still waiting gives way to the stop, and
+// otherwise goes out at its run by itself.
+func TestAWaitingCoinSellGivesWayToTheStopOrGoesByItself(t *testing.T) {
+	sat, afternoon, sun := at(t, "2026-11-28", 9, 25), at(t, "2026-11-28", 15, 55), at(t, "2026-11-29", 9, 25)
+	for price, want := range map[string][]string{
+		"40000.00": {"2026-11-28 sell declined", "2026-11-28 stop_sell filled"},
+		"46500.00": {"2026-11-28 sell filled", "2026-11-29 sell blocked"},
+	} {
+		h := newCrypto(t, cryptoStrategy(t), sat, holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.002"),
+			AverageCost: money.MustParseMoney("50000.00"), Opened: day(t, "2026-11-20")})
+		h.quote(sat, "CRYPTO:BTC", "46000.00")
+		h.runAt(t, sat)
+		h.quote(afternoon, "CRYPTO:BTC", price)
+		h.runAt(t, afternoon)
+		h.quote(sun, "CRYPTO:BTC", price)
+		h.runAt(t, sun)
+		if got := h.coinOrders(t); !reflect.DeepEqual(got, want) {
+			t.Errorf("at %s orders %q, want %q\n%s", price, got, want, h.runLogs.String())
+		}
+		if got := h.strings(t, `SELECT count(*) FROM halts`); got[0] != "0" {
+			t.Errorf("at %s trading halted: %q", price, h.strings(t, `SELECT cause FROM halts`))
+		}
 	}
 }
 

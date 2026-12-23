@@ -141,8 +141,8 @@ func TestStrategiesShowsEachStrategysFigures(t *testing.T) {
 	// 16 November it is not known: example-pullback was not valued.
 	wantIn(t, body, `<svg class="chart-svg" viewBox="0 0 1000 320" aria-hidden="true" focusable="false">`,
 		`<g class="chart-series--total">`, `<g class="chart-series--1">`, `<g class="chart-series--2">`,
-		`>Account</text>`, `>example-trend</text>`, `>example-pullback</text>`,
-		"<figcaption class=\"chart-text\">Chart of the whole account&#39;s and each strategy&#39;s value over the past three months, as a change from the start: the whole account −14.7% to Mon 2 Nov 2026; example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
+		`</svg>Account</span>`, `<svg class="swatch chart-series--1"`, `<svg class="swatch chart-series--2"`,
+		"<figcaption class=\"visually-hidden\">Chart of the whole account&#39;s and each strategy&#39;s value over the past three months, as a change from the start: the whole account −14.7% to Mon 2 Nov 2026; example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
 		`<a href="/"`+` aria-current="true">3M</a>`, `<a href="/?range=1w">1W</a>`)
 	inOrder(t, body, `<g class="chart-series--total">`, `<g class="chart-series--1">`)
 
@@ -193,12 +193,7 @@ func TestTheLinesChartNeedsTwoDates(t *testing.T) {
 	if !ok || len(c.Lines) != 2 {
 		t.Fatalf("chart %+v, %v", c, ok)
 	}
-	// The two names end close together, so the second is moved clear of the
-	// first.
-	if gap := c.Lines[1].LabelY - c.Lines[0].LabelY; gap < markLabelHeight-markLabelGap && -gap < markLabelHeight-markLabelGap {
-		t.Errorf("names %d apart, want at least %d", gap, markLabelHeight-markLabelGap)
-	}
-	if c.Lines[0].Path != "M0,304L660,16" || c.Zero != 304 {
+	if c.Lines[0].Path != "M0,304L984,16" || c.Zero != 304 {
 		t.Errorf("line a %q, zero at %d", c.Lines[0].Path, c.Zero)
 	}
 }
@@ -225,11 +220,6 @@ func TestTheOldStrategiesPageForwardsToHome(t *testing.T) {
 	// A strategy's own page sits under Home and leads back to it.
 	tf, _ := newTradingFixture(t)
 	wantIn(t, tf.page(strategiesPath+"/example-trend"), `<a class="back-link" href="/"><span aria-hidden="true">‹ </span>Home</a>`)
-}
-
-func TestThePaperRecordLinksToHome(t *testing.T) {
-	f := newLiveFixture(t, config.ModePaper, 5, nil)
-	wantIn(t, f.page("/settings"), `<a href="/">Compare the strategies' records on Home<span aria-hidden="true"> ›</span></a>`)
 }
 
 // One recorded value measures no time, so no return is shown; a sell
@@ -269,19 +259,6 @@ func TestOneValueShowsNoReturnAndAPartFilledSellCountsOnce(t *testing.T) {
 	wantIn(t, body, "$1,000.00")
 	wantNotIn(t, body, "stock-row-pct")
 	wantIn(t, f.page(strategiesPath+"/example-trend"), "<dd>Not available</dd>", "<dd>1</dd>", `<dd>0% <span class="row-meta">0 of 1 sell</span></dd>`)
-}
-
-func TestTooManyNamesStayOnTheChart(t *testing.T) {
-	lines := make([]lineView, 14)
-	for i := range lines {
-		lines[i].LabelY = 300
-	}
-	spreadLabels(lines, chartHeight)
-	for i, l := range lines {
-		if l.LabelY < markLabelHeight-markLabelGap || l.LabelY > chartHeight-markLabelGap {
-			t.Errorf("name %d at %d, off the chart", i, l.LabelY)
-		}
-	}
 }
 
 // assignTo moves qty of the unassigned shares of symbol to strategy's book.
@@ -347,7 +324,7 @@ func TestMyStocksFiltersByStrategy(t *testing.T) {
 
 	one := f.page("/portfolio?book=example-trend")
 	wantIn(t, one, `<a href="/portfolio?book=example-trend" aria-current="true">example-trend</a>`,
-		"Holdings · 1 of 10 max", "6 sh", "Only example-trend's shares and cash are shown.", `href="/strategies/example-trend"`)
+		"Holdings · 1</h2>", "6 sh", "Showing example-trend only.", `href="/strategies/example-trend"`)
 	wantNotIn(t, one, "10 sh", `id="watchlist"`, `<a href="/portfolio" aria-current="true">All</a>`)
 
 	unknown := f.page("/portfolio?book=%3Cb%3Enope")

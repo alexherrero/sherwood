@@ -39,14 +39,14 @@ var strategyResults = map[string]pushResult{
 	"notpaused": {Class: "notice--info", Title: "Nothing was changed.", Body: "That strategy is not paused."},
 	"noreason": {Class: "notice--warning", Title: "The strategy was not resumed.",
 		Body: "A resume needs a reason, of at most 500 characters."},
-	"tightened": {Class: "notice--info", Title: "The strategy's limit is tightened.",
+	"tightened": {Class: "notice--info", Title: "The strategy's limit is stricter now.",
 		Body: "It applies at once to the strategy's orders checked from now on, and the change is recorded with this device's tap. It lasts until the strategy file changes."},
 	"looser": {Class: "notice--warning", Title: "The strategy's limit was not changed.",
 		Body: "That would loosen it. A loosening is made by editing the strategy's limits in the strategy file on the NAS and restarting, never from the app."},
 	"same": {Class: "notice--info", Title: "The strategy's limit was not changed.", Body: "That is already the limit in force."},
 	"invalid": {Class: "notice--warning", Title: "The strategy's limit was not changed.",
 		Body: "That is not a valid value for this limit. Write a share like 0.10 for 10%, an amount like 500.00, or a whole number."},
-	"unknown": {Class: "notice--warning", Title: "The strategy's limit was not changed.", Body: "That strategy or limit cannot be tightened from the app."},
+	"unknown": {Class: "notice--warning", Title: "The strategy's limit was not changed.", Body: "That strategy or limit cannot be changed from the app."},
 }
 
 // strategyView is one strategy's limits and pause.
@@ -110,8 +110,8 @@ func (s *Server) loadStrategies(ctx context.Context, tx *sql.Tx) ([]strategyView
 		v := strategyView{Name: def.Name, Href: strategiesPath + "/" + url.PathEscape(def.Name), Capital: cents(def.Capital)}
 		switch g := given[def.Name]; {
 		case !g.Funded:
-			v.Waiting = fmt.Sprintf("The unassigned book has %s of cash, short of it, so the strategy makes no buys. "+
-				"The next after-close run moves it once the cash is there, or run sherwood fund-books on the NAS", cents(spare))
+			v.Waiting = fmt.Sprintf("Unassigned cash is %s, less than the capital a waiting strategy needs, so it makes no buys. "+
+				"The next evening run moves the capital once the cash is there, or run sherwood fund-books on the NAS", cents(spare))
 		case !g.Amount.Equal(def.Capital):
 			v.Given = cents(g.Amount)
 		}

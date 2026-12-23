@@ -164,8 +164,8 @@ func TestALooseningFromTheAppIsRefusedAndATighteningIsRecordedAndEnforced(t *tes
 		t.Fatalf("%d tightenings recorded, want 1", n)
 	}
 	body := f.page("/settings?limit=tightened")
-	wantIn(t, body, "The limit is tightened.", "Most orders a strategy sends in one trading day", "In force: 2, tightened",
-		"Strategy file: 3", "Most orders a strategy sends in one trading day: 3 to 2")
+	wantIn(t, body, "The limit is stricter now.", "Most orders a strategy sends in one trading day", "Made stricter ",
+		"Strategy file: 3", `<span class="row-value">2</span>`, "Most orders a strategy sends in one trading day: 3 to 2")
 
 	// The approval's re-check reads the tightened limit at once.
 	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
@@ -180,7 +180,7 @@ func TestSettingsShowsTheLimitsTheModeAndThePaperRecord(t *testing.T) {
 	f, _ := newTradingFixture(t)
 	body := f.page("/settings")
 	wantIn(t, body, "Paper trading: no real money moves.", "Largest share of a strategy&#39;s book in one stock",
-		"In force: 10% (0.10)", "Largest value of one order", "In force: $100.00", "Set only in the strategy file",
+		`<span class="row-value">10% (0.10)</span>`, "Largest value of one order", `<span class="row-value">$100.00</span>`, "Set only in the strategy file",
 		"Fractional shares", "No paper record yet.")
 	wantNotIn(t, body, "Not built yet.")
 
@@ -190,5 +190,5 @@ func TestSettingsShowsTheLimitsTheModeAndThePaperRecord(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
-	wantIn(t, f.page("/settings"), "Began", "$1,000.00", "$0.00, no change", "Orders waiting for approval")
+	wantIn(t, f.page("/settings"), "Began", "$1,000.00", "$0.00, no change", "Orders not decided yet")
 }

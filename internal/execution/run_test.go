@@ -20,6 +20,22 @@ import (
 // sent at the run send. Every price is made up.
 func (h *harness) scheduled(t *testing.T, k signals.Kind, sym, shares string, price *money.Price, made, send time.Time) orders.Order {
 	t.Helper()
+	path := []orders.State{orders.AwaitingApproval, orders.Approved}
+	if k == signals.KindStopSell {
+		path = path[1:]
+	}
+	return h.scheduledTo(t, k, sym, shares, price, made, send, path)
+}
+
+// scheduledWaiting is scheduled for an order you have not decided on.
+func (h *harness) scheduledWaiting(t *testing.T, k signals.Kind, sym, shares string, price *money.Price, made, send time.Time) orders.Order {
+	t.Helper()
+	return h.scheduledTo(t, k, sym, shares, price, made, send, []orders.State{orders.AwaitingApproval})
+}
+
+func (h *harness) scheduledTo(t *testing.T, k signals.Kind, sym, shares string, price *money.Price, made, send time.Time,
+	path []orders.State) orders.Order {
+	t.Helper()
 	var o orders.Order
 	err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
 		var err error
@@ -27,10 +43,6 @@ func (h *harness) scheduled(t *testing.T, k signals.Kind, sym, shares string, pr
 			Date: clock.MustHours(clock.Stocks).TradingDateOf(send), Kind: k, Quantity: q(shares), Price: price,
 			Reason: "test: made-up reason", StrategyHash: h.strategy.Hash, Run: &made, SendAt: &send},
 			orders.Proposer, h.clock.Now())
-		path := []orders.State{orders.AwaitingApproval, orders.Approved}
-		if k == signals.KindStopSell {
-			path = path[1:]
-		}
 		for _, to := range path {
 			if err != nil {
 				return err

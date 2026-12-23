@@ -45,7 +45,7 @@ func TestActivityListsOrdersAndJobRunsByDayNewestFirst(t *testing.T) {
 	// Slice by the headings: an order's history also names dates.
 	tue, mon := `<h2 class="day-head">Tue 17 Nov 2026</h2>`, `<h2 class="day-head">Mon 16 Nov 2026</h2>`
 	newest := body[strings.Index(body, tue):strings.Index(body, mon)]
-	wantIn(t, newest, "AAA · Buy", "10 shares", "Day limit $12.00", "Waiting for approval",
+	wantIn(t, newest, "AAA · Buy", "10 shares", "Day limit $12.00", ">Waiting</span>",
 		"after-close", "made-up skip reason", "Skipped", "backup", "made-up failure", "Failed")
 	// Job runs show their start time only, under their own day.
 	wantIn(t, newest, "2:00 am ET · made-up failure", "4:30 pm ET · made-up skip reason")

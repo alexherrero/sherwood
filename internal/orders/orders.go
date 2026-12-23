@@ -61,6 +61,9 @@ const (
 	Risk Actor = "risk"
 	// Operator: you, from an approval device.
 	Operator Actor = "operator"
+	// Automatic: your standing approval, for an order you had not declined
+	// when its send came (limits.Automatic).
+	Automatic Actor = "automatic"
 	// StopSwitch: the stop switch.
 	StopSwitch Actor = "stop_switch"
 	// Execution: the execution layer sending orders.
@@ -439,6 +442,40 @@ func move(ctx context.Context, tx *sql.Tx, o Order, c Change) (Order, error) {
 	if err := check(o.ID, o.Kind, o.State, c.To); err != nil {
 		return Order{}, err
 	}
+	return write(ctx, tx, o, c)
+}
+
+// ErrNotYours is Restore's refusal of an order you did not decline yourself.
+var ErrNotYours = errors.New("orders: only an order you declined can be taken back")
+
+// Restore takes back your own decline: it moves a declined order to
+// awaiting_approval, never straight to approved. It is the one way out of
+// declined, so it is not in the state machine's table: Move refuses it. An
+// order that expired, or that the stop switch declined, returns ErrNotYours
+// and nothing is written.
+func Restore(ctx context.Context, tx *sql.Tx, id int64, reason string, at time.Time) (Order, error) {
+	o, err := Get(ctx, tx, id)
+	if err != nil {
+		return Order{}, err
+	}
+	hist, err := History(ctx, tx, id)
+	if err != nil {
+		return Order{}, err
+	}
+	if n := len(hist); o.State != Declined || n == 0 || !hist[n-1].yourDecline() {
+		return Order{}, fmt.Errorf("%w: order %d", ErrNotYours, id)
+	}
+	c := Change{To: AwaitingApproval, Actor: Operator, Reason: reason, At: at}
+	if err := c.check(); err != nil {
+		return Order{}, err
+	}
+	return write(ctx, tx, o, c)
+}
+
+func (e Event) yourDecline() bool { return e.To == Declined && e.Actor == Operator }
+
+// write records a move that has been checked.
+func write(ctx context.Context, tx *sql.Tx, o Order, c Change) (Order, error) {
 	if c.At.Before(o.Updated) {
 		return Order{}, fmt.Errorf("%w: change at %s is before the order's last change at %s",
 			ErrInvalid, store.FormatTime(c.At), store.FormatTime(o.Updated))
@@ -557,8 +594,8 @@ func RecordFill(ctx context.Context, tx *sql.Tx, id int64, f NewFill) (Order, Fi
 
 // Replay walks an order's history from its creation and returns the state it
 // ends in, checking that each event starts where the last ended and that
-// every move is allowed for an order of kind k. A stored order's state
-// always equals Replay of its history.
+// every move is allowed for an order of kind k, or is Restore's. A stored
+// order's state always equals Replay of its history.
 func Replay(k signals.Kind, history []Event) (State, error) {
 	var at State
 	for i, e := range history {
@@ -569,6 +606,9 @@ func Replay(k signals.Kind, history []Event) (State, error) {
 			if e.To != Proposed {
 				return "", fmt.Errorf("%w: the first event goes to %q, not %q", ErrCorrupt, e.To, Proposed)
 			}
+		} else if e.To == AwaitingApproval && e.Actor == Operator && history[i-1].yourDecline() { //nolint:gosec // i is at least 1 here
+			at = e.To
+			continue
 		} else if err := check(e.OrderID, k, e.From, e.To); err != nil {
 			return "", err
 		}

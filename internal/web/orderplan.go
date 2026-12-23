@@ -1,0 +1,443 @@
+package web
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/execution"
+	"github.com/alexherrero/sherwood/internal/feed"
+	"github.com/alexherrero/sherwood/internal/limits"
+	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/orders"
+	"github.com/alexherrero/sherwood/internal/risk"
+	"github.com/alexherrero/sherwood/internal/signals"
+)
+
+// Orders shows what goes out next: every order still to be sent, by strategy,
+// and which of them will not go. The risk check looks at one order at a time,
+// so a day's limit can pass each of four orders and still let only three go.
+// The page therefore works through them in the order the send would, counting
+// each one that passes against the next.
+
+// ordersData is what the Orders view shows.
+type ordersData struct {
+	// Result is the outcome of the last action, if any.
+	Result *notice
+	orderPlan
+	// CanApprove is true on an approval device.
+	CanApprove bool
+	// Propose is the Propose now card, or nil when no signals are recorded.
+	Propose *proposeNow
+	// Hand lists the strategies you can place an order by hand for, on an
+	// approval device; empty elsewhere.
+	Hand []handLink
+}
+
+// orderPlan is every order still to be sent and what will become of each.
+type orderPlan struct {
+	Groups []orderGroup
+	// Going counts the orders that go out by themselves or that you
+	// approved; Asking those that need your approval first.
+	Going, Asking int
+	// Buys is what the buys counted in Going and Asking come to.
+	Buys string
+	// When is the one time they all go out, or "" when they differ and each
+	// group says its own.
+	When string
+	// Approve lists the orders Approve all sends back: those still waiting
+	// that the risk check passes now.
+	Approve []int64
+	// Held is why nothing at all goes out now, or "": the stop switch is on,
+	// or the broker is not answering.
+	Held string
+	// Automatic is true when an order you have not declined goes out by
+	// itself in this mode.
+	Automatic bool
+}
+
+// Total is every order that goes out or asks for you.
+func (p orderPlan) Total() int { return p.Going + p.Asking }
+
+// orderGroup is one strategy's orders.
+type orderGroup struct {
+	Strategy string
+	Href     string
+	Cards    []orderCard
+	// Going of Cards go out, or would once approved.
+	Going int
+	// Left counts the cards you have not declined.
+	Left int
+	When string
+}
+
+// The states a card can be in.
+const (
+	cardGoing    = "going"    // goes out by itself unless you decline it
+	cardAsking   = "asking"   // needs your approval
+	cardApproved = "approved" // you approved it; it goes out
+	cardDeclined = "declined" // you declined it, and can still take that back
+	cardRefused  = "refused"  // the risk check would not let it go
+	cardLate     = "late"     // its send time has passed
+)
+
+// orderCard is one order. Every figure is text already formatted from the
+// money types. Its row shows the stock, the action and the amount; Details
+// shows why and the figures, and one level further the rule's own working and
+// the risk check.
+type orderCard struct {
+	ID       int64
+	Symbol   string
+	Strategy string
+	Action   string
+	State    string
+	// Amount is what the order is worth at its limit, or about what a sell at
+	// the open is worth at the last close; "" with no close to value it at.
+	Amount string
+	// Why is one short sentence on why the rule wants it.
+	Why string
+	// Refused is why it will not go out, or empty.
+	Refused []string
+	Shares  string
+	// Price says how it trades, and Reason is the rule's own reason, a step
+	// to a line.
+	Price  string
+	Reason []string
+	// Deadline is when the order goes out, so when a decision has to land by.
+	Deadline string
+	// Explanation is the research feed's explanation of the order's signal,
+	// matched by its key, or nil when there is none from a fresh upload.
+	Explanation *feedItemView
+	// Checks is the risk check run again for this page, and CheckWords its
+	// outcome in a few words.
+	Checks     []checkLine
+	CheckWords string
+
+	at    time.Time
+	value money.Money
+	buy   bool
+}
+
+// Waits reports whether the order still waits for a decision of yours.
+func (c orderCard) Waits() bool { return c.State == cardGoing || c.State == cardAsking }
+
+// CanDecline reports whether Decline is offered.
+func (c orderCard) CanDecline() bool { return c.State != cardDeclined }
+
+// checkLine is one check of the risk check run for a card.
+type checkLine struct {
+	Passed bool
+	Name   string
+	Detail string
+}
+
+// loadOrders reads the orders still to be sent and runs the risk check on
+// each again, in one read transaction.
+func loadOrders(s *Server, r *http.Request) (any, error) {
+	ctx := r.Context()
+	tx, err := s.store.Reader().BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	d := ordersData{}
+	if res, ok := approvalResults[r.URL.Query().Get("result")]; ok {
+		d.Result = &res
+	} else if id := r.URL.Query().Get(noticeParam); id != "" {
+		d.Result = s.proposals.take(id)
+	}
+	now := s.clock.Now()
+	if d.Propose, err = s.proposeCard(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	if s.fromApprovalDevice(r) {
+		d.CanApprove = true
+		d.Hand = s.handLinksAll()
+	}
+	if d.orderPlan, err = s.planOrders(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+// upcoming lists the orders Orders shows: every one waiting for approval, and
+// those you approved or declined whose send time has not come.
+func (s *Server) upcoming(ctx context.Context, tx *sql.Tx, now time.Time) ([]orders.Order, error) {
+	list, err := orders.InState(ctx, tx, orders.AwaitingApproval)
+	if err != nil {
+		return nil, err
+	}
+	approved, err := orders.InState(ctx, tx, orders.Approved)
+	if err != nil {
+		return nil, err
+	}
+	for _, o := range approved {
+		if !o.Protective() && now.Before(sendTime(o)) {
+			list = append(list, o)
+		}
+	}
+	// A declined order still to be sent is for today or the next session,
+	// which for a coin is tomorrow.
+	today := clock.DateOf(now)
+	next, err := s.calendar.NextTradingDay(today)
+	if err != nil {
+		return nil, fmt.Errorf("web: %w", err)
+	}
+	dates := []time.Time{today, today.AddDate(0, 0, 1)}
+	if !next.Equal(dates[1]) {
+		dates = append(dates, next)
+	}
+	for _, d := range dates {
+		day, err := orders.ForDate(ctx, tx, d)
+		if err != nil {
+			return nil, err
+		}
+		for _, o := range day {
+			if o.State != orders.Declined || !now.Before(sendTime(o)) {
+				continue
+			}
+			hist, err := orders.History(ctx, tx, o.ID)
+			if err != nil {
+				return nil, err
+			}
+			if hist[len(hist)-1].Actor == orders.Operator {
+				list = append(list, o)
+			}
+		}
+	}
+	return list, nil
+}
+
+// planOrders works out what happens to each order still to be sent, in the
+// order the send takes them: what you approved is already counted against the
+// day's limits, then the waiting sells, then the waiting buys.
+func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (orderPlan, error) {
+	auto, err := limits.ReadAutomatic(ctx, tx)
+	if err != nil {
+		return orderPlan{}, err
+	}
+	list, err := s.upcoming(ctx, tx, now)
+	if err != nil {
+		return orderPlan{}, err
+	}
+	slices.SortStableFunc(list, func(a, b orders.Order) int {
+		if c := sendTime(a).Compare(sendTime(b)); c != 0 {
+			return c
+		}
+		if a.Side != b.Side {
+			if a.Side == signals.SideSell {
+				return -1
+			}
+			return 1
+		}
+		return int(a.ID - b.ID)
+	})
+
+	p := orderPlan{Automatic: auto.For(s.strategy, s.mode, "")}
+	taken := map[string][]risk.DayOrder{} // by session date: the waiting orders that go
+	selling := map[string]money.Quantity{}
+	byStrategy := map[string][]orderCard{}
+	for _, o := range list {
+		day := o.Date.Format(clock.DateLayout)
+		sellKey := day + " " + o.Strategy + " " + o.Symbol
+		before, sold := taken[day], selling[sellKey]
+		if o.State == orders.Approved {
+			before, sold = nil, money.Quantity{} // it goes before anything that waits
+		}
+		c, held, err := s.card(ctx, tx, o, now, before, sold, auto.For(s.strategy, s.mode, o.Strategy))
+		if err != nil {
+			return orderPlan{}, err
+		}
+		if held != "" {
+			p.Held = held
+		}
+		if c.Waits() {
+			p.Approve = append(p.Approve, o.ID)
+			taken[day] = append(taken[day], risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o),
+				Value: c.value, Open: c.buy})
+			if !c.buy {
+				selling[sellKey] = selling[sellKey].Add(o.Quantity)
+			}
+		}
+		byStrategy[o.Strategy] = append(byStrategy[o.Strategy], c)
+	}
+	p.group(s, byStrategy)
+	return p, nil
+}
+
+// group puts the cards under their strategies, in the strategy file's order,
+// and counts them.
+func (p *orderPlan) group(s *Server, byStrategy map[string][]orderCard) {
+	var names []string
+	for _, def := range s.strategy.Strategies {
+		names = append(names, def.Name)
+	}
+	var rest []string
+	for name := range byStrategy {
+		if !slices.Contains(names, name) {
+			rest = append(rest, name)
+		}
+	}
+	slices.Sort(rest)
+	var buys money.Money
+	when, same := "", true
+	for _, name := range append(names, rest...) {
+		cards := byStrategy[name]
+		if len(cards) == 0 {
+			continue
+		}
+		g := orderGroup{Strategy: name, Href: strategiesPath + "/" + url.PathEscape(name), Cards: cards}
+		for _, c := range cards {
+			if c.State != cardDeclined {
+				g.Left++
+			}
+			switch c.State {
+			case cardGoing, cardApproved:
+				p.Going++
+			case cardAsking:
+				p.Asking++
+			default:
+				continue
+			}
+			g.Going++
+			if c.buy {
+				buys = buys.Add(c.value)
+			}
+			if g.When == "" {
+				g.When = c.Deadline
+			}
+			if when == "" {
+				when = c.Deadline
+			}
+			same = same && when == c.Deadline
+		}
+		p.Groups = append(p.Groups, g)
+	}
+	if !buys.IsZero() {
+		p.Buys = cents(buys)
+	}
+	if same {
+		p.When = when
+	}
+}
+
+// goingIDs are the orders that go out, or would once approved.
+func (p orderPlan) goingIDs() map[int64]string {
+	out := map[int64]string{}
+	for _, g := range p.Groups {
+		for _, c := range g.Cards {
+			if c.State == cardGoing || c.State == cardApproved || c.State == cardAsking {
+				out[c.ID] = c.Symbol
+			}
+		}
+	}
+	return out
+}
+
+// card is one order as Orders shows it, with the risk check run again as if
+// the orders in before went first and selling shares were already being sold.
+// The second result is why nothing goes out at all, or "".
+func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, before []risk.DayOrder,
+	selling money.Quantity, automatic bool) (orderCard, string, error) {
+	at := sendTime(o)
+	snap, err := s.snapshot(ctx, tx, o, now)
+	if err != nil {
+		return orderCard{}, "", err
+	}
+	snap.DayOrders = append(snap.DayOrders, before...)
+	v := s.checker.Check(riskOrder(o), snap)
+	explained, err := feed.Explanation(ctx, tx, o.Key)
+	if err != nil {
+		return orderCard{}, "", err
+	}
+	if explained != nil && explained.Symbol != o.Symbol {
+		explained = nil
+	}
+	words, _ := actionOf(o.Kind)
+	c := orderCard{
+		ID: o.ID, Symbol: o.Symbol, Strategy: o.Strategy, Action: words,
+		Why:         plainWhy(o.Kind, o.Reason),
+		Shares:      o.Quantity.String(),
+		Reason:      reasonParts(o.Reason),
+		Deadline:    sendWords(at),
+		Explanation: freshItem(explained, now),
+		at:          at,
+		buy:         o.Side == signals.SideBuy,
+	}
+	switch {
+	case o.Price != nil:
+		c.value = o.Price.Mul(o.Quantity)
+		c.Amount = cents(c.value)
+		limit := dollars(o.Price.Money())
+		switch o.Type {
+		case orders.DayLimitBuy:
+			c.Price = "At most " + limit + " a share"
+		case orders.LimitSell:
+			c.Price = "At least " + limit + " a share"
+		default:
+			c.Price = "Stop at " + limit
+		}
+	default:
+		c.Price = "Whatever it opens at"
+		if last, ok := snap.LastCloses[o.Symbol]; ok {
+			c.value = last.Mul(o.Quantity)
+			c.Amount = "about " + cents(c.value)
+			c.Price += "; it last closed at " + dollars(last.Money())
+		}
+	}
+	held, refusals := "", 0
+	for _, r := range v.Results {
+		c.Checks = append(c.Checks, checkLine{Passed: r.Passed, Name: r.Check, Detail: r.Detail})
+		if r.Passed {
+			continue
+		}
+		refusals++
+		if r.Check == risk.CheckSwitch {
+			held = r.Detail // the page says it once, not on every order
+			continue
+		}
+		c.Refused = append(c.Refused, r.Detail)
+	}
+	switch {
+	case v.Passed():
+		c.CheckWords = fmt.Sprintf("Passes all %d risk checks", len(c.Checks))
+	case len(c.Checks) == 0:
+		c.CheckWords = "The risk check ran no checks"
+		c.Refused = []string{c.CheckWords + "."}
+	default:
+		c.CheckWords = fmt.Sprintf("Refused by %d of %d risk checks", refusals, len(c.Checks))
+	}
+	if o.State == orders.AwaitingApproval && len(c.Refused) == 0 {
+		why, err := execution.Oversold(ctx, tx, o, selling)
+		if err != nil {
+			return orderCard{}, "", err
+		}
+		if why != "" {
+			c.Refused = []string{why}
+		}
+	}
+	switch {
+	case o.State == orders.Declined:
+		c.State, c.Refused = cardDeclined, nil
+	case !now.Before(at):
+		c.State, c.Refused = cardLate, nil
+	case len(c.Refused) > 0:
+		c.State = cardRefused
+	case o.State == orders.Approved:
+		c.State = cardApproved
+	case automatic:
+		c.State = cardGoing
+	default:
+		c.State = cardAsking
+	}
+	if o.State == orders.Declined {
+		held = ""
+	}
+	return c, held, nil
+}

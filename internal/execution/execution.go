@@ -158,6 +158,11 @@ type Result struct {
 	Blocked []orders.Order
 	// Held are approved buys and sells the stop switch kept back.
 	Held []orders.Order
+	// Automatic counts the orders your standing approval approved: no one
+	// had declined them when their send came.
+	Automatic int
+	// Waiting are orders still waiting for approval that the send left alone.
+	Waiting []orders.Order
 	// Called are resting stops called off, and approved stops set aside
 	// because another order became the holding's one stop.
 	Called []orders.Order
@@ -223,7 +228,8 @@ type run struct {
 	held map[string]money.Quantity
 	// owned is each book's shares, less the session's sells sent so far.
 	owned map[book]money.Quantity
-	// sells, stops and buys are the session's approved orders.
+	// sells, stops and buys are the session's approved orders, with those
+	// still waiting for approval after the approved ones (see claim).
 	sells, stops, buys []orders.Order
 	// resting are each book's stops resting at the broker.
 	resting map[book][]orders.Order
@@ -354,6 +360,7 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 		return nil, fmt.Errorf("execution: %w", err)
 	}
 	var dayOrders []risk.DayOrder
+	var waitingSells, waitingBuys []orders.Order
 	for _, o := range append(day, stopped...) {
 		if o.State == orders.Approved && scope.takes(o) {
 			switch o.Type {
@@ -366,6 +373,14 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 			}
 			continue
 		}
+		if o.State == orders.AwaitingApproval && scope.takes(o) {
+			if o.Side == signals.SideSell {
+				waitingSells = append(waitingSells, o)
+			} else {
+				waitingBuys = append(waitingBuys, o)
+			}
+			continue
+		}
 		counts, err := r.counts(ctx, q, o)
 		if err != nil {
 			return nil, err
@@ -374,6 +389,9 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 			dayOrders = append(dayOrders, r.dayOrder(o))
 		}
 	}
+	// What you approved goes before what goes without a tap, so an automatic
+	// buy never takes your own buy's place in the day's limits.
+	r.sells, r.buys = append(r.sells, waitingSells...), append(r.buys, waitingBuys...)
 	open, err := orders.InState(ctx, q, orders.Accepted, orders.PartiallyFilled)
 	if err != nil {
 		return nil, fmt.Errorf("execution: %w", err)
@@ -546,7 +564,14 @@ func (r *run) work(ctx context.Context) error {
 		// A protective sell goes even while the switch is on: it only
 		// ever closes a holding.
 		if on && !o.Protective() {
-			r.res.Held = append(r.res.Held, o)
+			r.hold(o)
+			continue
+		}
+		o, ok, err := r.claim(ctx, o)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			continue
 		}
 		if err := r.sell(ctx, o); err != nil {
@@ -565,7 +590,14 @@ func (r *run) work(ctx context.Context) error {
 			return err
 		}
 		if on {
-			r.res.Held = append(r.res.Held, o)
+			r.hold(o)
+			continue
+		}
+		o, ok, err := r.claim(ctx, o)
+		if err != nil {
+			return err
+		}
+		if !ok {
 			continue
 		}
 		if err := r.buy(ctx, o); err != nil {

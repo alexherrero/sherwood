@@ -29,7 +29,6 @@ func TestSettingsListsEachStrategyAndItsPageItsLimits(t *testing.T) {
 		`<input type="hidden" name="strategy" value="example-pullback">`,
 		"Most holdings", `<span class="row-value">5</span>`,
 		`<span class="row-value">$50.00</span>`,
-		`<span class="row-meta">From the top-level limits</span>`,
 		"Pauses after a fall from its peak of", `<span class="row-value">10% (0.10)</span>`)
 	wantNotIn(t, body, "Resume example-")
 	wantIn(t, f.page("/strategies/example-trend"), `<span class="row-value">10</span>`, `<span class="row-value">$100.00</span>`,
@@ -122,12 +121,12 @@ func TestOneStrategysLimitIsTightenedFromItsPage(t *testing.T) {
 	if setting != "strategies.example-pullback.max_order_value 50.00 40.00" {
 		t.Errorf("recorded %q", setting)
 	}
-	wantIn(t, f.page("/strategies/example-pullback?strategy=tightened"), "The strategy&#39;s limit is tightened.",
-		`<span class="row-value">$40.00</span>`, "Tightened from the app ")
+	wantIn(t, f.page("/strategies/example-pullback?strategy=tightened"), "The strategy&#39;s limit is stricter now.",
+		`<span class="row-value">$40.00</span>`, "Made stricter ")
 	body := f.page("/settings")
 	wantIn(t, body, "example-pullback: largest order: $50.00 to $40.00")
 	// The top-level limit, and so example-trend's, is unchanged.
-	wantIn(t, body, "In force: $100.00")
+	wantIn(t, body, `<span class="row-value">$100.00</span>`)
 
 	// The approval's re-check reads the tightened limit at once, for that
 	// strategy alone.
@@ -180,7 +179,7 @@ func TestSettingsShowsEachStrategysCapital(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := f.page("/settings")
-	wantIn(t, body, "Capital $1,000.00; given $900.00 so far, and sherwood fund-books on the NAS moves the difference.",
-		"Capital $500.00. The unassigned book has $700.00 of cash, short of it",
+	wantIn(t, body, "Capital $1,000.00; given $900.00 so far",
+		"Capital $500.00", "Unassigned cash is $700.00, less than the capital a waiting strategy needs",
 		`<span class="badge badge--blocked">Waiting for its capital</span>`)
 }

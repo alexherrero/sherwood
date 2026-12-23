@@ -169,7 +169,7 @@ func TestHomeBannerSaysTheModeInWords(t *testing.T) {
 	wantIn(t, live,
 		`<section class="mode-banner mode-banner--live" aria-label="Trading mode">`,
 		`<span class="mode-tag">Live</span>`,
-		"Live trading: orders you approve are placed with the broker and use real money.")
+		"Live trading: orders are placed with the broker and use real money.")
 	wantNotIn(t, live, "mode-banner--paper", "Live trading is off")
 
 	// Live mode without the live adapter says why nothing is sent.
@@ -177,7 +177,7 @@ func TestHomeBannerSaysTheModeInWords(t *testing.T) {
 	wantIn(t, off, `<span class="mode-tag">Live</span>`,
 		"Live trading is off: nothing is sent to the broker until all four of the live-mode conditions hold.",
 		"Live mode has not been confirmed in the app for this strategy file.", "There is no paper record yet.")
-	wantNotIn(t, off, "orders you approve are placed with the broker")
+	wantNotIn(t, off, "orders are placed with the broker and use real money")
 }
 
 func TestHomeWithNothingRecorded(t *testing.T) {
@@ -266,7 +266,7 @@ func TestPortfolioValuesHoldingsFromStoredCloses(t *testing.T) {
 	// same figures are asserted there, and Portfolio keeps one row each.
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		"Holdings · 3 of 500 max",
+		"Holdings · 3</h2>",
 		"Holdings as of Mon 16 Nov 2026, 9:00 am ET, imported from the broker.",
 		// Totals: exact sums, rounded to the cent only for display.
 		"invested $1,234,231.18",
@@ -350,7 +350,7 @@ func TestPortfolioWithoutACashReading(t *testing.T) {
 	f.recordPrices("2026-11-13", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "11.00"})
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		"Holdings · 1 of 500 max",
+		"Holdings · 1</h2>",
 		"worked out from sherwood&#39;s own fills",
 		"No cash reading has been recorded yet.",
 		`<p class="summary-total">$11.00<span class="row-meta">Value at the latest close</span></p>`)
@@ -361,7 +361,7 @@ func TestPortfolioWithAnEmptyRecordedSet(t *testing.T) {
 	f := newFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "-5.25")
 	body := f.page("/portfolio")
-	wantIn(t, body, "No stocks held.", "Holdings · 0 of 500 max", "Cash −$5.25")
+	wantIn(t, body, "No stocks held.", "Holdings · 0</h2>", "Cash −$5.25")
 	wantNotIn(t, body, "Holdings not imported yet.")
 }
 

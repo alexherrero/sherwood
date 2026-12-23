@@ -24,7 +24,7 @@ const confirmLivePath = "/settings/live"
 // anything.
 var liveResults = map[string]pushResult{
 	"confirmed": {Class: "notice--warning", Title: "Live mode is confirmed.",
-		Body: "Restart sherwood on the NAS to start live trading. From then on, orders you approve are placed with the broker and use real money. A new strategy file, or a change of mode, needs a new confirmation."},
+		Body: "Restart sherwood on the NAS to start live trading. From then on, orders are placed with the broker and use real money. Each waits for your approval until you turn on automatic orders. A new strategy file, or a change of mode, needs a new confirmation."},
 	"already": {Class: "notice--info", Title: "Nothing was changed.", Body: "Live mode is already confirmed."},
 	"paper": {Class: "notice--warning", Title: "Live mode was not confirmed.",
 		Body: "The settings file names paper mode. Set mode: live in the settings file on the NAS and restart first."},
@@ -53,6 +53,8 @@ type liveView struct {
 	PaperWeeks int
 	MinWeeks   int
 	PaperMet   bool
+	// Met counts how many of the four conditions hold.
+	Met int
 	// PaperMoney is true while a paper deposit is newer than every reading
 	// from the broker.
 	PaperMoney bool
@@ -76,6 +78,11 @@ func (s *Server) loadLive(ctx context.Context, q limits.Querier) (liveView, erro
 		PaperMet:   g.PaperMet,
 		PaperMoney: g.PaperMoney,
 		CanConfirm: g.Live && !g.Confirmed && g.PaperMet && !g.PaperMoney,
+	}
+	for _, ok := range []bool{g.Live, g.Confirmed, g.PaperMet, !g.PaperMoney} {
+		if ok {
+			v.Met++
+		}
 	}
 	if v.Live && !v.On {
 		v.Restart = g.Open()

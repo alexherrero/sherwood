@@ -195,7 +195,7 @@ func newHarnessFor(t *testing.T, strategy *config.Strategy,
 
 	h.p, err = New(Config{Store: s, Clock: h.clock, Calendar: clock.NYSE(), Strategy: h.strategy,
 		Checker: risk.Standard{}, Switch: h.halts, Notifier: h.alerts,
-		BrokerHealthy: func(context.Context) bool { return true }, Logger: log})
+		BrokerHealthy: func(context.Context) bool { return true }, Mode: config.ModePaper, Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -308,8 +308,8 @@ func TestRunningTwiceMakesOneOrderPerKey(t *testing.T) {
 	if n := h.count(t, "order_history"); n != hist {
 		t.Errorf("%d history rows after the second run, want %d", n, hist)
 	}
-	if got := h.alerts.Sent(); !reflect.DeepEqual(got, []notify.Alert{notify.BuysWaiting(1)}) {
-		t.Errorf("alerts %v, want one buys-waiting alert for 1", got)
+	if got := h.alerts.Sent(); !reflect.DeepEqual(got, []notify.Alert{notify.OrdersGoing(2)}) {
+		t.Errorf("alerts %v, want one alert for the buy and the sell going out", got)
 	}
 }
 
@@ -332,6 +332,9 @@ func TestABuyFromTheStrategysOwnListWaitsForApproval(t *testing.T) {
 
 func TestTheNotificationCarriesOnlyTheCount(t *testing.T) {
 	h := newHarness(t)
+	if _, err := limits.SetAutomatic(context.Background(), h.store, config.ModePaper, false, h.clock.Now()); err != nil {
+		t.Fatal(err)
+	}
 	h.propose(t, h.day)
 	sent := h.alerts.Sent()
 	if len(sent) != 1 {
@@ -358,7 +361,7 @@ func TestAFailedNotificationDoesNotFailTheProposal(t *testing.T) {
 	if n := len(h.orders(t)); n != 3 {
 		t.Errorf("%d orders, want 3", n)
 	}
-	if !strings.Contains(h.logs.String(), "waiting buys not notified") {
+	if !strings.Contains(h.logs.String(), "orders going out not notified") {
 		t.Errorf("log:\n%s", h.logs.String())
 	}
 }
@@ -380,8 +383,9 @@ func TestACatchUpDateProposesNoBuy(t *testing.T) {
 		if len(res.Skipped) != 1 || !strings.Contains(res.Skipped[0], "AAA buy: this run is catching up") {
 			t.Errorf("skipped %q", res.Skipped)
 		}
-		if len(h.alerts.Sent()) != 0 {
-			t.Errorf("alerts %v, want none", h.alerts.Sent())
+		// The sell goes out unless declined, so it is said.
+		if got := h.alerts.Sent(); !reflect.DeepEqual(got, []notify.Alert{notify.OrdersGoing(1)}) {
+			t.Errorf("alerts %v, want one for the sell", got)
 		}
 	})
 	t.Run("session already open", func(t *testing.T) {
@@ -474,7 +478,7 @@ func TestExpiryDeclinesUnapprovedOrders(t *testing.T) {
 	}
 	last := hist[len(hist)-1]
 	if last.From != orders.AwaitingApproval || last.Actor != orders.Expiry ||
-		last.Reason != "It was not approved by the end of its trading day, "+sessionDate+"." {
+		last.Reason != "It was still waiting at the end of its trading day, "+sessionDate+"." {
 		t.Errorf("expiry %+v", last)
 	}
 	if n, err := h.p.Expire(ctx, date(t, sessionDate)); err != nil || n != 0 {

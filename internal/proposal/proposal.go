@@ -47,7 +47,11 @@ type Config struct {
 	// BrokerHealthy says whether the broker adapter is answering, for the
 	// risk check's preview. The check is run again just before sending.
 	BrokerHealthy func(context.Context) bool
-	Logger        *slog.Logger
+	// Mode is the trading mode, paper or live. It picks which standing
+	// approval applies, so the order and the alert say whether it goes out
+	// unless declined or waits (limits.Automatic).
+	Mode   config.Mode
+	Logger *slog.Logger
 }
 
 // Proposer makes orders from signals and expires the ones left unapproved.
@@ -82,6 +86,8 @@ func New(cfg Config) (*Proposer, error) {
 		return nil, errors.New("proposal: no notifier; pass notify.Nowhere when notifications are off")
 	case cfg.BrokerHealthy == nil:
 		return nil, errors.New("proposal: no broker health")
+	case cfg.Mode != config.ModePaper && cfg.Mode != config.ModeLive:
+		return nil, fmt.Errorf("proposal: the trading mode is %q, not paper or live", cfg.Mode)
 	case cfg.Logger == nil:
 		return nil, errors.New("proposal: no logger")
 	}
@@ -123,6 +129,9 @@ type Result struct {
 	// Waiting counts the new orders waiting for approval, and BuysWaiting
 	// the buys and adds among them.
 	Waiting, BuysWaiting int
+	// Automatic counts those of Waiting that go out at their send unless you
+	// decline them.
+	Automatic int
 	// Protective counts the new protective sells, approved at once.
 	Protective int
 	// Blocked counts the new orders the risk check refused.
@@ -198,9 +207,14 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 	slices.SortStableFunc(plans, func(a, b plan) int { return cmp.Compare(rank(a.order.Kind), rank(b.order.Kind)) })
 
 	var made []orders.Order
+	autoBuys := 0
 	err := orders.Update(ctx, p.cfg.Store, func(tx *sql.Tx) error {
-		made = made[:0]
-		res.Waiting, res.BuysWaiting, res.Protective, res.Blocked, res.Existing = 0, 0, 0, 0, 0
+		made, autoBuys = made[:0], 0
+		res.Waiting, res.BuysWaiting, res.Automatic, res.Protective, res.Blocked, res.Existing = 0, 0, 0, 0, 0, 0
+		auto, err := limits.ReadAutomatic(ctx, tx)
+		if err != nil {
+			return err
+		}
 		sw, err := halt.Active(ctx, tx)
 		if err != nil {
 			return err
@@ -255,6 +269,13 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 				if o.Side == signals.SideBuy {
 					res.BuysWaiting++
 				}
+				if auto.For(p.cfg.Strategy, p.cfg.Mode, o.Strategy) {
+					ch.Reason = "The risk check passed. It goes out at its send unless you decline it."
+					res.Automatic++
+					if o.Side == signals.SideBuy {
+						autoBuys++
+					}
+				}
 			}
 			if o, err = orders.Move(ctx, tx, o.ID, ch); err != nil {
 				return err
@@ -280,12 +301,18 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 		log.Info("order proposed", attrs...)
 	}
 	log.Info("orders proposed", "reason", fmt.Sprintf(
-		"%d waiting for approval (%d buys), %d protective sells approved, %d blocked, %d already proposed, %d signals made no order",
-		res.Waiting, res.BuysWaiting, res.Protective, res.Blocked, res.Existing, len(res.Skipped)))
+		"%d waiting for approval (%d buys), %d of them going out unless declined, %d protective sells approved, %d blocked, %d already proposed, %d signals made no order",
+		res.Waiting, res.BuysWaiting, res.Automatic, res.Protective, res.Blocked, res.Existing, len(res.Skipped)))
 
-	if res.BuysWaiting > 0 {
-		if err := p.cfg.Notifier.Notify(ctx, notify.BuysWaiting(res.BuysWaiting)); err != nil {
+	if n := res.BuysWaiting - autoBuys; n > 0 {
+		if err := p.cfg.Notifier.Notify(ctx, notify.BuysWaiting(n)); err != nil {
 			log.Warn("waiting buys not notified", "reason", err.Error())
+		}
+	}
+	// A sell that goes without a tap is said too, not only a buy.
+	if res.Automatic > 0 {
+		if err := p.cfg.Notifier.Notify(ctx, notify.OrdersGoing(res.Automatic)); err != nil {
+			log.Warn("orders going out not notified", "reason", err.Error())
 		}
 	}
 	return res, nil

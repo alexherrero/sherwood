@@ -175,7 +175,7 @@ func newACWith(t *testing.T, now time.Time, catchUpDays int, strategy *config.St
 		t.Fatal(err)
 	}
 	h.strategy = strategy
-	a := &afterClose{store: s, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy,
+	a := &afterClose{store: s, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy, mode: config.ModePaper,
 		halts: h.halts, alerts: h.alerts, paper: h.paper, exec: ex, primary: h.primary, check: h.check}
 	if err := a.register(h.sched); err != nil {
 		t.Fatal(err)
@@ -552,8 +552,8 @@ func TestAfterCloseProposesOrdersAndExpiresThemNextClose(t *testing.T) {
 	if got, want := h.orderText(t), []string{"2026-11-25 AAA buy awaiting_approval"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("orders %q, want %q", got, want)
 	}
-	if got := h.alerts.Sent(); !reflect.DeepEqual(got, []notify.Alert{notify.BuysWaiting(1)}) {
-		t.Errorf("alerts %v, want one buys-waiting alert for 1", got)
+	if got := h.alerts.Sent(); !reflect.DeepEqual(got, []notify.Alert{notify.OrdersGoing(1)}) {
+		t.Errorf("alerts %v, want one alert for the order going out", got)
 	}
 
 	// Nobody approves it, so the 25th's close expires it.
@@ -601,7 +601,7 @@ func TestAfterCloseIsOffWithoutBothKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := config.PriceKeys{TiingoToken: secret.New("made-up-token")}
-	if err := registerAfterClose(env{clock: clk}, sched, keys, acStrategy(t), s, nil, notify.Nowhere, trading{}, log); err != nil {
+	if err := registerAfterClose(env{clock: clk}, sched, keys, acStrategy(t), config.ModePaper, s, nil, notify.Nowhere, trading{}, log); err != nil {
 		t.Fatal(err)
 	}
 	if err := sched.RunDue(ctx); err != nil {

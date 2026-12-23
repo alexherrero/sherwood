@@ -65,7 +65,7 @@ func TestTheFeedViewWithNoUploadShowsTheQuietNote(t *testing.T) {
 	wantIn(t, body, `<a href="/portfolio?show=ideas" aria-current="true">AI Ideas</a>`,
 		`<section class="notice" aria-label="Research feed">`,
 		"No research feed has arrived yet.",
-		"Trading does not use the feed, so nothing else changes.")
+		"Trading does not use it.")
 	wantNotIn(t, body, "Not built yet.", "notice--warning", "notice--halt", `class="sources"`)
 	if sent := f.alerts.Sent(); len(sent) != 0 {
 		t.Errorf("a missing feed sent alerts: %v", sent)
@@ -277,7 +277,7 @@ func TestAStaleFeedShowsTheQuietNoteAndChangesNothing(t *testing.T) {
 	wantIn(t, feedPage,
 		`<section class="notice" aria-label="Research feed">`, staleNote,
 		"The latest one arrived Sat 14 Nov 2026, 9:59 pm ET, more than 36 hours ago.",
-		"Trading does not use the feed, so nothing else changes.",
+		"Trading does not use the feed.",
 		// The stale candidates are still listed under the note.
 		"CANDB")
 	wantNotIn(t, feedPage, "notice--warning", "notice--halt")

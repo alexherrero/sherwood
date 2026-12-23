@@ -44,7 +44,7 @@ type fillView struct {
 // states words each order state and picks its badge.
 var states = map[orders.State]struct{ words, badge string }{
 	orders.Proposed:         {"Proposed", "badge--hold"},
-	orders.AwaitingApproval: {"Waiting for approval", "badge--waiting"},
+	orders.AwaitingApproval: {"Waiting", "badge--waiting"},
 	orders.Approved:         {"Approved", "badge--passed"},
 	orders.Declined:         {"Declined", "badge--hold"},
 	orders.Blocked:          {"Blocked", "badge--blocked"},
@@ -70,6 +70,7 @@ var actors = map[orders.Actor]string{
 	orders.Proposer:       "the proposal",
 	orders.Risk:           "the risk check",
 	orders.Operator:       "you",
+	orders.Automatic:      "automatic orders",
 	orders.StopSwitch:     "the stop switch",
 	orders.Execution:      "the send",
 	orders.Broker:         "the broker",

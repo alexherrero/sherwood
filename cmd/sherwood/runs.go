@@ -47,8 +47,10 @@ import (
 //  4. The orders sent at the strategy's previous run are settled: in paper
 //     mode they fill against this run's prices or expire; in live mode what
 //     is still open is called off at the broker.
-//  5. Orders whose send run has passed unsent or unapproved expire, and the
-//     approved orders due now are sent, each through the risk check.
+//  5. Approved orders whose send run has passed unsent expire. The orders due
+//     now are sent, each through the risk check: the approved ones and, while
+//     automatic orders are on, those you have not declined. What still waits
+//     for approval after that expires.
 //  6. The rules run on the daily bars with this run's checked price as the
 //     latest point, and the signals become orders sent at the strategy's
 //     next run.
@@ -320,10 +322,10 @@ func (sr *strategyRuns) evaluate(ctx context.Context, r scheduler.Run, in *runIn
 		Prices: rp, Bars: bars, Holdings: in.holdings, Extras: extras})
 }
 
-// callOffStoppedSells calls off, before anything is sent, each approved sell
-// of a coin whose stop rule fires at this same run. The protective sell the
+// callOffStoppedSells calls off, before anything is sent, each sell of a coin
+// approved or still waiting whose stop rule fires at this same run. The protective sell the
 // run then makes covers the whole holding, so sending both would sell the
-// same coins twice. The approved sell gives way because its limit was set at
+// same coins twice. The ordinary sell gives way because its limit was set at
 // an earlier run's higher price and may not fill.
 func (sr *strategyRuns) callOffStoppedSells(ctx context.Context, r scheduler.Run, in *runInputs, log *slog.Logger) error {
 	due, err := orders.SentAt(ctx, sr.store.Reader(), in.Strategy, r.Scheduled)
@@ -331,7 +333,7 @@ func (sr *strategyRuns) callOffStoppedSells(ctx context.Context, r scheduler.Run
 		return err
 	}
 	if !slices.ContainsFunc(due, func(o orders.Order) bool {
-		return o.State == orders.Approved && o.Side == signals.SideSell && !o.Protective() && coins.IsSymbol(o.Symbol)
+		return (o.State == orders.Approved || o.State == orders.AwaitingApproval) && o.Side == signals.SideSell && !o.Protective() && coins.IsSymbol(o.Symbol)
 	}) {
 		return nil
 	}
@@ -409,9 +411,6 @@ func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) e
 	if err != nil {
 		return err
 	}
-	if _, err := prop.ExpireRun(ctx, name, at); err != nil {
-		return err
-	}
 	if _, err := execution.ExpireUnsentRun(ctx, sr.store, sr.halts, sr.clock, log, name, at); err != nil {
 		return err
 	}
@@ -421,12 +420,16 @@ func (sr *strategyRuns) run(ctx context.Context, r scheduler.Run, name string) e
 		}
 		res, err := sr.exec.SendRun(ctx, name, at, agreed)
 		if res != nil {
-			log.Info("orders sent", "reason", fmt.Sprintf("%d sent, %d blocked by the risk check, %d held by the stop switch, %d stops called off",
-				len(res.Sent), len(res.Blocked), len(res.Held), len(res.Called)))
+			log.Info("orders sent", "reason", sentWords(res))
 		}
 		if err != nil {
 			return err
 		}
+	}
+	// After the send, which takes the orders due now that you have not
+	// declined.
+	if _, err := prop.ExpireRun(ctx, name, at); err != nil {
+		return err
 	}
 
 	// The rules see the holdings after this run's fills.

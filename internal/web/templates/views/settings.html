@@ -9,6 +9,95 @@
 <p>{{.Body}}</p>
 </section>
 {{- end}}
+<div class="columns columns--even">
+<div class="col-main">
+<section class="card" aria-labelledby="automatic">
+<div class="card-head">
+<h2 class="card-title" id="automatic">Automatic orders</h2>
+<span class="badge {{if .Automatic}}badge--passed{{end}}">{{if .Automatic}}On{{else}}Off{{end}}</span>
+</div>
+<form class="card-body stack" method="post" action="/approvals/automatic">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="automatic" value="{{if .Automatic}}off{{else}}on{{end}}">
+<p>{{if .Automatic}}Orders go out at their time unless you decline them.{{else}}Every order waits for your approval, and expires without it.{{end}}</p>
+{{if and .Live (not .Automatic)}}<p><strong>Turning this on lets sherwood buy and sell with real money without asking you.</strong></p>{{end}}
+<button type="submit" class="button button--secondary button--full">{{if .Automatic}}Turn off{{else}}Turn on{{end}}</button>
+</form>
+<details class="info">
+{{template "info" "automatic orders"}}
+<p>Buys and ordinary sells both count. Each passes the risk check just before it goes, and none goes out while the stop switch is on, the broker is not answering, or the send is more than 15 minutes late.</p>
+<p>Paper and live trading have separate settings. Live starts off, and turns off again when the mode changes. Only an approval device can change this.</p>
+</details>
+</section>
+<section class="card" aria-labelledby="mode">
+<div class="card-head">
+<h2 class="card-title" id="mode">Mode</h2>
+<span class="badge {{if .Live}}badge--blocked{{else}}badge--passed{{end}}">{{if .Live}}Live{{else}}Paper{{end}}</span>
+</div>
+<div class="card-body stack" id="live">
+{{if .Gate.On -}}
+<p>Live trading is on: orders are placed with the broker and use real money.</p>
+{{- else if .Gate.Restart -}}
+<p>All four conditions hold. Restart sherwood on the NAS to start live trading; until then nothing is sent to the broker.</p>
+{{- else if .Live -}}
+<p>Live trading is off, so nothing is sent to the broker.{{range .Gate.Reasons}} {{.}}{{end}}</p>
+{{- else -}}
+<p>Paper trading: no real money moves.</p>
+{{- end}}
+</div>
+{{if .Gate.CanConfirm -}}
+<form class="card-body stack" method="post" action="/settings/live">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<p>Confirming means that after sherwood next restarts, orders are placed with your broker account and use real money, inside the limits here. Start with a small amount.</p>
+<button type="submit" class="button button--primary button--full">Confirm live mode</button>
+<p class="field-hint">Only an approval device can confirm live mode.</p>
+</form>
+{{- end}}
+<details class="fold"{{if .Live}} open{{end}}>
+<summary>Ready for live: {{.Gate.Met}} of 4{{template "chevron"}}</summary>
+<ul class="rows">
+<li class="row"><span class="row-label">The settings file names live mode</span><span class="row-value">{{if .Live}}Yes{{else}}No: paper mode{{end}}</span></li>
+<li class="row"><span class="row-label">Confirmed in the app</span><span class="row-value">{{if .Gate.Confirmed}}Yes, {{.Gate.Confirmed}}{{else}}No{{end}}</span></li>
+<li class="row"><span class="row-label">Paper record long enough<span class="row-meta">{{.Gate.PaperWeeks}} of at least {{.Gate.MinWeeks}} weeks</span></span><span class="row-value">{{if .Gate.PaperMet}}Yes{{else}}No{{end}}</span></li>
+<li class="row"><span class="row-label">No paper money</span><span class="row-value">{{if .Gate.PaperMoney}}No: paper deposit{{else}}Yes{{end}}</span></li>
+</ul>
+</details>
+<details class="info">
+{{template "info" "live mode"}}
+<p>Sherwood places real orders only when all four hold as it starts. The mode is set in the settings file on the NAS. A new strategy file, or a change of mode, needs a new confirmation, and a paper deposit keeps live mode off until you import from the broker.</p>
+<p>To stop orders at once, use the stop switch on Home. To go back to paper trading, set mode: paper in the settings file and restart.</p>
+</details>
+</section>
+<section class="card" aria-labelledby="paper-record">
+<div class="card-head">
+<h2 class="card-title" id="paper-record">Paper record</h2>
+</div>
+{{with .Paper -}}
+{{if .Started -}}
+<ul class="rows">
+<li class="row"><span class="row-label">Began</span><span class="row-value">{{.Since}}: {{.Start}}</span></li>
+<li class="row"><span class="row-label">Now</span><span class="row-value">{{if .Now}}{{.Now}}{{else}}Not valued: a holding has no checked close yet{{end}}</span></li>
+{{if .Now}}<li class="row"><span class="row-label">Return</span><span class="row-value delta {{.Return.Class}}">{{.Return.Text}}</span></li>{{end}}
+<li class="row"><span class="row-label">Weeks so far<span class="row-meta">Live mode needs at least {{$.Data.Gate.MinWeeks}}</span></span><span class="row-value">{{$.Data.Gate.PaperWeeks}}</span></li>
+</ul>
+<details class="fold">
+<summary>Order counts{{template "chevron"}}</summary>
+<ul class="rows">
+<li class="row"><span class="row-label">Orders filled<span class="row-meta">{{.Fills}} fills in all</span></span><span class="row-value">{{.Filled}}</span></li>
+<li class="row"><span class="row-label">Orders approved or open</span><span class="row-value">{{.Open}}</span></li>
+<li class="row"><span class="row-label">Orders not decided yet</span><span class="row-value">{{.Waiting}}</span></li>
+<li class="row"><span class="row-label">Orders that did not trade<span class="row-meta">Declined, blocked, cancelled, rejected or expired</span></span><span class="row-value">{{.NoTrade}}</span></li>
+</ul>
+<p><a href="/activity?show=orders">See them in Activity<span aria-hidden="true"> ›</span></a></p>
+</details>
+{{- else -}}
+<div class="empty-state">
+<p class="empty-title">No paper record yet.</p>
+<p class="empty-body">The record begins once your holdings and cash are imported.</p>
+</div>
+{{- end}}
+{{- end}}
+</section>
 <section class="card" aria-labelledby="notifications">
 <div class="card-head">
 <h2 class="card-title" id="notifications">Notifications</h2>
@@ -16,7 +105,6 @@
 </div>
 {{if .Push -}}
 <div class="card-body stack">
-<p>Sherwood tells your phone when buys are waiting and when trading halts. Each notification is a few words only, never amounts, stocks or reasons; tap it to open the app.</p>
 <p>{{if eq .Push.Devices 0}}No device has notifications on yet.{{else if eq .Push.Devices 1}}1 device has notifications on.{{else}}{{.Push.Devices}} devices have notifications on.{{end}}</p>
 <form method="post" action="/notifications/subscribe" id="push-subscribe" data-key="{{.Push.PublicKey}}">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
@@ -25,45 +113,60 @@
 <input type="hidden" name="auth" value="">
 <button type="submit" class="button button--primary button--full">Turn on notifications on this device</button>
 </form>
-<p class="field-hint" id="push-status" role="status" aria-live="polite">On iPhone, add sherwood to your home screen first and open it from there; Safari can only show notifications for an installed app.</p>
+<p class="field-hint" id="push-status" role="status" aria-live="polite"></p>
 <form method="post" action="/notifications/test">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
 <button type="submit" class="button button--secondary button--full">Send a test notification</button>
 </form>
+<details class="info">
+{{template "info" "notifications"}}
+<p>Sherwood tells your phone when orders are going out or need you, and when trading halts. Each one is a few words, never amounts, stocks or reasons.</p>
+<p>On iPhone, add sherwood to your home screen first and open it from there.</p>
+</details>
 </div>
 {{- else -}}
 <div class="card-body">
-<p>Notifications are not set up. Sherwood could not read the VAPID keys in its settings file; the line it logged when it started says which one.</p>
+<p>Notifications are not set up. Sherwood could not read its notification keys in the settings file; the line it logged when it started says which one.</p>
 </div>
 {{- end}}
 </section>
-<section class="card" aria-labelledby="mode">
+</div>
+<div class="col-side">
+<section class="card" aria-labelledby="strategies">
 <div class="card-head">
-<h2 class="card-title" id="mode">Mode</h2>
-<span class="badge {{if .Live}}badge--blocked{{else}}badge--passed{{end}}">{{if .Live}}Live{{else}}Paper{{end}}</span>
+<h2 class="card-title" id="strategies">Strategies</h2>
 </div>
-<div class="card-body">
-<p>{{if .Live}}{{if .Gate.On}}Live trading: orders you approve are placed with the broker and use real money.{{else}}Live mode, but live trading is off: nothing is sent to the broker. <a href="#live">See why</a>.{{end}}{{else}}Paper trading: no real money moves. Orders are simulated against stored prices.{{end}} The mode is set in the settings file on the NAS.</p>
-</div>
+{{$waiting := "" -}}
+<ul class="rows">
+{{- range .Strategies}}
+{{- with .Waiting}}{{$waiting = .}}{{end}}
+<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}<span class="row-meta">Capital {{.Capital}}{{if .Given}}; given {{.Given}} so far{{end}}</span>{{if .Paused}}<span class="row-meta">Paused {{.PausedAt}}. {{.Paused}}</span>{{end}}</span><span class="row-value"><span class="visually-hidden">Open</span><span aria-hidden="true">›</span></span></a></li>
+{{- end}}
+</ul>
+{{with $waiting}}<p class="card-foot field-hint">{{.}}.</p>{{end}}
+<details class="info">
+{{template "info" "strategies"}}
+<p>Each strategy trades only its own money, starting with its capital. It stops for the day when it reaches its daily loss limit.</p>
+<p>It pauses when its value falls too far below its highest: its buys are refused, its stops keep working, and only you resume it, from its page. When its capital in the strategy file changes, <code>sherwood fund-books</code> on the NAS moves the difference.</p>
+</details>
 </section>
 <section class="card" aria-labelledby="limits">
 <div class="card-head">
 <h2 class="card-title" id="limits">Limits</h2>
 </div>
-<div class="card-body stack">
-<p>Every order passes the risk check against these limits just before it is sent. You can tighten any of them here, and the change applies at once. Loosening one means editing the strategy file on the NAS and restarting; a change to the file also clears the tightenings made here. The largest order, a stock's share of a book, the orders a day, a strategy's loss in one day and a sector's share of a book are each strategy's default, measured against that strategy's own book; a strategy that sets its own, or is tightened alone, shows it under Strategies, and a tightening here still reaches every strategy above its new value.</p>
-</div>
 <ul class="rows">
 {{- range .Limits}}
 <li class="row">
-<span class="row-label">{{.Words}}<span class="row-meta">In force: {{.InForce}}{{if .Tightened}}, tightened {{.Tightened}}{{end}}</span><span class="row-meta">Strategy file: {{.File}}</span></span>
+<span class="row-label">{{.Words}}{{if .Tightened}}<span class="row-meta">Made stricter {{.Tightened}}. Strategy file: {{.File}}</span>{{end}}</span><span class="row-value">{{.InForce}}</span>
 </li>
 {{- end}}
 </ul>
+<details class="fold">
+<summary>Make a limit stricter{{template "chevron"}}</summary>
 <form class="card-body stack" method="post" action="/settings/limits">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
 <div class="field">
-<label class="field-label" for="tighten-limit">Limit to tighten</label>
+<label class="field-label" for="tighten-limit">Limit</label>
 <select class="field-input" id="tighten-limit" name="limit" required>
 {{- range .Limits}}
 <option value="{{.Name}}">{{.Words}} (now {{if .Current}}{{.Current}}{{else}}not set{{end}})</option>
@@ -73,99 +176,36 @@
 <div class="field">
 <label class="field-label" for="tighten-value">New value</label>
 <input class="field-input" id="tighten-value" name="value" type="text" inputmode="decimal" autocomplete="off" maxlength="20" required>
-<p class="field-hint">Write a share like 0.10 for 10%, an amount like 500.00, or a whole number. Only a tighter value is accepted. Only an approval device can tighten a limit.</p>
+<p class="field-hint">Write a share like 0.10 for 10%, an amount like 500.00, or a whole number. Only an approval device can do this.</p>
 </div>
-<button type="submit" class="button button--primary button--full">Tighten the limit</button>
+<button type="submit" class="button button--primary button--full">Make it stricter</button>
 </form>
-<div class="card-body stack">
-<p class="field-label">Set only in the strategy file</p>
-</div>
+</details>
+<details class="fold">
+<summary>Set only in the strategy file{{template "chevron"}}</summary>
 <ul class="rows">
 {{- range .Other}}
 <li class="row"><span class="row-label">{{.Words}}</span><span class="row-value">{{.Value}}</span></li>
 {{- end}}
 </ul>
+</details>
 {{if .Changes -}}
-<div class="card-body stack">
-<p class="field-label">Recent changes</p>
-</div>
+<details class="fold">
+<summary>Recent changes{{template "chevron"}}</summary>
 <ul class="rows">
 {{- range .Changes}}
 <li class="row"><span class="row-label">{{.Setting}}{{if .From}}: {{.From}} to {{.To}}{{else}} {{.To}}{{end}}<span class="row-meta">{{.At}}, from {{.Source}}</span></span></li>
 {{- end}}
 </ul>
+</details>
 {{- end}}
+<details class="info">
+{{template "info" "limits"}}
+<p>Every order is checked against these just before it is sent. They are each strategy's default, measured against that strategy's own money; one that sets its own shows it on its page.</p>
+<p>A stricter value applies at once, to every strategy above it. To loosen a limit, edit the strategy file on the NAS and restart; that also clears the changes made here.</p>
+</details>
 </section>
-<section class="card" aria-labelledby="strategies">
-<div class="card-head">
-<h2 class="card-title" id="strategies">Strategies</h2>
 </div>
-<div class="card-body stack">
-<p>Each strategy trades its own book within its own limits, measured against that book alone: the shares and cash no strategy owns never count. A strategy starts with its capital, moved from the unassigned cash. It stops trading for a session after its shares lose its daily loss limit in one trading day. It pauses when its book falls too far below its highest value: its buys are refused, and its stops keep working. Only you resume it, from its page, where you also tighten its limits.</p>
 </div>
-<ul class="rows">
-{{- range .Strategies}}
-<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}<span class="row-meta">Capital {{.Capital}}{{if .Waiting}}. {{.Waiting}}{{else if .Given}}; given {{.Given}} so far, and sherwood fund-books on the NAS moves the difference{{end}}.</span>{{if .Paused}}<span class="row-meta">Paused {{.PausedAt}}. {{.Paused}}</span>{{end}}</span><span class="row-value">Limits<span aria-hidden="true"> ›</span></span></a></li>
-{{- end}}
-</ul>
-</section>
-<section class="card" aria-labelledby="paper-record">
-<div class="card-head">
-<h2 class="card-title" id="paper-record">Paper record</h2>
-</div>
-{{with .Paper -}}
-{{if .Started -}}
-<ul class="rows">
-<li class="row"><span class="row-label">Began<span class="row-meta">With cash and holdings at cost</span></span><span class="row-value">{{.Since}}: {{.Start}}</span></li>
-<li class="row"><span class="row-label">Now<span class="row-meta">Cash and holdings at their latest checked closes</span></span><span class="row-value">{{if .Now}}{{.Now}}{{else}}Not valued: a holding has no checked close yet{{end}}</span></li>
-{{if .Now}}<li class="row"><span class="row-label">Return</span><span class="row-value delta {{.Return.Class}}">{{.Return.Text}}</span></li>{{end}}
-<li class="row"><span class="row-label">Weeks so far<span class="row-meta">Live mode needs at least {{$.Data.Gate.MinWeeks}}. Weeks in live mode do not count.</span></span><span class="row-value">{{$.Data.Gate.PaperWeeks}}</span></li>
-<li class="row"><span class="row-label">Holdings<span class="row-meta"><a href="/portfolio">Open Holdings</a></span></span><span class="row-value">{{.Holdings}}</span></li>
-<li class="row"><span class="row-label">Orders filled<span class="row-meta">{{.Fills}} fills in all</span></span><span class="row-value">{{.Filled}}</span></li>
-<li class="row"><span class="row-label">Orders approved or open</span><span class="row-value">{{.Open}}</span></li>
-<li class="row"><span class="row-label">Orders waiting for approval</span><span class="row-value">{{.Waiting}}</span></li>
-<li class="row"><span class="row-label">Orders that did not trade<span class="row-meta">Declined, blocked, cancelled, rejected or expired. <a href="/activity?show=orders">See them in Activity</a></span></span><span class="row-value">{{.NoTrade}}</span></li>
-</ul>
-{{- else -}}
-<div class="empty-state">
-<p class="empty-title">No paper record yet.</p>
-<p class="empty-body">The record begins once your holdings and cash are imported.</p>
-</div>
-{{- end}}
-{{- end}}
-<p class="card-foot"><a href="/">Compare the strategies' records on Home<span aria-hidden="true"> ›</span></a></p>
-</section>
-<section class="card" aria-labelledby="live">
-<div class="card-head">
-<h2 class="card-title" id="live">Live mode</h2>
-<span class="badge {{if .Gate.On}}badge--blocked{{else}}badge--hold{{end}}">{{if .Gate.On}}On: real orders{{else}}Off{{end}}</span>
-</div>
-<div class="card-body stack">
-<p>Sherwood places real orders only when all four of these hold as it starts: the settings file names live mode, you have confirmed live mode here, the paper record is at least {{.Gate.MinWeeks}} weeks long, and no paper deposit is newer than your last import from the broker.</p>
-</div>
-<ul class="rows">
-<li class="row"><span class="row-label">The settings file names live mode</span><span class="row-value">{{if .Live}}Yes{{else}}No: paper mode{{end}}</span></li>
-<li class="row"><span class="row-label">Confirmed in the app<span class="row-meta">A new strategy file, or a change of mode, needs a new confirmation.</span></span><span class="row-value">{{if .Gate.Confirmed}}Yes, {{.Gate.Confirmed}}{{else}}No{{end}}</span></li>
-<li class="row"><span class="row-label">Paper record long enough<span class="row-meta">{{.Gate.PaperWeeks}} of at least {{.Gate.MinWeeks}} weeks</span></span><span class="row-value">{{if .Gate.PaperMet}}Yes{{else}}No{{end}}</span></li>
-<li class="row"><span class="row-label">No paper money<span class="row-meta">A paper deposit keeps live mode off until you import from the broker.</span></span><span class="row-value">{{if .Gate.PaperMoney}}No: paper deposit{{else}}Yes{{end}}</span></li>
-</ul>
-<div class="card-body stack">
-{{if .Gate.On -}}
-<p>Live trading is on: orders you approve are placed with the broker and use real money. To stop sending orders at once, turn on the stop switch on Today. To go back to paper trading, set mode: paper in the settings file on the NAS and restart.</p>
-{{- else if .Gate.Restart -}}
-<p>All four hold. Restart sherwood on the NAS to start live trading; until then nothing is sent to the broker.</p>
-{{- else -}}
-<p>Live trading is off, so nothing is sent to the broker.{{range .Gate.Reasons}} {{.}}{{end}}</p>
-{{- end}}
-</div>
-{{if .Gate.CanConfirm -}}
-<form class="card-body stack" method="post" action="/settings/live">
-<input type="hidden" name="csrf_token" value="{{$.Token}}">
-<p>Confirming means that after sherwood next restarts, orders you approve are placed with your broker account and use real money, inside the limits above. Start with a small amount.</p>
-<button type="submit" class="button button--primary button--full">Confirm live mode</button>
-<p class="field-hint">Only an approval device can confirm live mode. The confirmation is recorded with this device's tap.</p>
-</form>
-{{- end}}
-</section>
 {{- end}}
 {{- end}}

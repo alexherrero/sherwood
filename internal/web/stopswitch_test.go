@@ -21,7 +21,7 @@ func (f *fixture) postSwitch(path, token string, c *http.Cookie, headers map[str
 	f.t.Helper()
 	form := url.Values{TokenField: {token}}
 	for i := 0; i+1 < len(fields); i += 2 {
-		form.Set(fields[i], fields[i+1])
+		form.Add(fields[i], fields[i+1])
 	}
 	return f.do(req{method: http.MethodPost, path: path, form: form, cookie: c, headers: headers})
 }

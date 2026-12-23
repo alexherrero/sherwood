@@ -58,7 +58,7 @@ func TestTheSendJobSkipsAPassedSessionAndRunsToday(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("send runs:\n got %q\nwant %q", got, want)
 	}
-	if !strings.Contains(out.String(), "0 sent, 0 blocked by the risk check") {
+	if !strings.Contains(out.String(), "0 sent, 0 of the session's approved automatically, 0 blocked by the risk check") {
 		t.Errorf("no summary logged:\n%s", out.String())
 	}
 	got = h.strings(t, `SELECT trading_date || ' ' || outcome || ' ' || detail FROM job_runs WHERE job_name = ? ORDER BY id`, reconcileJob)

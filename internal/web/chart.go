@@ -1,7 +1,6 @@
 package web
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -49,23 +48,14 @@ type chartRef struct {
 // chartPoint is a point on the canvas.
 type chartPoint struct{ X, Y int }
 
-// chartMark is a chartRef placed on the canvas: a line across it at Y, and
-// its label ending at LabelX, just above the line or, near the top, below it.
+// chartMark is a chartRef placed on the canvas: a line across it at Y. Its
+// label goes under the chart, where no price line runs through it.
 type chartMark struct {
-	Y      int
-	X2     int
-	LabelX int
-	LabelY int
-	Label  string
-	Class  string
+	Y     int
+	X2    int
+	Label string
+	Class string
 }
-
-// markLabelGap is how far a mark's label sits from its line, in SVG units.
-const markLabelGap = 10
-
-// markLabelHeight is room for a label above its line; a line nearer the top
-// than this has its label below it.
-const markLabelHeight = 40
 
 // chartView is a drawn chart, ready for a template.
 type chartView struct {
@@ -149,27 +139,9 @@ func draw(closes []money.Price, refs []chartRef, width, height, pad int) (chartV
 		v.Trend = chartDown
 	}
 	for _, r := range refs {
-		my := y(priceCents(r.Price))
-		ly := my - markLabelGap
-		if my < markLabelHeight {
-			ly = my + markLabelHeight - markLabelGap
-		}
-		// A label that would overlap one already placed goes below its line.
-		for _, m := range v.Marks {
-			if abs(ly-m.LabelY) < markLabelHeight-markLabelGap {
-				ly = my + markLabelHeight - markLabelGap
-			}
-		}
-		v.Marks = append(v.Marks, chartMark{Y: my, X2: width, LabelX: width - pad/2, LabelY: ly, Label: r.Label, Class: r.Class})
+		v.Marks = append(v.Marks, chartMark{Y: y(priceCents(r.Price)), X2: width, Label: r.Label, Class: r.Class})
 	}
 	return v, true
-}
-
-func abs(n int) int {
-	if n < 0 {
-		return -n
-	}
-	return n
 }
 
 // priceCents is a price as a whole number of cents. A Price always has two
@@ -199,14 +171,14 @@ type linePoint struct {
 	bp   int64
 }
 
-// lineView is one line drawn: its path, its end and its name's place.
+// lineView is one line drawn: its path and its end. Its name is on the page
+// beside a sample of the line, not on the chart, where names collide.
 type lineView struct {
 	Name string
 	Path string
 	// Class picks the line's stroke, one of chartSeries.
-	Class          string
-	Last           chartPoint
-	LabelX, LabelY int
+	Class string
+	Last  chartPoint
 }
 
 // linesView is a drawn Strategies chart, ready for a template.
@@ -228,10 +200,6 @@ var chartSeries = []string{"chart-series--1", "chart-series--2", "chart-series--
 // chartTotal is the whole account's line class.
 const chartTotal = "chart-series--total"
 
-// lineLabelRoom is the room kept at the right for the names, in SVG units:
-// about sixteen characters at the names' size.
-const lineLabelRoom = 340
-
 // drawLines draws the lines against dates, the chart's x axis in order. A
 // line missing a date is drawn straight across it. It reports false when
 // there are fewer than two dates or no line.
@@ -246,7 +214,7 @@ func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
 		}
 	}
 	width, height, pad := chartWidth, chartHeight, chartPad
-	plot := int64(width - lineLabelRoom)
+	plot := int64(width - pad) // the last dot stays inside
 	h := int64(height - 2*pad)
 	y := func(v int64) int {
 		if hi == lo {
@@ -281,35 +249,8 @@ func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
 			class = chartSeries[n%len(chartSeries)]
 			n++
 		}
-		lv := lineView{Name: l.Name, Path: b.String(), Class: class, Last: chartPoint{X: x(end.date), Y: y(end.bp)}}
-		lv.LabelX = lv.Last.X + markLabelGap
-		lv.LabelY = lv.Last.Y + markLabelGap
-		v.Lines = append(v.Lines, lv)
+		v.Lines = append(v.Lines, lineView{Name: l.Name, Path: b.String(), Class: class,
+			Last: chartPoint{X: x(end.date), Y: y(end.bp)}})
 	}
-	spreadLabels(v.Lines, height)
 	return v, true
-}
-
-// spreadLabels moves the names apart so no two overlap, keeping each as
-// near its line's end as it can, and inside the canvas.
-func spreadLabels(lines []lineView, height int) {
-	gap := markLabelHeight - markLabelGap
-	order := make([]int, len(lines))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(a, b int) int { return lines[a].LabelY - lines[b].LabelY })
-	floor := gap
-	for _, i := range order {
-		lines[i].LabelY = max(lines[i].LabelY, floor)
-		floor = lines[i].LabelY + gap
-	}
-	// Names pushed past the bottom move back up together, but never past
-	// the top: with more names than fit, the lowest overlap instead.
-	ceiling := height - markLabelGap
-	for k := len(order) - 1; k >= 0; k-- {
-		i := order[k]
-		lines[i].LabelY = max(min(lines[i].LabelY, ceiling), gap)
-		ceiling = lines[i].LabelY - gap
-	}
 }

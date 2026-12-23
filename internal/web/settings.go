@@ -37,14 +37,14 @@ const (
 // ?limit= value. The value only picks fixed words; it never changes
 // anything.
 var limitResults = map[string]pushResult{
-	"tightened": {Class: "notice--info", Title: "The limit is tightened.",
-		Body: "It applies at once to every order checked from now on, and the change is recorded with this device's tap. It lasts until the strategy file changes."},
+	"tightened": {Class: "notice--info", Title: "The limit is stricter now.",
+		Body: "It applies to every order from now on, until the strategy file changes."},
 	"looser": {Class: "notice--warning", Title: "The limit was not changed.",
 		Body: "That would loosen it. A loosening is made by editing the strategy file on the NAS and restarting, never from the app."},
-	"same": {Class: "notice--info", Title: "The limit was not changed.", Body: "That is already the limit in force."},
+	"same": {Class: "notice--info", Title: "The limit was not changed.", Body: "That is already the limit."},
 	"invalid": {Class: "notice--warning", Title: "The limit was not changed.",
 		Body: "That is not a valid value for this limit. Write a share like 0.10 for 10%, an amount like 500.00, or a whole number; the limit's hint says which. A buy's limit distance cannot go below the buy limit margin."},
-	"unknown": {Class: "notice--warning", Title: "The limit was not changed.", Body: "That limit cannot be tightened from the app."},
+	"unknown": {Class: "notice--warning", Title: "The limit was not changed.", Body: "That limit cannot be changed from the app."},
 }
 
 // limitView is one tightenable limit.
@@ -192,6 +192,12 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 			if cv.From == "" {
 				cv.From, cv.To = "", "recorded as "+c.New
 			}
+		} else if c.Setting == limits.AutomaticPaper || c.Setting == limits.AutomaticLive {
+			cv.Setting = "Automatic orders on paper"
+			if c.Setting == limits.AutomaticLive {
+				cv.Setting = "Automatic orders with real money"
+			}
+			cv.From, cv.To = c.Old, c.New
 		} else if c.Setting == limits.LiveSetting {
 			cv.Setting = "Live mode"
 			cv.From, cv.To = "", "confirmed"
@@ -212,6 +218,11 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 	if d.Gate, err = s.loadLive(ctx, tx); err != nil {
 		return err
 	}
+	auto, err := limits.ReadAutomatic(ctx, tx)
+	if err != nil {
+		return err
+	}
+	d.Automatic = auto.For(s.strategy, s.mode, "")
 	d.Paper, err = loadPaperRecord(ctx, tx)
 	return err
 }

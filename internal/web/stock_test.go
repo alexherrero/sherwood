@@ -95,7 +95,7 @@ func TestStockDetailChartsEachRange(t *testing.T) {
 func TestStockDetailChartIsHiddenFromScreenReadersButDescribed(t *testing.T) {
 	body := stockFixture(t).page("/stock/AAAA")
 	wantIn(t, body, `<svg class="chart-svg" viewBox="0 0 1000 320" aria-hidden="true" focusable="false">`,
-		`<figcaption class="chart-text">Price chart for the past month:`)
+		`<figcaption class="visually-hidden">Price chart for the past month:`)
 }
 
 func TestStockDetailMarksTheAverageCostAndTheStop(t *testing.T) {
@@ -103,9 +103,9 @@ func TestStockDetailMarksTheAverageCostAndTheStop(t *testing.T) {
 	f.recordSuggestion("steady", "AAAA", "2026-11-13", string(signals.Hold), "fake_rule: a made-up reason", "18.00")
 	f.recordSuggestion("swing", "AAAA", "2026-11-13", string(signals.SuggestTrim), "fake_rule: another made-up reason", "19.50")
 	body := f.page("/stock/AAAA")
-	wantIn(t, body, ">Avg cost $15.00</text>", ">Stop $18.00</text>",
+	wantIn(t, body, "</svg>Avg cost $15.00</li>", "</svg>Stop $18.00</li>",
 		`<line class="chart-ref chart-ref--cost"`, `<line class="chart-ref chart-ref--stop"`)
-	wantNotIn(t, body, "Stop $19.50</text>")
+	wantNotIn(t, body, "Stop $19.50</li>")
 	// The rule suggestion card names each strategy's word and reason.
 	wantIn(t, body, "<strong>steady</strong>", `<span class="tag">Hold</span>`, "fake_rule: a made-up reason Stop at $18.00.",
 		"<strong>swing</strong>", `<span class="tag">Trim</span>`)
@@ -123,7 +123,7 @@ func TestStockDetailSaysWhereThePricesComeFrom(t *testing.T) {
 	f.recordPrices("2026-11-16", priceCheck{symbol: "CCCC", held: true, outcome: "disagreed", close: "41.00"})
 	body := f.page("/stock/CCCC")
 	wantIn(t, body, `<span id="stock-close">$41.00</span>`,
-		"The latest has not been checked against check yet, so nothing is valued at it.",
+		"The latest close has not been checked against check yet, so nothing is valued at it.",
 		"Not enough price history is stored yet to draw this range.",
 		"No checked closing price is stored yet, so it has no value.")
 	wantNotIn(t, body, "chart-line")
@@ -142,9 +142,9 @@ func TestStockDetailForAWatchedStock(t *testing.T) {
 	body := f.page("/stock/BBBB")
 	wantIn(t, body, "Not held. BBBB is on the watchlist", "Hold, add and trim are suggested only for stocks you hold.",
 		"Not enough price history is stored yet to draw this range.")
-	wantNotIn(t, body, "of portfolio", "Market value", "for your approval")
+	wantNotIn(t, body, "of portfolio", "Market value", "not sent yet")
 	f.propose(signals.KindBuy, "BBBB", "1", "50.00")
-	wantIn(t, f.page("/stock/BBBB"), "1 order for BBBB waits for your approval.", `<a href="/approvals">Review</a>`)
+	wantIn(t, f.page("/stock/BBBB"), "1 order for BBBB not sent yet.", `<a href="/approvals">Review</a>`)
 }
 
 func TestStockDetailShowsTheAINoteApart(t *testing.T) {
@@ -180,7 +180,7 @@ func TestStockDetailWithNoPricesYet(t *testing.T) {
 		cfg.Strategy = &config.Strategy{Watchlist: []string{"DDDD"}}
 	})
 	body := f.page("/stock/DDDD")
-	wantIn(t, body, "No prices yet.", "The after-close run fetches DDDD's prices each trading evening.")
+	wantIn(t, body, "No prices yet.", "They come with the next evening run.")
 	wantNotIn(t, body, "chart-ranges")
 }
 

@@ -111,7 +111,7 @@ func TestProposeNowProposesTheLatestSignalsBuys(t *testing.T) {
 	f := holdFixture(t)
 	f.setNow(t, "2026-11-16 20:00")
 	f.runRules()
-	wantIn(t, f.page(approvalsPath), "Propose now", "the signals recorded for Mon 16 Nov into orders for Tue 17 Nov")
+	wantIn(t, f.page(approvalsPath), "Propose now", "Makes the orders for Tue 17 Nov from the signals of Mon 16 Nov")
 
 	if w := f.proposeNow(phoneAddr); w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), approvalsPath+"?result=proposed&n=") {
 		t.Fatalf("status %d, Location %q", w.Code, w.Header().Get("Location"))

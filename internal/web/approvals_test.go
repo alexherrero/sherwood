@@ -28,11 +28,13 @@ import (
 // clock starts at 10:00 ET on Mon 16 Nov 2026, so an order for Tue 17 Nov can
 // still be approved until 09:35 ET that morning.
 
-// fakeChecker is a risk check that passes, or refuses when refuse is set,
-// and remembers what it was asked.
+// fakeChecker is a risk check that passes, or refuses when refuse is set or
+// the strategy already has perDay orders that day, and remembers what it was
+// asked.
 type fakeChecker struct {
 	mu     sync.Mutex
 	refuse bool
+	perDay int
 	orders []risk.Order
 	snaps  []risk.Snapshot
 }
@@ -42,10 +44,31 @@ func (c *fakeChecker) Check(o risk.Order, s risk.Snapshot) risk.Verdict {
 	defer c.mu.Unlock()
 	c.orders = append(c.orders, o)
 	c.snaps = append(c.snaps, s)
-	return risk.Verdict{Results: []risk.Result{
+	v := risk.Verdict{Results: []risk.Result{
 		{Check: risk.CheckOrderValue, Passed: true, Detail: "The order is worth less than the most one order may be."},
 		{Check: risk.CheckCash, Passed: !c.refuse, Detail: "Cash covers it, made up for the test."},
 	}}
+	if c.perDay > 0 {
+		n := 0
+		for _, d := range s.DayOrders {
+			if d.Strategy == o.Strategy {
+				n++
+			}
+		}
+		v.Results = append(v.Results, risk.Result{Check: risk.CheckOrderCount, Passed: n < c.perDay,
+			Detail: "The day's orders are at the limit, made up for the test."})
+	}
+	if s.SwitchOff {
+		return v
+	}
+	v.Results = append(v.Results, risk.Result{Check: risk.CheckSwitch, Detail: "The stop switch is on, made up for the test."})
+	return v
+}
+
+func (c *fakeChecker) setPerDay(n int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.perDay = n
 }
 
 func (c *fakeChecker) setRefuse(v bool) {
@@ -166,76 +189,269 @@ func (f *fixture) setNow(t *testing.T, eastern string) {
 	f.clock.Set(at)
 }
 
-func TestApprovalsShowsEachWaitingOrder(t *testing.T) {
+func TestOrdersShowsEachOrderStillToGo(t *testing.T) {
 	f := newFixture(t)
+	f.recordHoldings("2026-11-16T14:00:00Z", "5000.00", holding(t, "BBB", "5", "18.00"))
+	f.assignTo("steady", "BBB", "5")
 	buy := f.propose(signals.KindBuy, "AAA", "10", "123.45")
 	f.propose(signals.KindTrim, "BBB", "4", "")
-	f.propose(signals.KindStopSell, "CCC", "7", "50.00") // approved at once: no card
+	f.propose(signals.KindStopSell, "CCC", "7", "50.00") // a stop is not yours to decide: no row
 
-	body := f.page("/approvals")
+	body := f.phonePage("/approvals")
+	id := strconv.FormatInt(buy.ID, 10)
 	wantIn(t, body,
-		"<h1>Approvals</h1>", "2 waiting",
-		`id="order-`+strconv.FormatInt(buy.ID, 10)+`">AAA</h2>`, "BBB",
-		"Approve by <strong>9:35 am ET on Tue 17 Nov</strong>.",
-		`<span class="order-amount">$1,234.50</span>`, "At most $123.45 a share", "Whatever it opens at",
-		`<p class="order-why">Made-up rule: AAA crossed its made-up line.</p>`,
+		"<h1>Orders</h1>", "2 orders go out</h2>", "9:35 am ET on Tue 17 Nov · $1,234.50 of buys",
+		`id="order-`+id+`"`, "AAA", "BBB", "Buy · $1,234.50", "At most $123.45 a share", "Whatever it opens at",
+		"<p>Made-up rule: AAA crossed its made-up line.</p>",
 		`<span class="row-label">Goes out</span><span class="row-value">9:35 am ET on Tue 17 Nov</span>`,
 		// The check, run now.
 		`Cash only<span class="row-meta">Cash covers it, made up for the test.</span>`,
-		`action="/approvals/approve"`, `action="/approvals/decline"`,
-		`name="order" value="`+strconv.FormatInt(buy.ID, 10)+`"`, `name="csrf_token"`)
+		`action="/approvals/approve-all"`, "Approve all 2", `action="/approvals/decline"`,
+		`name="order" value="`+id+`"`, `name="csrf_token"`)
 	// The verdict stored at proposal is Activity's to show.
 	wantNotIn(t, body, "Stored at proposal.")
 	wantIn(t, f.page("/activity?show=orders"), "Order value. Stored at proposal.")
-	wantNotIn(t, body, "CCC", "Not built yet.", "The risk check refuses it now.")
+	// They go by themselves, so none asks for an approval of its own.
+	wantNotIn(t, body, "CCC", "Not built yet.", "Won't go", `action="/approvals/approve"`)
 
+	// The sell is checked first, as the send takes it, and the buy with the
+	// sell counted.
 	o, snap := f.checker.last(t)
-	if !snap.Preview || !o.Session.Equal(date(t, session)) || o.Kind != risk.Sell || o.Symbol != "BBB" {
-		t.Errorf("the card's check was asked %+v with preview %v", o, snap.Preview)
+	if !snap.Preview || !o.Session.Equal(date(t, session)) || o.Kind != risk.Buy || o.Symbol != "AAA" {
+		t.Errorf("the last row's check was asked %+v with preview %v", o, snap.Preview)
+	}
+	if len(snap.DayOrders) != 1 || snap.DayOrders[0].Symbol != "BBB" {
+		t.Errorf("the buy was checked against %+v, want the trim before it", snap.DayOrders)
 	}
 	if !snap.SwitchOff || !snap.BrokerHealthy {
 		t.Errorf("snapshot switch off %v, broker healthy %v", snap.SwitchOff, snap.BrokerHealthy)
 	}
 }
 
-func TestApprovalsWithNothingWaiting(t *testing.T) {
+func TestOrdersWithNothingToSend(t *testing.T) {
 	f := newFixture(t)
-	wantIn(t, f.page("/approvals"), "Nothing is waiting for your approval.")
-	wantNotIn(t, f.page("/"), "waiting for your approval")
+	wantIn(t, f.page("/approvals"), "No orders right now.")
+	wantNotIn(t, f.page("/"), "home-waiting")
 }
 
-func TestTheCardSaysWhenTheCheckNowRefuses(t *testing.T) {
+// An order the check refuses says why without a tap, and Approve all leaves it
+// out.
+func TestARefusedOrderSaysWhyInTheOpen(t *testing.T) {
 	f := newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	f.checker.setRefuse(true)
-	wantIn(t, f.page("/approvals"), "The risk check refuses it now.</strong> Cash covers it, made up for the test. Approving it would block it.",
-		"Refused by 1 of 2 risk checks")
+	body := f.phonePage("/approvals")
+	wantIn(t, body, "No orders are going out", "Won't go", "Refused by 1 of 2 risk checks")
+	wantNotIn(t, body, "Approve all")
+	row := body[strings.Index(body, `<li class="order order--refused"`):]
+	inOrder(t, row, "</details>\n</div>\n</details>\n", `<p class="order-warning">Cash covers it, made up for the test.</p>`)
 }
 
-// TestACardKeepsItsDetailsClosed checks what a card shows before a tap: the
-// stock, action, strategy, amount and both buttons. The sentence on why is one
-// tap away, and the figures and risk check two.
-func TestACardKeepsItsDetailsClosed(t *testing.T) {
+// TestAnOrderKeepsItsDetailsClosed checks what a row shows before a tap: the
+// stock, the action, the amount and Decline. The sentence on why and the
+// figures are one tap away, and the rule's working and the risk check two.
+func TestAnOrderKeepsItsDetailsClosed(t *testing.T) {
 	f := newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "123.45")
-	body := f.page("/approvals")
-	card := body[strings.Index(body, `<section class="card order"`):]
-	card = card[:strings.Index(card, "</section>")]
-	if strings.Contains(card, "<details open") {
-		t.Error("a card opens by itself")
+	body := f.phonePage("/approvals")
+	if strings.Contains(body, "<details open") {
+		t.Error("something opens by itself")
 	}
-	inOrder(t, card, "<details>", "AAA", "Buy", "steady", "$1,234.50", "</summary>", `class="order-why"`,
-		`<details class="more">`, "Learn more", "Shares", "At most $123.45", "Passes all 2 risk checks", "Cash only",
-		"</details>", "</details>", "</details>", ">Decline<", ">Approve<")
+	row := body[strings.Index(body, `<li class="order `):]
+	row = row[:strings.Index(row, "</form>")]
+	inOrder(t, row, "<details>", "AAA", "Buy", "$1,234.50", "</summary>", "AAA crossed its made-up line",
+		"Shares", "At most $123.45", `<details class="info">`, "More info", "Passes all 2 risk checks", "Cash only",
+		"</details>", "</details>", ">Decline<")
 }
 
-// Only another device is told it cannot approve.
+// Only another device is told it cannot approve, and it gets no buttons.
 func TestOnlyAnotherDeviceIsToldItCannotApprove(t *testing.T) {
 	f := newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	const note = "Only an approval device can approve or decline."
-	wantIn(t, f.page("/approvals"), note)
+	body := f.page("/approvals")
+	wantIn(t, body, note)
+	wantNotIn(t, body, `action="/approvals/`)
 	wantNotIn(t, f.phonePage("/approvals"), note)
+}
+
+// setAuto turns automatic orders on or off from the phone.
+func (f *fixture) setAuto(want string) {
+	f.t.Helper()
+	c, token := f.session()
+	w := f.postSwitch(automaticPath, token, c, fromAddr(phoneAddr), automaticField, want)
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/settings?automatic="+want+"#automatic" {
+		f.t.Fatalf("turning automatic orders %s = %d to %q", want, w.Code, w.Header().Get("Location"))
+	}
+}
+
+// all posts Approve all with the given orders and returns the page it leads to.
+func (f *fixture) all(ids ...int64) string {
+	f.t.Helper()
+	c, token := f.session()
+	var kv []string
+	for _, id := range ids {
+		kv = append(kv, orderField, strconv.FormatInt(id, 10))
+	}
+	w := f.postSwitch(allPath, token, c, fromAddr(phoneAddr), kv...)
+	if w.Code != http.StatusSeeOther {
+		f.t.Fatalf("approve all = %d\n%s", w.Code, w.Body)
+	}
+	return f.phonePage(w.Header().Get("Location"))
+}
+
+func TestAutomaticOrdersCanBeTurnedOff(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	wantIn(t, f.page("/settings"), "Orders go out at their time unless you decline them.")
+	wantIn(t, f.page("/"), "1 order goes out", "unless you decline")
+
+	// Another device cannot, and a bad value changes nothing.
+	c, token := f.session()
+	if w := f.postSwitch(automaticPath, token, c, fromAddr(laptopAddr), automaticField, "off"); w.Code != http.StatusForbidden {
+		t.Errorf("another device turned it off: %d", w.Code)
+	}
+	if w := f.postSwitch(automaticPath, token, c, fromAddr(phoneAddr), automaticField, "maybe"); w.Code != http.StatusBadRequest {
+		t.Errorf("a bad value = %d, want 400", w.Code)
+	}
+	wantIn(t, f.page("/settings"), "Orders go out at their time unless you decline them.")
+
+	f.setAuto("off")
+	wantIn(t, f.page("/settings?automatic=off"), "Automatic orders are off.", "Every order waits for your approval",
+		"Automatic orders on paper")
+	wantIn(t, f.page("/"), "1 order needs your approval", "By 9:35 am ET on Tue 17 Nov")
+	wantIn(t, f.phonePage("/approvals"), "1 order needs your approval", "By 9:35 am ET on Tue 17 Nov", "Approve all 1", `action="/approvals/approve"`, "Approve only AAA")
+
+	f.setAuto("on")
+	wantIn(t, f.phonePage("/approvals"), "1 order goes out")
+	if got := f.order(o.ID); got.State != orders.AwaitingApproval {
+		t.Errorf("changing the setting moved the order to %s", got.State)
+	}
+}
+
+func TestApproveAllApprovesWhatThePageListed(t *testing.T) {
+	f := newFixture(t)
+	f.recordHoldings("2026-11-16T14:00:00Z", "5000.00", holding(t, "BBB", "5", "18.00"))
+	f.assignTo("steady", "BBB", "5")
+	a := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	b := f.propose(signals.KindTrim, "BBB", "4", "")
+	unseen := f.propose(signals.KindBuy, "CCC", "1", "9.00")
+
+	body := f.all(a.ID, b.ID, a.ID, 999)
+	wantIn(t, body, "Approved 2 orders.", "Approve all 1")
+	for _, id := range []int64{a.ID, b.ID} {
+		if e := f.lastEvent(id); f.order(id).State != orders.Approved || e.Actor != orders.Operator ||
+			!strings.Contains(e.Reason, "with the rest") || !strings.Contains(e.Verdict, "Passed: Cash only.") {
+			t.Errorf("order %d after Approve all: %s, %+v", id, f.order(id).State, e)
+		}
+	}
+	if got := f.order(unseen.ID); got.State != orders.AwaitingApproval {
+		t.Errorf("an order the page did not list is %s", got.State)
+	}
+
+	// A second tap finds them already approved, and halts nothing.
+	wantIn(t, f.all(a.ID, b.ID), "That order is no longer waiting.")
+	if f.switchState().On() {
+		t.Error("a second tap threw the stop switch")
+	}
+	wantIn(t, f.all(), "That order is no longer waiting.")
+}
+
+// With a limit of one order a day, the first is approved and the second is
+// left waiting, not blocked, so declining the first lets the second in.
+func TestApproveAllLeavesWhatALimitRefuses(t *testing.T) {
+	f := newFixture(t)
+	f.checker.setPerDay(1)
+	a := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	b := f.propose(signals.KindBuy, "BBB", "10", "12.00")
+	wantIn(t, f.phonePage("/approvals"), "1 order goes out", "1 of 2 fit", "Approve all 1")
+
+	wantIn(t, f.all(a.ID, b.ID), "Approved 1 order.", "Not approved: BBB: The day&#39;s orders are at the limit")
+	if f.order(a.ID).State != orders.Approved || f.order(b.ID).State != orders.AwaitingApproval {
+		t.Fatalf("after Approve all: %s and %s", f.order(a.ID).State, f.order(b.ID).State)
+	}
+
+	w := f.act(declinePath, a.ID, fromAddr(phoneAddr))
+	wantIn(t, f.phonePage(w.Header().Get("Location")), "Declined AAA. BBB now fits instead.", "1 order goes out")
+	if got := f.order(a.ID); got.State != orders.Declined {
+		t.Errorf("an approved order you declined is %s", got.State)
+	}
+}
+
+func TestApproveAllAfterTheSendTimeApprovesNothing(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	f.setNow(t, session+" 09:35")
+	wantIn(t, f.all(o.ID), "Nothing was approved.", "AAA: its send time has passed.")
+	if got := f.order(o.ID); got.State != orders.AwaitingApproval {
+		t.Errorf("a late Approve all moved the order to %s", got.State)
+	}
+	// Nor can an approved order be declined once the send may have it.
+	f.setNow(t, "2026-11-16 10:00")
+	f.all(o.ID)
+	f.setNow(t, session+" 09:35")
+	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "late")
+	if got := f.order(o.ID); got.State != orders.Approved {
+		t.Errorf("a late decline moved the order to %s", got.State)
+	}
+}
+
+func TestADeclineCanBeUndoneBeforeTheSend(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "declined")
+	body := f.phonePage("/approvals")
+	wantIn(t, body, `class="order order--declined"`, `action="/approvals/undo"`, "No orders are going out")
+	wantNotIn(t, body, "Approve all")
+
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "undone")
+	// It waits again; undoing approves nothing.
+	if got := f.order(o.ID); got.State != orders.AwaitingApproval {
+		t.Fatalf("an undone decline is %s", got.State)
+	}
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "undone") // a second tap
+
+	f.act(declinePath, o.ID, fromAddr(phoneAddr))
+	f.setNow(t, session+" 09:35")
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "stays")
+	wantNotIn(t, f.phonePage("/approvals"), "AAA")
+	if got := f.order(o.ID); got.State != orders.Declined {
+		t.Errorf("a decline undone after the send time is %s", got.State)
+	}
+	wantApprovals(t, f.act(undoPath, 999, fromAddr(phoneAddr)), "gone")
+}
+
+// A halt declines every waiting order, so a decline from before it cannot be
+// taken back, even after the switch is reset.
+func TestADeclineStaysAfterAHalt(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	f.act(declinePath, o.ID, fromAddr(phoneAddr))
+	if _, _, err := f.stop.Throw(context.Background(), halt.Operator, "Pressed for the test."); err != nil {
+		t.Fatal(err)
+	}
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "stays")
+	st := f.switchState()
+	if _, err := f.stop.Reset(context.Background(), halt.ResetRequest{Reason: "Looked at it.", Device: phoneAddr, Through: st.Newest()}); err != nil {
+		t.Fatal(err)
+	}
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "stays")
+	if got := f.order(o.ID); got.State != orders.Declined {
+		t.Errorf("the order is %s", got.State)
+	}
+}
+
+// With the stop switch on nothing goes, and the page says so once.
+func TestOrdersSaysWhenEverythingIsHeld(t *testing.T) {
+	f := newFixture(t)
+	if _, _, err := f.stop.Throw(context.Background(), halt.Operator, "Pressed for the test."); err != nil {
+		t.Fatal(err)
+	}
+	f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	body := f.phonePage("/approvals")
+	wantIn(t, body, "No order goes out for now.", "The stop switch is on, made up for the test.", "1 order on hold", ">Decline<")
+	wantNotIn(t, body, "Approve all", "1 order goes out")
+	wantIn(t, f.page("/"), "1 order on hold")
 }
 
 func TestApproveRechecksAndApproves(t *testing.T) {
@@ -258,7 +474,7 @@ func TestApproveRechecksAndApproves(t *testing.T) {
 	if !strings.Contains(e.Reason, phoneAddr) || !strings.Contains(e.Verdict, "Passed: Cash only.") {
 		t.Errorf("the approval's history row = %+v", e)
 	}
-	wantIn(t, f.page("/approvals?result=approved"), "Approved.", "Nothing is waiting for your approval.")
+	wantIn(t, f.page("/approvals?result=approved"), "Approved.", `class="order order--approved"`, "1 order goes out")
 
 	// Approving it again changes nothing and halts nothing.
 	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "gone")
@@ -299,7 +515,7 @@ func TestDeclineDeclines(t *testing.T) {
 func TestApprovalActionsNeedAnApprovalDeviceAndAToken(t *testing.T) {
 	f := newFixture(t)
 	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
-	for _, path := range []string{approvePath, declinePath} {
+	for _, path := range []string{approvePath, declinePath, undoPath, allPath} {
 		if w := f.act(path, o.ID, fromAddr(laptopAddr)); w.Code != http.StatusForbidden {
 			t.Errorf("%s from another device = %d, want 403", path, w.Code)
 		}
@@ -326,7 +542,7 @@ func TestAnApprovalAfterExpiryIsRefused(t *testing.T) {
 	p, err := proposal.New(proposal.Config{Store: f.store, Clock: f.clock, Calendar: clock.NYSE(),
 		Strategy: &config.Strategy{Limits: config.Limits{BuyLimitMargin: config.MustDecimal("0.005")}},
 		Checker:  f.checker, Switch: f.stop, Notifier: notify.Nowhere, Logger: logger,
-		BrokerHealthy: func(context.Context) bool { return true }})
+		BrokerHealthy: func(context.Context) bool { return true }, Mode: config.ModePaper})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -339,13 +555,13 @@ func TestAnApprovalAfterExpiryIsRefused(t *testing.T) {
 	if got.State != orders.Declined || e.Actor != orders.Expiry {
 		t.Fatalf("an expired order was moved: state %s, last event %+v", got.State, e)
 	}
-	wantIn(t, f.page("/approvals?result=expired"), "That order has expired.", "Nothing is waiting")
+	wantIn(t, f.page("/approvals?result=expired"), "That order has expired.", "No orders right now.")
 	if f.switchState().On() {
 		t.Error("approving an expired order threw the stop switch")
 	}
 	// Orders shows what happened.
-	wantIn(t, f.page("/activity?show=orders"), "Waiting for approval to Declined, by expiry",
-		"It was not approved by the end of its trading day, 2026-11-17.")
+	wantIn(t, f.page("/activity?show=orders"), "Waiting to Declined, by expiry",
+		"It was still waiting at the end of its trading day, 2026-11-17.")
 }
 
 func TestAnApprovalAfterTheSendIsRefused(t *testing.T) {
@@ -353,9 +569,9 @@ func TestAnApprovalAfterTheSendIsRefused(t *testing.T) {
 	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	f.setNow(t, session+" 09:35")
 
-	body := f.page("/approvals")
-	wantIn(t, body, "Too late to approve.", `action="/approvals/decline"`)
-	wantNotIn(t, body, `action="/approvals/approve"`)
+	body := f.phonePage("/approvals")
+	wantIn(t, body, "Too late", `action="/approvals/decline"`)
+	wantNotIn(t, body, `action="/approvals/approve"`, "Approve all")
 
 	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "late")
 	if got := f.order(o.ID); got.State != orders.AwaitingApproval {
@@ -378,7 +594,7 @@ func TestAnApprovedOrderNeverSentExpires(t *testing.T) {
 	if got := f.order(o.ID); got.State != orders.Expired {
 		t.Fatalf("state %s, want expired", got.State)
 	}
-	wantIn(t, f.page("/activity?show=orders"), "Waiting for approval to Approved, by you", "Approved to Expired, by expiry")
+	wantIn(t, f.page("/activity?show=orders"), "Waiting to Approved, by you", "Approved to Expired, by expiry")
 }
 
 func TestAnUnknownOrderIsNotChanged(t *testing.T) {
@@ -409,7 +625,7 @@ func TestTheApprovalSnapshotReadsHoldingsCashAndTheSessionsOrders(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "approved")
+	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "blocked")
 	_, snap := f.checker.last(t)
 	if !snap.Held["BBB"].Equal(money.MustParseQuantity("5")) || !snap.Cash.Equal(money.MustParseMoney("1000.00")) {
 		t.Errorf("held %v, cash %s", snap.Held, snap.Cash)
@@ -444,13 +660,15 @@ func TestAnUnpricedHoldingHasNoClose(t *testing.T) {
 	}
 }
 
-func TestHomeLinksToWaitingApprovals(t *testing.T) {
+func TestHomeLinksToTheOrders(t *testing.T) {
 	f := newFixture(t)
+	f.recordHoldings("2026-11-16T14:00:00Z", "5000.00", holding(t, "BBB", "5", "18.00"))
+	f.assignTo("steady", "BBB", "5")
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
-	// Home's waiting bar is one link to Approvals.
-	wantIn(t, f.page("/"), "1 order waits for your approval.", `<a class="card home-waiting" href="/approvals">`)
+	// Home's bar is one link to Orders.
+	wantIn(t, f.page("/"), "1 order goes out", `<a class="card home-waiting" href="/approvals">`)
 	f.propose(signals.KindTrim, "BBB", "4", "")
-	wantIn(t, f.page("/"), "2 orders wait for your approval.")
+	wantIn(t, f.page("/"), "2 orders go out")
 }
 
 func TestOrdersListsEachOrderWithItsHistoryAndFills(t *testing.T) {
@@ -472,10 +690,10 @@ func TestOrdersListsEachOrderWithItsHistoryAndFills(t *testing.T) {
 
 	body := f.page("/activity?show=orders")
 	wantIn(t, body,
-		"Tue 17 Nov 2026", "AAA", "BBB", "Partly filled", "Waiting for approval",
+		"Tue 17 Nov 2026", "AAA", "BBB", "Partly filled", ">Waiting</span>",
 		"Day limit $12.35", "1500",
 		"Made by the proposal: Proposed",
-		"Proposed to Waiting for approval, by the risk check",
+		"Proposed to Waiting, by the risk check",
 		"Accepted by the broker to Partly filled, by the broker",
 		"1000 shares at $12.30", "$12,300.00", "Made-up fill at the open.",
 		"Filled", "1000 of 1500 shares, $12,300.00",

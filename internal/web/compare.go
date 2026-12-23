@@ -113,6 +113,9 @@ type strategyRow struct {
 	// Crypto is true for a strategy that trades coins.
 	Crypto bool
 	Paused bool
+	// Line is the class of the strategy's line on the chart, or "" when the
+	// chart does not draw it; the row shows a sample of it.
+	Line string
 	// Valued is false when the strategy's newest record is skipped; Why
 	// then says why. Value and the returns are shown only when valued.
 	Valued bool
@@ -211,6 +214,13 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
 	if c, ok := drawLines(lines, datesOf(rows, from)); ok {
 		d.Chart = &c
+		for _, l := range c.Lines {
+			for i := range d.Strategies {
+				if d.Strategies[i].Name == l.Name {
+					d.Strategies[i].Line = l.Class
+				}
+			}
+		}
 		d.ChartText = fmt.Sprintf("Chart of the whole account's and each strategy's value over %s, as a change from the start: %s.",
 			d.RangeWords, strings.Join(words, "; "))
 	}

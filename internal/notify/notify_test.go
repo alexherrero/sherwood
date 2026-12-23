@@ -32,6 +32,9 @@ func TestEveryAlertCarriesOnlyShortFixedWords(t *testing.T) {
 		{notify.BuysWaiting(99), "99 buys waiting", "/approvals"},
 		{notify.BuysWaiting(100), "99+ buys waiting", "/approvals"},
 		{notify.BuysWaiting(12345), "99+ buys waiting", "/approvals"},
+		{notify.OrdersGoing(1), "1 order going out", "/approvals"},
+		{notify.OrdersGoing(9), "9 orders going out", "/approvals"},
+		{notify.OrdersGoing(12345), "99+ orders going out", "/approvals"},
 	}
 	for _, c := range cases {
 		body, err := c.alert.Payload()

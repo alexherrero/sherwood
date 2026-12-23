@@ -56,6 +56,18 @@
 {{- end}}</svg>
 {{- end}}
 
+{{/* chevron marks a line that opens. */}}
+{{define "chevron" -}}
+<svg class="chevron" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+{{- end}}
+
+{{/* info is the summary line of a "More info" fold. Give it the topic. Only
+     explanations go in one: a warning, a refusal, a halt or the mode never
+     does. */}}
+{{define "info" -}}
+<summary><svg class="info-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>More info<span class="visually-hidden"> about {{.}}</span></summary>
+{{- end}}
+
 {{/* sources lists a feed item's source links. The titles, links and domains
      are untrusted text from the research feed: they go through the template's
      escaping, and only an http or https link (a non-empty .Href) is a link. */}}
