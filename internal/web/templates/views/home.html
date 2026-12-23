@@ -1,5 +1,9 @@
 {{define "content" -}}
 {{with .Data -}}
+<header class="page-head">
+<h1>Home</h1>
+{{if not .Switch.On}}<a class="stop-link" href="#stop">Stop</a>{{end}}
+</header>
 {{if .Live -}}
 <section class="mode-banner mode-banner--live" aria-label="Trading mode">
 <span class="mode-tag">Live</span>
@@ -12,10 +16,6 @@
 {{- end}}
 </section>
 {{- end}}
-<header class="page-head">
-<h1>Home</h1>
-{{if not .Switch.On}}<a class="stop-link" href="#stop">Stop</a>{{end}}
-</header>
 {{with .Result -}}
 <section class="notice {{.Class}}" role="status" aria-label="Stop switch result">
 <p class="notice-title"><strong>{{.Title}}</strong></p>
@@ -137,11 +137,9 @@
 <ul class="stock-rows">
 {{- range .Strategies}}
 <li><a class="stock-row strategy-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{with .Line}}<svg class="swatch {{.}}" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>{{end}}{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{if .Cash}} · Cash {{.Cash}}{{end}}</span></span>
+<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{with .Line}}<svg class="swatch {{.}}" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>{{end}}{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{if .Cash}} · Cash {{.Cash}}{{end}}</span>{{if not .Valued}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
 {{if .Valued -}}
 <span class="stock-row-value">{{.Value}}{{with .Range}}<span class="stock-row-pct delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.Compare.RangeWords}}</span></span>{{end}}</span>
-{{- else -}}
-<span class="stock-row-value stock-row-missing">{{.Why}}</span>
 {{- end}}
 </a></li>
 {{- end}}
