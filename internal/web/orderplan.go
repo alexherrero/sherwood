@@ -65,6 +65,20 @@ type orderPlan struct {
 	Automatic bool
 }
 
+// waiting is how many of the orders that go out, or would, you have not decided
+// on: the count on the Orders tab.
+func (p orderPlan) waiting() int {
+	n := 0
+	for _, g := range p.Groups {
+		for _, c := range g.Cards {
+			if c.Waits() {
+				n++
+			}
+		}
+	}
+	return n
+}
+
 // Total is every order that goes out or asks for you.
 func (p orderPlan) Total() int { return p.Going + p.Asking }
 
@@ -316,6 +330,19 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 		}
 	}
 
+	known := map[string]standing{}
+	snapshot := func(o orders.Order) (risk.Snapshot, error) {
+		st, ok := known[standingKey(o)]
+		if !ok {
+			var err error
+			if st, err = s.standing(ctx, tx, o, now); err != nil {
+				return risk.Snapshot{}, err
+			}
+			known[standingKey(o)] = st
+		}
+		return st.snapshot(ctx, tx, o, yours...)
+	}
+
 	p := orderPlan{Automatic: auto.For(s.strategy, s.mode, "")}
 	var through []placed
 	selling := map[string]money.Quantity{}
@@ -328,7 +355,7 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 				if b.State != orders.Approved || b.Side != signals.SideBuy || !sendTime(b).Equal(sendTime(o)) || s.place(b) != s.place(o) {
 					continue
 				}
-				snap, err := s.snapshot(ctx, tx, b, now, yours...)
+				snap, err := snapshot(b)
 				if err != nil {
 					return orderPlan{}, err
 				}
@@ -339,7 +366,11 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 				}
 			}
 		}
-		c, held, err := s.card(ctx, tx, o, now, before, own, yours, selling[sellKey], auto.For(s.strategy, s.mode, o.Strategy))
+		snap, err := snapshot(o)
+		if err != nil {
+			return orderPlan{}, err
+		}
+		c, held, err := s.card(ctx, tx, o, now, snap, before, own, selling[sellKey], auto.For(s.strategy, s.mode, o.Strategy))
 		if err != nil {
 			return orderPlan{}, err
 		}
@@ -435,18 +466,14 @@ func (p orderPlan) goingIDs() map[int64]string {
 }
 
 // card is one order as Orders shows it, with the risk check run again as if
-// the orders in before went first, and not those in skip, and selling shares
+// the orders in before went first, on top of those in snap, and selling shares
 // were already being sold. own are those of before that you approved: an order
 // refused with before but not with own is only over a limit the waiting orders
 // ahead of it fill.
 // The second result is why nothing goes out at all, or "".
-func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, before, own []risk.DayOrder,
-	skip []int64, selling money.Quantity, automatic bool) (orderCard, string, error) {
+func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, snap risk.Snapshot,
+	before, own []risk.DayOrder, selling money.Quantity, automatic bool) (orderCard, string, error) {
 	at := sendTime(o)
-	snap, err := s.snapshot(ctx, tx, o, now, skip...)
-	if err != nil {
-		return orderCard{}, "", err
-	}
 	day := snap.DayOrders
 	snap.DayOrders = append(slices.Clone(day), before...)
 	v := s.checker.Check(riskOrder(o), snap)

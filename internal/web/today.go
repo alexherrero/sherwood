@@ -45,6 +45,9 @@ type homeData struct {
 	LastClose *jobView
 }
 
+// waiting is the count on the Orders tab, from the plan Home already holds.
+func (d homeData) waiting() int { return d.Orders.waiting() }
+
 // nextView is the job that runs next, in words.
 type nextView struct {
 	// Known is false when no schedule was given or it could not say.

@@ -856,3 +856,19 @@ func TestSendsArePlannedOneAtATime(t *testing.T) {
 		}
 	}
 }
+
+// The tab's count needs each order's risk check, so a page that has already
+// run them doesn't do it again.
+func TestAPageChecksEachOrderOnce(t *testing.T) {
+	f := newFixture(t)
+	for _, sym := range []string{"AAA", "BBB", "CCC"} {
+		f.propose(signals.KindBuy, sym, "1", "12.00")
+	}
+	for _, path := range []string{"/", "/approvals", "/settings"} {
+		before := f.checker.calls()
+		f.page(path)
+		if n := f.checker.calls() - before; n != 3 {
+			t.Errorf("%s ran the risk check %d times for 3 orders", path, n)
+		}
+	}
+}

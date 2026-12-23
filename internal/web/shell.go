@@ -147,6 +147,9 @@ func (v view) pattern() string {
 // titled is view data that names its own page, such as a stock's symbol.
 type titled interface{ PageTitle() string }
 
+// planned is view data that already holds the orders' plan.
+type planned interface{ waiting() int }
+
 // navItem is one link in the navigation bar.
 type navItem struct {
 	Path    string
@@ -312,7 +315,7 @@ func (s *Server) viewHandler(v view) http.Handler {
 				"This page could not be loaded. Try again.")
 			return
 		}
-		waiting, err := s.waitingCount(r)
+		waiting, err := s.waitingCount(r, data)
 		if err != nil {
 			refuse(w, r, "the view failed", http.StatusInternalServerError,
 				"This page could not be loaded. Try again.")
@@ -345,18 +348,13 @@ func (s *Server) viewHandler(v view) http.Handler {
 // on, read fresh for the Orders tab's badge on every page. It matches the count
 // Orders shows; if that can't be worked out, it counts every waiting order, so
 // a fault there never takes the other pages down.
-func (s *Server) waitingCount(r *http.Request) (int, error) {
+func (s *Server) waitingCount(r *http.Request, data any) (int, error) {
+	if p, ok := data.(planned); ok {
+		return p.waiting(), nil // the page has already worked it out
+	}
 	plan, err := s.plan(r.Context())
 	if err == nil {
-		n := 0
-		for _, g := range plan.Groups {
-			for _, c := range g.Cards {
-				if c.Waits() {
-					n++
-				}
-			}
-		}
-		return n, nil
+		return plan.waiting(), nil
 	}
 	s.logger.Error("orders not planned for the badge", "reason", err.Error())
 	var n int
