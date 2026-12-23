@@ -32,6 +32,12 @@ SKILL_DIR="${SKILL_DIR:-$(cd "$(dirname "$0")/../../.claude/skills/research" && 
 # Claude's working folder, emptied of last night's files on every run. The
 # export goes here, and Claude writes its feed into OUT.
 RUN_DIR="${RUN_DIR:-$RESEARCH_DIR/run}"
+# One line for each uploaded feed: its date and the symbols it covered.
+COVERED="${COVERED:-$RESEARCH_DIR/covered.txt}"
+# The longest the research session may run, in seconds. launchd starts no new
+# run while an old one is going, so a session that hangs would stop every
+# night after it.
+TIME_LIMIT="${TIME_LIMIT:-3600}"
 OUT_DIR="$RUN_DIR/out"
 
 # The research session's tools: read its inputs, search and fetch public web
@@ -65,19 +71,24 @@ if [ ! -f "$SKILL_DIR/SKILL.md" ]; then
 fi
 
 mkdir -p -m 700 "$RUN_DIR" "$OUT_DIR"
-rm -f "$RUN_DIR/export.json" "$RUN_DIR/research-skill.md" "$RUN_DIR/example-feed.json" "$OUT_DIR/feed.json"
+rm -f "$RUN_DIR/export.json" "$RUN_DIR/recent-feeds.txt" "$RUN_DIR/research-skill.md" "$RUN_DIR/example-feed.json" "$OUT_DIR/feed.json"
 
 log "step 1: fetching the export"
 "$SHERWOOD" research-export -config "$CONFIG" -out "$RUN_DIR/export.json"
 
 cp "$SKILL_DIR/SKILL.md" "$RUN_DIR/research-skill.md"
 cp "$SKILL_DIR/example-feed.json" "$RUN_DIR/example-feed.json"
+# The last week's symbols, so Claude does not propose the same stocks each
+# night. Symbols only: an old feed's words came from web pages.
+touch "$COVERED"
+tail -n 7 "$COVERED" > "$RUN_DIR/recent-feeds.txt"
 
 log "step 2: research (Claude headless, tools: $TOOLS)"
 PROMPT="Read research-skill.md in your working folder and follow it exactly. Tonight's export is export.json. Write the feed to out/feed.json and nothing else."
 (
-  cd "$RUN_DIR"
-  printf '%s\n' "$PROMPT" | "$CLAUDE" -p \
+  cd "$RUN_DIR" || exit 1
+  # macOS has no timeout command; the alarm set here outlives the exec.
+  printf '%s\n' "$PROMPT" | perl -e 'alarm shift; exec @ARGV or die "$!\n"' "$TIME_LIMIT" "$CLAUDE" -p \
     --restricted \
     --strict-mcp-config \
     --no-session-persistence \
@@ -86,7 +97,10 @@ PROMPT="Read research-skill.md in your working folder and follow it exactly. Ton
     --allowedTools "$ALLOWED_TOOLS" \
     --disallowedTools "$DENIED_TOOLS" \
     --output-format text
-)
+) || {
+  log "the research session failed, or ran past $TIME_LIMIT seconds; nothing was uploaded"
+  exit 1
+}
 
 if [ ! -s "$OUT_DIR/feed.json" ]; then
   log "the research session wrote no feed file; nothing to upload"
@@ -95,4 +109,6 @@ fi
 
 log "step 3: checking and uploading the feed"
 "$SHERWOOD" research-upload -config "$CONFIG" -export "$RUN_DIR/export.json" -feed "$OUT_DIR/feed.json"
+symbols="$(grep -oE '"symbol": *"[A-Z0-9.-]{1,10}"' "$OUT_DIR/feed.json" | cut -d '"' -f 4 | sort -u | tr '\n' ' ' || true)"
+printf '%s %s\n' "$(date +%Y-%m-%d)" "$symbols" >> "$COVERED"
 log "done"

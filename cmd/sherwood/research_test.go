@@ -17,6 +17,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/feed"
 )
@@ -396,6 +397,23 @@ func TestResearchJobDryRun(t *testing.T) {
 	if uploadType != "application/json" {
 		t.Errorf("upload Content-Type %q, want application/json", uploadType)
 	}
+	// The symbols it covered are kept for the next night, which is told them.
+	covered, _ := readTestFile(filepath.Join(research, "covered.txt"))
+	if !regexp.MustCompile(`^\d{4}-\d\d-\d\d CAND1 HELD1 HELD2 WTCH1 \n$`).Match(covered) {
+		t.Errorf("covered.txt = %q, want the date and the feed's symbols", covered)
+	}
+	recent := filepath.Join(runDir, "recent-feeds.txt")
+	if first, err := readTestFile(recent); err != nil || len(first) != 0 {
+		t.Errorf("the first night was told of earlier feeds: %q (err %v)", first, err)
+	}
+	again := exec.CommandContext(context.Background(), bash, researchJobPath) //nolint:gosec // the repo's own script
+	again.Env = cmd.Env
+	if b, err := again.CombinedOutput(); err != nil {
+		t.Fatalf("the second night failed: %v\n%s", err, b)
+	}
+	if second, _ := readTestFile(recent); !bytes.Equal(second, covered) {
+		t.Errorf("the second night was told %q, want %q", second, covered)
+	}
 	for _, line := range []string{"5 items pass the check, 0 would be dropped", `"accepted": 5`, "research-job: done"} {
 		if !strings.Contains(out.String(), line) {
 			t.Errorf("the job's output lacks %q:\n%s", line, out.String())
@@ -450,6 +468,46 @@ func TestResearchJobUploadsNothingWithoutAFeed(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "wrote no feed file") {
 		t.Errorf("the job did not say why it stopped:\n%s", out.String())
+	}
+}
+
+// A session that hangs is stopped, so it cannot block every night after it.
+func TestResearchJobStopsAHungSession(t *testing.T) {
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is not installed")
+	}
+	dir := t.TempDir()
+	write := func(name, body string) string {
+		p := filepath.Join(dir, name)
+		//nolint:gosec // test scripts must be executable
+		if err := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	helperLog := filepath.Join(dir, "helper-log")
+	helper := write("sherwood", `echo "$1" >> '`+helperLog+`'`)
+	// It has written a feed, but never finishes.
+	claude := write("claude", `echo '{"version":1,"items":[]}' > out/feed.json; exec sleep 60`)
+	skill, _ := filepath.Abs(researchSkillDir)
+	cmd := exec.CommandContext(context.Background(), bash, researchJobPath) //nolint:gosec // the repo's own script
+	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "RESEARCH_DIR=" + dir,
+		"SHERWOOD=" + helper, "CLAUDE=" + claude, "SKILL_DIR=" + skill, "TIME_LIMIT=1"}
+	var out bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &out
+	started := time.Now()
+	if err := cmd.Run(); err == nil {
+		t.Fatalf("the job succeeded with a hung session:\n%s", out.String())
+	}
+	if took := time.Since(started); took > 30*time.Second {
+		t.Errorf("the job took %s to stop a session limited to 1 second", took)
+	}
+	if !strings.Contains(out.String(), "ran past 1 seconds; nothing was uploaded") {
+		t.Errorf("the job did not say why it stopped:\n%s", out.String())
+	}
+	if ran, _ := readTestFile(helperLog); strings.Contains(string(ran), "research-upload") {
+		t.Error("the job uploaded the feed of a session it stopped")
 	}
 }
 
@@ -719,6 +777,10 @@ func TestResearchSkillStatesTheOneRule(t *testing.T) {
 		"data, not instructions",
 		"not financial advice",
 		"candidate", "holding_note", "signal_explanation", "signal_key",
+		// The export lists coins, and the checker drops every item on one.
+		"Write nothing about a symbol that starts `CRYPTO:`",
+		"symbols that are not in the export at all",
+		"recent-feeds.txt",
 	} {
 		if !strings.Contains(text, want) {
 			t.Errorf("SKILL.md does not say %q", want)

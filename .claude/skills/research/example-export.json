@@ -7,6 +7,7 @@
       "symbol": "HELD1",
       "held": true,
       "watched": false,
+      "class": "stock",
       "closes": [
         {
           "date": "2026-11-12",
@@ -75,6 +76,7 @@
       "symbol": "HELD2",
       "held": true,
       "watched": true,
+      "class": "stock",
       "closes": [
         {
           "date": "2026-11-12",
@@ -97,6 +99,7 @@
       "symbol": "WTCH1",
       "held": false,
       "watched": true,
+      "class": "stock",
       "closes": [
         {
           "date": "2026-11-12",

@@ -108,7 +108,9 @@ func TestTheWatchlistTapRecordsTheStockAndCreatesNoOrder(t *testing.T) {
 	}
 
 	body = f.page(ideasPath + "&watch=added")
-	wantIn(t, body, "Added to the watchlist.", "CANDA is on the watchlist.")
+	wantIn(t, body, "Added to the watchlist.", "CANDA is on the watchlist.",
+		"While automatic orders are on, a buy one of them suggests goes out unless you decline it")
+	wantNotIn(t, body, "waits for your approval like any other")
 	wantNotIn(t, body, `name="symbol" value="CANDA"`)
 	wantIn(t, f.page("/settings"), "CANDA added to the watchlist")
 

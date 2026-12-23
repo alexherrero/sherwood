@@ -45,8 +45,9 @@ type ExportSymbol struct {
 	Held bool `json:"held"`
 	// Watched is whether the stock is on the watchlist.
 	Watched bool `json:"watched"`
-	// Class is the symbol's asset class from the strategy file: stock, etf
-	// or bond_etf.
+	// Class is the symbol's asset class: stock, etf or bond_etf from the
+	// strategy file, or crypto for a coin. The feed takes no item about a
+	// coin.
 	Class string `json:"class"`
 	// Closes are the stock's recent checked closes, oldest first.
 	Closes []Close `json:"closes"`

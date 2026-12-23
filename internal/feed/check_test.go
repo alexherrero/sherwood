@@ -146,6 +146,7 @@ func TestCheckDropsBadItems(t *testing.T) {
 		"text too long":            {Item{Kind: Candidate, Symbol: "FAKEW", Text: long, Sources: src()}, "more than 2000"},
 		"blank text":               {Item{Kind: Candidate, Symbol: "FAKEW", Text: "  \n", Sources: src()}, "no text"},
 		"lowercase symbol":         {Item{Kind: Candidate, Symbol: "fakew", Text: "t", Sources: src()}, "not a stock symbol"},
+		"a coin":                   {Item{Kind: Candidate, Symbol: "CRYPTO:BTC", Text: "t", Sources: src()}, "not a stock symbol"},
 		"long symbol":              {Item{Kind: Candidate, Symbol: "FAKEWFAKEWF", Text: "t", Sources: src()}, "not a stock symbol"},
 		"held candidate":           {Item{Kind: Candidate, Symbol: "FAKEH", Text: "t", Sources: src()}, "do not hold"},
 		"candidate with key":       {Item{Kind: Candidate, Symbol: "FAKEW", SignalKey: keyOther, Text: "t", Sources: src()}, "no signal key"},

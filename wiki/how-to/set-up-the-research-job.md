@@ -2,7 +2,7 @@
 
 This page sets up the nightly research job on your Mac. Each night it downloads a short export from sherwood, has Claude read the public news about your stocks, and uploads what Claude wrote as the next morning's feed. You set it up once, run it by hand twice to see it work, and then hand it to launchd.
 
-**The AI never creates, approves or sends an order.** The feed is reading material and nothing else. Only sherwood's rules and you create orders, and you can decline any of them. A candidate in the feed reaches the rules only when you tap "Add to watchlist", and only the strategies that set `include_watchlist: true` look at it. Even then a rule has to signal, the risk check has to pass the buy, and you can still decline it. Nothing the job writes is financial advice.
+**The AI never creates, approves or sends an order.** The feed is reading material and nothing else. Only sherwood's rules and you create orders, and you can decline any of them. A candidate in the feed reaches the rules only when you tap "Add to watchlist", and only the strategies that set `include_watchlist: true` look at it. Even then a rule has to signal and the risk check has to pass the buy. While automatic orders are on, that buy goes out unless you decline it. Nothing the job writes is financial advice.
 
 Sherwood must already be running on the NAS, as in [Install sherwood on the NAS](install-sherwood-on-the-nas). Every path, address, symbol and token below is a placeholder; put your own in its place.
 
@@ -11,7 +11,7 @@ Sherwood must already be running on the NAS, as in [Install sherwood on the NAS]
 The job is one script, `deploy/mac/research-job.sh`, and it runs three steps in order. It stops at the first one that fails.
 
 1. **Fetch the export.** `sherwood research-export` asks the NAS for the research export with the feed token. The export lists the stocks you hold and watch, their last 30 closing prices, each one's dividends and company figures from its SEC filings, and the latest signals with the rules' own reasons. It holds no share counts, costs, cash, balances or account details.
-2. **Research.** Claude runs headless under your own Claude login, with the research skill from the repo. It can read its inputs, search the web, fetch public web pages, and write files in its own output folder, and nothing else. It has no shell, never sees the feed token, and has no way to send anything to the NAS. It writes one file, `out/feed.json`.
+2. **Research.** Claude runs headless under your own Claude login, with the research skill from the repo. It can read its inputs, search the web, fetch public web pages, and write files in its own output folder, and nothing else. It has no shell, never sees the feed token, and has no way to send anything to the NAS. It writes one file, `out/feed.json`. The feed covers stocks and funds only: a coin you hold is in the export, but gets no note.
 3. **Check and upload.** `sherwood research-upload` checks the file with the same code the NAS runs, then uploads it with the feed token. The NAS checks it again as it arrives, keeps the items that pass, and answers with what it kept and dropped.
 
 The [Sherwood design](../designs/sherwood#the-research-feed) explains why the work is split this way: a confused or manipulated Claude session can only ever write a bad feed item.
@@ -43,7 +43,7 @@ go build -o ~/sherwood-research/sherwood ./cmd/sherwood
 
 The helper is the same program that runs on the NAS. The Mac uses only its two research commands, which open no database and read no NAS settings.
 
-The folder will end up holding the helper, the config file, the log, and a `run` folder where Claude works. Everything in it is personal, because the export and the log name the stocks you hold. Keep it outside the repo, and don't put a space in its path: the script refuses a work folder with a space in it.
+The folder will end up holding the helper, the config file, the log, a `run` folder where Claude works, and `covered.txt`, a line for each uploaded feed with the symbols it covered. The job shows Claude the last seven lines, so it looks for new stocks instead of proposing the same ones each night. Everything in it is personal, because the export and the log name the stocks you hold. Keep it outside the repo, and don't put a space in its path: the script refuses a work folder with a space in it.
 
 ## 2. Write the config file
 
@@ -181,7 +181,7 @@ The job reads the research skill from your clone each night, so keep the clone o
 
 ## What a stale feed means
 
-A feed stays fresh for 36 hours (the threshold is `feed.StaleAfter` in the code), so one missed night is enough to make it stale. AI Ideas then shows a quiet note saying when the latest feed arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations, until a new feed arrives. You get no notification, because nothing about trading depends on the feed. The rules still run, the risk check still applies, buys still wait for your approval, and protective stops still work.
+A feed stays fresh for 36 hours (the threshold is `feed.StaleAfter` in the code), so one missed night is enough to make it stale. AI Ideas then shows a quiet note saying when the latest feed arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations, until a new feed arrives. You get no notification, because nothing about trading depends on the feed. The rules still run, the risk check still applies, buys still go out or wait for you as your order settings say, and protective stops still work.
 
 A stale feed usually means one of these:
 
@@ -213,6 +213,7 @@ Every failure from the helper starts `sherwood: research-export:` or `sherwood: 
 | Claude says you are not logged in, or asks you to run `/login` | The Claude login lapsed. | Run `claude` in a Terminal window, then `/login`, and run the job again. No one else can do this for you. |
 | `env: node: No such file or directory` | Your `claude` was installed with npm and needs Node, which is not on launchd's short `PATH`. | Add the folder that holds `node` (`dirname "$(command -v node)"` prints it) to the front of `PATH` in the plist, then unload and load the job again. |
 | `the research session wrote no feed file; nothing to upload` | Claude ran but wrote no `out/feed.json`, often because it stopped early. Nothing was sent. | Read the lines above it in the log for Claude's own message. |
+| `the research session failed, or ran past 3600 seconds` | Claude stopped with an error, or was still working after an hour and was stopped, so that it can't block the next night's run. | Read the lines above it in the log, then run the job again. |
 | `RUN_DIR must not contain a space` | The work folder's path has a space in it. | Move the work folder to a path without spaces and update `RESEARCH_DIR` in the plist. |
 | `no research skill at ...` | The script cannot find the skill in your clone, usually because the clone moved. | Fix the script's path in the plist. |
 
