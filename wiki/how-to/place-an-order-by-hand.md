@@ -40,7 +40,7 @@ A strategy with its own `runs:` times, such as a coin strategy, takes no order b
 Use this when the evening run made no orders for a strategy that should have some. One case: you added a strategy after that evening's run had finished.
 
 1. Open **Approve**.
-2. The **Propose now** card names the latest day with recorded signals and the trading day its orders would be for. Tap **Propose now**.
+2. The **Propose now** card names the trading day its orders would be for; **Learn more** names the day its signals are from. Tap **Propose now**.
 3. The notice says how many orders it made, how many the risk check blocked, and why any signal made no order.
 4. Approve the new orders on the same page before 09:35 on their trading day.
 

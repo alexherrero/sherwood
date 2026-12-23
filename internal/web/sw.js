@@ -96,11 +96,15 @@ self.addEventListener('push', function (event) {
 });
 
 // Tapping a notification brings the app forward on the alert's view, or
-// opens it there.
+// opens it there. An open page is asked to go there itself (app.js), because
+// navigate() can fail or be slow with the app already forward, leaving it on
+// the page it last showed. A page that does not answer is navigated from here,
+// and failing that the view is opened afresh.
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   const data = event.notification.data || {};
-  const target = new URL(viewPath(data.path), self.location.origin).href;
+  const path = viewPath(data.path);
+  const target = new URL(path, self.location.origin).href;
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (windows) {
       const open = windows.find(function (w) { return new URL(w.url).origin === self.location.origin; });
@@ -108,13 +112,31 @@ self.addEventListener('notificationclick', function (event) {
         return self.clients.openWindow(target);
       }
       return open.focus().then(function (w) {
-        return (w || open).navigate(target);
+        const page = w || open;
+        return askToOpen(page, path).then(function (going) {
+          return going ? undefined : page.navigate(target);
+        });
       }).catch(function () {
         return self.clients.openWindow(target);
       });
     })
   );
 });
+
+// askToOpen asks an open page to go to path. It resolves to true once the
+// page answers that it is going, and to false if it has not within a second.
+function askToOpen(page, path) {
+  return new Promise(function (resolve) {
+    const channel = new MessageChannel();
+    const answer = function (going) {
+      channel.port1.close();
+      resolve(going);
+    };
+    channel.port1.onmessage = function () { answer(true); };
+    setTimeout(function () { answer(false); }, 1000);
+    page.postMessage({ open: path }, [channel.port2]);
+  });
+}
 
 // viewPath keeps a notification to one of the app's own views: a single
 // lower-case path segment, never another site.

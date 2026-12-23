@@ -48,7 +48,7 @@ const (
 // approvalResults are the words Approvals shows after an action.
 var approvalResults = map[string]notice{
 	"approved": {Class: "notice--info", Title: "Approved.",
-		Body: "The risk check passed again. The order is sent at 9:35 am ET on its trading day, after one more check just before it goes."},
+		Body: "It goes out at its send time, after one more risk check."},
 	"declined": {Class: "notice--info", Title: "Declined.",
 		Body: "The order will not be sent. It stays in Orders with its history."},
 	"blocked": {Class: "notice--warning", Title: "Not approved: the risk check refused it.",
@@ -66,6 +66,11 @@ type approvalsData struct {
 	// Result is the outcome of the last action, if any.
 	Result *notice
 	Cards  []approvalCard
+	// ApproveBy is the one time every order still in time has to be approved
+	// by; "" when they differ, and then each card gives its own.
+	ApproveBy string
+	// CanApprove is true on an approval device.
+	CanApprove bool
 	// Propose is the Propose now card, or nil when no signals are recorded.
 	Propose *proposeNow
 	// Hand lists the strategies you can place an order by hand for, on an
@@ -74,42 +79,46 @@ type approvalsData struct {
 }
 
 // approvalCard is one order waiting for approval. Every figure is text
-// already formatted from the money types.
+// already formatted from the money types. The card shows the stock, the
+// action and the amount; opening it shows Why, and Learn more the rest.
 type approvalCard struct {
 	ID       int64
 	Symbol   string
 	Strategy string
 	Action   string
 	Badge    string
-	Shares   string
-	// Price says how it trades: the day limit, or at the open.
-	Price string
-	// Value is what the order is worth at its limit, or at the last close
-	// for a sell; "" when there is no close to value it at.
-	Value string
-	// Amount is the value alone, for Home's short rows; "" when unknown.
+	// Amount is what the order is worth at its limit, or about what a sell at
+	// the open is worth at the last close; "" with no close to value it at.
 	Amount string
-	// Session is the order's trading day, and Deadline when an approval has
-	// to land by: when it goes out. Late is true once that time has passed.
-	Session  string
+	// Why is one short sentence on why the rule wants it.
+	Why string
+	// Refused is why the risk check, run again for this page, would refuse the
+	// order now; empty when it passes.
+	Refused []string
+
+	// The rest is under Learn more. Price says how it trades, and Reason is
+	// the rule's own reason, a step to a line.
+	Shares string
+	Price  string
+	Reason []string
+	// Deadline is when the order goes out, so when an approval has to land
+	// by. Late is true once that time has passed.
 	Deadline string
 	Late     bool
-	// GoesOut says when the order goes out, such as "Goes out at 16:00 ET".
-	// Scheduled is true for an order sent at its strategy's next run rather
-	// than at 09:35.
-	GoesOut   string
-	Scheduled bool
-	// Reason is the rule's reason.
-	Reason string
 	// Explanation is the research feed's explanation of the order's signal,
-	// matched by its key, or nil when there is none from a fresh upload;
-	// then the card shows the rule's reason alone.
+	// matched by its key, or nil when there is none from a fresh upload.
 	Explanation *feedItemView
-	// Stored is the verdict stored when the order was proposed, and Now the
-	// risk check run again for this page.
-	Stored    []verdictLine
-	Now       []verdictLine
-	NowPassed bool
+	// Checks is the risk check run again for this page, and CheckWords its
+	// outcome in a few words.
+	Checks     []checkLine
+	CheckWords string
+}
+
+// checkLine is one check of the risk check run for a card.
+type checkLine struct {
+	Passed bool
+	Name   string
+	Detail string
 }
 
 // verdictLine is one check of a verdict.
@@ -167,6 +176,7 @@ func loadApprovals(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	if s.fromApprovalDevice(r) {
+		d.CanApprove = true
 		d.Hand = s.handLinksAll()
 	}
 	for _, o := range waiting {
@@ -176,9 +186,28 @@ func loadApprovals(s *Server, r *http.Request) (any, error) {
 		}
 		d.Cards = append(d.Cards, c)
 	}
+	d.ApproveBy = sharedDeadline(d.Cards)
 	return d, nil
 }
 
+// sharedDeadline is the deadline of every card still in time, or "" when they
+// differ or none is in time.
+func sharedDeadline(cards []approvalCard) string {
+	shared := ""
+	for _, c := range cards {
+		switch {
+		case c.Late:
+		case shared == "":
+			shared = c.Deadline
+		case shared != c.Deadline:
+			return ""
+		}
+	}
+	return shared
+}
+
+// card is one waiting order as Approvals shows it, with the risk check run
+// again.
 func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (approvalCard, error) {
 	deadline := sendTime(o)
 	snap, err := s.snapshot(ctx, tx, o, now)
@@ -196,42 +225,46 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 	words, badge := actionOf(o.Kind)
 	c := approvalCard{
 		ID: o.ID, Symbol: o.Symbol, Strategy: o.Strategy, Action: words, Badge: badge,
+		Why:         plainWhy(o.Kind, o.Reason),
 		Shares:      o.Quantity.String(),
-		Session:     day(o.Date),
-		Deadline:    when(deadline),
+		Reason:      reasonParts(o.Reason),
+		Deadline:    sendWords(deadline),
 		Late:        !now.Before(deadline),
-		GoesOut:     goesOut(deadline, now),
-		Scheduled:   o.Scheduled(),
-		Reason:      o.Reason,
 		Explanation: freshItem(explained, now),
-		Stored:      storedVerdict(o.Verdict),
-		NowPassed:   v.Passed(),
 	}
 	switch {
-	case o.Type == orders.DayLimitBuy && o.Price != nil:
-		c.Price = "Day limit " + dollars(o.Price.Money())
+	case o.Price != nil:
 		c.Amount = cents(o.Price.Mul(o.Quantity))
-		c.Value = c.Amount + " at the limit"
-	case o.Type == orders.LimitSell && o.Price != nil:
-		c.Price = "Limit sell at " + dollars(o.Price.Money())
-		c.Amount = cents(o.Price.Mul(o.Quantity))
-		c.Value = c.Amount + " at the limit"
-	case o.Type == orders.Stop && o.Price != nil:
-		c.Price = "Stop at " + dollars(o.Price.Money())
-		c.Amount = cents(o.Price.Mul(o.Quantity))
-		c.Value = c.Amount + " at the stop"
+		limit := dollars(o.Price.Money())
+		switch o.Type {
+		case orders.DayLimitBuy:
+			c.Price = "At most " + limit + " a share"
+		case orders.LimitSell:
+			c.Price = "At least " + limit + " a share"
+		default:
+			c.Price = "Stop at " + limit
+		}
 	default:
-		c.Price = "At the open"
+		c.Price = "Whatever it opens at"
 		if last, ok := snap.LastCloses[o.Symbol]; ok {
 			c.Amount = "about " + cents(last.Mul(o.Quantity))
-			c.Value = "About " + cents(last.Mul(o.Quantity)) + " at the last close of " + dollars(last.Money())
+			c.Price += "; it last closed at " + dollars(last.Money())
 		}
 	}
 	for _, r := range v.Results {
-		c.Now = append(c.Now, verdictLine{Passed: r.Passed, Text: r.Check + ". " + r.Detail})
+		c.Checks = append(c.Checks, checkLine{Passed: r.Passed, Name: r.Check, Detail: r.Detail})
+		if !r.Passed {
+			c.Refused = append(c.Refused, r.Detail)
+		}
 	}
-	if len(c.Now) == 0 {
-		c.Now = []verdictLine{{Text: "The risk check ran no checks."}}
+	switch {
+	case v.Passed():
+		c.CheckWords = fmt.Sprintf("Passes all %d risk checks", len(c.Checks))
+	case len(c.Checks) == 0:
+		c.CheckWords = "The risk check ran no checks"
+		c.Refused = []string{c.CheckWords + "."}
+	default:
+		c.CheckWords = fmt.Sprintf("Refused by %d of %d risk checks", len(c.Refused), len(c.Checks))
 	}
 	return c, nil
 }
@@ -267,6 +300,11 @@ func sendTime(o orders.Order) time.Time {
 		return *o.SendAt
 	}
 	return sendDeadline(o.Date)
+}
+
+// sendWords words a send time for a card: "9:35 am ET on Tue 17 Nov".
+func sendWords(at time.Time) string {
+	return at.In(clock.Eastern).Format("3:04 pm") + " ET on " + at.In(clock.Eastern).Format("Mon 2 Jan")
 }
 
 // goesOut words a send time: "Goes out at 16:00 ET" on now's date, with the

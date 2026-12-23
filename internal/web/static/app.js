@@ -1,8 +1,9 @@
 // Sherwood's only page script. It registers the service worker, which keeps
 // the app's shell (styles, script, manifest and icons) so the installed app
-// opens quickly; the worker never stores a page or any data. On Settings it
-// also turns on notifications: it asks the browser for a push subscription
-// and posts it to sherwood with the page's anti-forgery token.
+// opens quickly; the worker never stores a page or any data. It goes to a
+// notification's view when the worker asks. On Settings it also turns on
+// notifications: it asks the browser for a push subscription and posts it to
+// sherwood with the page's anti-forgery token.
 'use strict';
 
 if ('serviceWorker' in navigator) {
@@ -12,6 +13,37 @@ if ('serviceWorker' in navigator) {
       // from the NAS each time.
     });
   });
+}
+
+// Tapping a notification while the app is open: the worker names the view and
+// this page goes there, loading it fresh even when it is the one showing. The
+// path is held to one of the app's own views, as in the worker. Until the view
+// arrives the page says it is opening, so the old one is not taken for it.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('message', function (event) {
+    const path = event.data && event.data.open;
+    if (typeof path !== 'string' || !/^\/[a-z]{0,20}$/.test(path)) {
+      return;
+    }
+    if (event.ports[0]) {
+      event.ports[0].postMessage('going');
+    }
+    const main = document.getElementById('main');
+    if (main) {
+      const note = document.createElement('p');
+      note.setAttribute('role', 'status');
+      note.textContent = 'Opening…';
+      main.replaceChildren(note);
+    }
+    // Going back to this page brings its own content back.
+    window.addEventListener('pageshow', function (shown) {
+      if (shown.persisted) {
+        window.location.reload();
+      }
+    });
+    window.location.assign(path);
+  });
+  navigator.serviceWorker.startMessages();
 }
 
 // base64url text to bytes, for the VAPID public key.
