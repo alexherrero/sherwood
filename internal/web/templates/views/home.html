@@ -14,7 +14,7 @@
 {{- end}}
 <header class="page-head">
 <h1>Home</h1>
-<a class="stop-link" href="#stop">Stop</a>
+{{if not .Switch.On}}<a class="stop-link" href="#stop">Stop</a>{{end}}
 </header>
 {{with .Result -}}
 <section class="notice {{.Class}}" role="status" aria-label="Stop switch result">

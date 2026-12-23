@@ -341,11 +341,26 @@ func (s *Server) viewHandler(v view) http.Handler {
 	})
 }
 
-// waitingCount is how many orders you have not decided on, read fresh for the
-// Orders tab's badge on every page.
+// waitingCount is how many orders go out, or would, that you have not decided
+// on, read fresh for the Orders tab's badge on every page. It matches the count
+// Orders shows; if that can't be worked out, it counts every waiting order, so
+// a fault there never takes the other pages down.
 func (s *Server) waitingCount(r *http.Request) (int, error) {
+	plan, err := s.plan(r.Context())
+	if err == nil {
+		n := 0
+		for _, g := range plan.Groups {
+			for _, c := range g.Cards {
+				if c.Waits() {
+					n++
+				}
+			}
+		}
+		return n, nil
+	}
+	s.logger.Error("orders not planned for the badge", "reason", err.Error())
 	var n int
-	err := s.store.Reader().QueryRowContext(r.Context(),
+	err = s.store.Reader().QueryRowContext(r.Context(),
 		`SELECT count(*) FROM orders WHERE state = ?`, string(orders.AwaitingApproval)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("web: counting orders waiting for approval: %w", err)

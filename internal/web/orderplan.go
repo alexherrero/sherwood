@@ -103,7 +103,10 @@ type orderCard struct {
 	Why string
 	// Refused is why it will not go out, or empty.
 	Refused []string
-	Shares  string
+	// Alone is true when only the waiting orders ahead of it keep it from
+	// going, so you can still approve it by itself.
+	Alone  bool
+	Shares string
 	// Price says how it trades, and Reason is the rule's own reason, a step
 	// to a line.
 	Price  string
@@ -260,21 +263,23 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 	}
 
 	p := orderPlan{Automatic: auto.For(s.strategy, s.mode, "")}
-	taken := map[string][]risk.DayOrder{} // by session date: the orders that go
+	// By session date: the orders that go, and those of them you approved.
+	taken, approved := map[string][]risk.DayOrder{}, map[string][]risk.DayOrder{}
 	selling := map[string]money.Quantity{}
 	byStrategy := map[string][]orderCard{}
 	for _, o := range list {
 		day := o.Date.Format(clock.DateLayout)
 		sellKey := day + " " + o.Strategy + " " + o.Symbol
-		before := slices.Clone(taken[day])
+		before, own := slices.Clone(taken[day]), slices.Clone(approved[day])
 		if o.Side == signals.SideSell && o.State != orders.Approved {
 			for _, b := range list {
 				if b.State == orders.Approved && b.Side == signals.SideBuy && b.Date.Equal(o.Date) && sendTime(b).Equal(sendTime(o)) {
-					before = append(before, dayOrder(b, nil))
+					d := dayOrder(b, nil)
+					before, own = append(before, d), append(own, d)
 				}
 			}
 		}
-		c, held, err := s.card(ctx, tx, o, now, before, yours, selling[sellKey], auto.For(s.strategy, s.mode, o.Strategy))
+		c, held, err := s.card(ctx, tx, o, now, before, own, yours, selling[sellKey], auto.For(s.strategy, s.mode, o.Strategy))
 		if err != nil {
 			return orderPlan{}, err
 		}
@@ -285,8 +290,11 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 			p.Approve = append(p.Approve, o.ID)
 		}
 		if c.Waits() || c.State == cardApproved {
-			taken[day] = append(taken[day], risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o),
-				Value: c.value, Open: c.buy})
+			d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Value: c.value, Open: c.buy}
+			taken[day] = append(taken[day], d)
+			if c.State == cardApproved {
+				approved[day] = append(approved[day], d)
+			}
 			if !c.buy && c.Waits() {
 				selling[sellKey] = selling[sellKey].Add(o.Quantity)
 			}
@@ -368,16 +376,19 @@ func (p orderPlan) goingIDs() map[int64]string {
 
 // card is one order as Orders shows it, with the risk check run again as if
 // the orders in before went first, and not those in skip, and selling shares
-// were already being sold.
+// were already being sold. own are those of before that you approved: an order
+// refused with before but not with own is only over a limit the waiting orders
+// ahead of it fill.
 // The second result is why nothing goes out at all, or "".
-func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, before []risk.DayOrder,
+func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, before, own []risk.DayOrder,
 	skip []int64, selling money.Quantity, automatic bool) (orderCard, string, error) {
 	at := sendTime(o)
 	snap, err := s.snapshot(ctx, tx, o, now, skip...)
 	if err != nil {
 		return orderCard{}, "", err
 	}
-	snap.DayOrders = append(snap.DayOrders, before...)
+	day := snap.DayOrders
+	snap.DayOrders = append(slices.Clone(day), before...)
 	v := s.checker.Check(riskOrder(o), snap)
 	explained, err := feed.Explanation(ctx, tx, o.Key)
 	if err != nil {
@@ -440,6 +451,16 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 	default:
 		c.CheckWords = fmt.Sprintf("Refused by %d of %d risk checks", refusals, len(c.Checks))
 	}
+	if o.State == orders.AwaitingApproval && len(c.Refused) > 0 && len(own) < len(before) {
+		snap.DayOrders = append(slices.Clone(day), own...)
+		c.Alone = true
+		for _, r := range s.checker.Check(riskOrder(o), snap).Results {
+			c.Alone = c.Alone && (r.Passed || r.Check == risk.CheckSwitch)
+		}
+		if c.Alone {
+			c.Refused = []string{"The orders ahead of it reach a limit. Decline one of them to make room."}
+		}
+	}
 	if o.State == orders.AwaitingApproval && len(c.Refused) == 0 {
 		why, err := execution.Oversold(ctx, tx, o, selling)
 		if err != nil {
@@ -462,9 +483,6 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		c.State = cardGoing
 	default:
 		c.State = cardAsking
-	}
-	if o.State == orders.Declined {
-		held = ""
 	}
 	return c, held, nil
 }

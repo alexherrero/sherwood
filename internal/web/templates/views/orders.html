@@ -19,7 +19,7 @@
 <div class="col-side">
 {{if .Groups -}}
 <section class="card batch" aria-labelledby="batch">
-{{if .Held -}}
+{{if and .Held .Total -}}
 <h2 class="batch-title" id="batch">{{.Total}} {{if eq .Total 1}}order{{else}}orders{{end}} on hold</h2>
 {{- else if .Asking -}}
 <h2 class="batch-title" id="batch">{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval</h2>
@@ -108,7 +108,7 @@
 <li class="row"><span class="row-label">Price</span><span class="row-value">{{.Price}}</span></li>
 <li class="row"><span class="row-label">Goes out</span><span class="row-value">{{.Deadline}}</span></li>
 </ul>
-{{if and $.Data.CanApprove (eq .State "asking") -}}
+{{if and $.Data.CanApprove (not $.Data.Held) (or (eq .State "asking") (and .Alone (not $.Data.Automatic))) -}}
 <form method="post" action="/approvals/approve">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
 <input type="hidden" name="order" value="{{.ID}}">

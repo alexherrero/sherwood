@@ -62,11 +62,11 @@
 <p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Trading does not use the feed.</p>
 </section>
 {{- end}}
-<p class="field-hint">Written by an AI from public web pages. It can be wrong, so check the sources.</p>
+<p class="field-hint">Written by an AI from public web pages. It can be wrong, so check the sources.{{if .OptedIn}} A stock you add may be bought automatically.{{end}}</p>
 <details class="info">
 {{template "info" "AI Ideas"}}
 <p>The latest feed arrived {{.Arrived}}. {{.Accepted}} {{if eq .Accepted 1}}item was{{else}}items were{{end}} kept{{if .Dropped}} and {{.Dropped}} dropped{{end}}. Nothing here can place or approve an order.</p>
-<p>{{if .OptedIn}}The rules of {{range $j, $n := .OptedIn}}{{if $j}}, {{end}}{{$n}}{{end}} also run over the watchlist, so they may suggest buying what you add.{{else}}No strategy runs its rules over the watchlist yet, so adding a stock fetches its prices and tells the research job, but makes no signal.{{end}} Only an approval device can add one.</p>
+<p>{{if .OptedIn}}The rules of {{range $j, $n := .OptedIn}}{{if $j}}, {{end}}{{$n}}{{end}} also run over the watchlist, so they may buy what you add.{{else}}No strategy runs its rules over the watchlist yet, so adding a stock fetches its prices and tells the research job, but makes no signal.{{end}} Only an approval device can add one.</p>
 </details>
 {{if .Candidates -}}
 <div class="stack ideas">

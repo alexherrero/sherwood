@@ -84,7 +84,7 @@
 {{with .Paper -}}
 {{if .Started -}}
 <ul class="rows">
-<li class="row"><span class="row-label">Began</span><span class="row-value">{{.Since}}: {{.Start}}</span></li>
+<li class="row"><span class="row-label">Began<span class="row-meta">{{.Since}}</span></span><span class="row-value">{{.Start}}</span></li>
 <li class="row"><span class="row-label">Now</span><span class="row-value">{{if .Now}}{{.Now}}{{else}}Not valued: a holding has no checked close yet{{end}}</span></li>
 {{if .Now}}<li class="row"><span class="row-label">Return</span><span class="row-value delta {{.Return.Class}}">{{.Return.Text}}</span></li>{{end}}
 <li class="row"><span class="row-label">Weeks so far<span class="row-meta">Live mode needs at least {{$.Data.Gate.MinWeeks}}</span></span><span class="row-value">{{$.Data.Gate.PaperWeeks}}</span></li>

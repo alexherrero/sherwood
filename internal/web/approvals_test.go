@@ -765,3 +765,50 @@ func TestAnUnreadableSettingDoesNotStopADecline(t *testing.T) {
 		t.Errorf("the order is %s", got)
 	}
 }
+
+// With automatic orders off nothing ahead of it is sure to go, so an order
+// only the waiting ones crowd out can still be approved by itself.
+func TestACrowdedOutOrderCanBeApprovedAlone(t *testing.T) {
+	f := newFixture(t)
+	f.propose(signals.KindBuy, "AAA", "1", "12.00")
+	last := f.propose(signals.KindBuy, "CCC", "1", "12.00")
+	f.checker.setPerDay(1)
+	page := f.phonePage("/approvals")
+	wantIn(t, page, "The orders ahead of it reach a limit. Decline one of them to make room.")
+	wantNotIn(t, page, "Approve only")
+
+	f.setAuto("off")
+	wantIn(t, f.phonePage("/approvals"), "Approve only AAA", "Approve only CCC")
+	wantApprovals(t, f.act(approvePath, last.ID, fromAddr(phoneAddr)), "approved")
+	page = f.phonePage("/approvals")
+	wantIn(t, page, fmt.Sprintf(`order--approved" id="order-%d"`, last.ID), "orders are at the limit")
+	wantNotIn(t, page, "Approve only")
+}
+
+// The tab's count is the page's: an order that won't go, or that you have
+// approved, needs nothing from you.
+func TestTheTabCountsWhatThePageCounts(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "1", "12.00")
+	f.propose(signals.KindBuy, "CCC", "1", "12.00")
+	f.checker.setPerDay(1)
+	wantIn(t, f.page("/settings"), `aria-label="Orders, 1 waiting"`)
+	f.all(o.ID)
+	wantNotIn(t, f.page("/settings"), "views-badge")
+}
+
+// With only declined orders left, the page still says the switch is on, and
+// offers no Undo that would fail.
+func TestADeclinedOrderAloneStillShowsTheHold(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "1", "12.00")
+	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "declined")
+	wantIn(t, f.phonePage("/approvals"), "Undo")
+	if _, _, err := f.stop.Throw(context.Background(), halt.Operator, "made up"); err != nil {
+		t.Fatal(err)
+	}
+	page := f.phonePage("/approvals")
+	wantIn(t, page, "No order goes out for now.", "No orders are going out")
+	wantNotIn(t, page, "Undo", "0 orders on hold")
+	wantNotIn(t, f.page("/"), `class="stop-link"`)
+}

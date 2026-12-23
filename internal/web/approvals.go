@@ -244,16 +244,21 @@ func (s *Server) decline(w http.ResponseWriter, r *http.Request) {
 
 // goingNow is the orders that go out as things stand.
 func (s *Server) goingNow(ctx context.Context) (map[int64]string, error) {
-	tx, err := s.store.Reader().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	p, err := s.planOrders(ctx, tx, s.clock.Now())
+	p, err := s.plan(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return p.goingIDs(), nil
+}
+
+// plan is planOrders in a read transaction of its own.
+func (s *Server) plan(ctx context.Context) (orderPlan, error) {
+	tx, err := s.store.Reader().BeginTx(ctx, nil)
+	if err != nil {
+		return orderPlan{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return s.planOrders(ctx, tx, s.clock.Now())
 }
 
 // newcomers are the stocks in after but not in before, in order.

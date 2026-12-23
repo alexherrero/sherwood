@@ -1918,6 +1918,7 @@ details[open] > summary .chevron {
   }
 
   .columns--orders > .col-side:not(:only-child) {
+    grid-row: 1 / span 2;
     position: sticky;
     top: var(--space-5);
   }

@@ -166,7 +166,7 @@
 <li class="row"><span class="row-label">{{.Words}}{{if .Tightened}}<span class="row-meta">Made stricter {{.Tightened}}</span>{{end}}</span><span class="row-value">{{.Value}}</span></li>
 {{- end}}
 </ul>
-<details class="info" id="tighten">
+<details class="fold" id="tighten">
 <summary>Make a limit stricter{{template "chevron"}}</summary>
 <form class="card-body stack" method="post" action="/settings/strategies/limits">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
