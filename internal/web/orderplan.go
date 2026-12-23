@@ -238,20 +238,52 @@ func turn(o orders.Order) int {
 	return n
 }
 
-// place is where the strategy file lists a strategy, or after them all.
-func (s *Server) place(strategy string) int {
+// place is where o's send comes among the sends at one time: 0 for the 09:35
+// send, then each strategy with its own runs, in the strategy file's order.
+func (s *Server) place(o orders.Order) int {
+	if !o.Scheduled() {
+		return 0
+	}
 	for i, def := range s.strategy.Strategies {
-		if def.Name == strategy {
-			return i
+		if def.Name == o.Strategy {
+			return i + 1
 		}
 	}
-	return len(s.strategy.Strategies)
+	return len(s.strategy.Strategies) + 1
+}
+
+// placed is an order the plan has worked through and that may take a place in
+// the day's limits.
+type placed struct {
+	order orders.Order
+	state string
+	day   risk.DayOrder
+}
+
+// ahead is what counts against o of the orders worked through before it, and
+// those of them you approved. An order that needs your approval first does not
+// count against one that goes without it, and one left behind by its send
+// counts only within that send.
+func (s *Server) ahead(o orders.Order, through []placed) (all, own []risk.DayOrder) {
+	for _, p := range through {
+		sameSend := sendTime(p.order).Equal(sendTime(o)) && s.place(p.order) == s.place(o)
+		switch {
+		case !p.order.Date.Equal(o.Date),
+			p.state == cardAsking && o.State == orders.Approved,
+			p.state == cardDue && !sameSend:
+			continue
+		case p.state == cardApproved:
+			own = append(own, p.day)
+		}
+		all = append(all, p.day)
+	}
+	return all, own
 }
 
 // planOrders works out what happens to each order still to be sent, by going
 // through them as the send does and counting each one that goes against the
-// next. A waiting sell also counts the buys you approved that would go, though
-// they come after it, so it never takes their place.
+// next. A waiting sell also counts the buys of its send that you approved and
+// that would go, though they come after it, so it never takes their place.
 func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (orderPlan, error) {
 	auto, err := limits.ReadAutomatic(ctx, tx)
 	if err != nil {
@@ -267,10 +299,10 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 		if c := sendTime(a).Compare(sendTime(b)); c != 0 {
 			return c
 		}
-		// Strategies with their own runs send one after the other, even at the
-		// same time.
-		if a.Scheduled() && b.Scheduled() && a.Strategy != b.Strategy {
-			return s.place(a.Strategy) - s.place(b.Strategy)
+		// At one time the 09:35 send comes first, then each strategy's own run
+		// in turn.
+		if c := s.place(a) - s.place(b); c != 0 {
+			return c
 		}
 		if c := turn(a) - turn(b); c != 0 {
 			return c
@@ -285,19 +317,15 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 	}
 
 	p := orderPlan{Automatic: auto.For(s.strategy, s.mode, "")}
-	// By session date: the orders that go, and those of them you approved.
-	taken, approved := map[string][]risk.DayOrder{}, map[string][]risk.DayOrder{}
+	var through []placed
 	selling := map[string]money.Quantity{}
 	byStrategy := map[string][]orderCard{}
-	done := map[int64]bool{}
 	for _, o := range list {
-		done[o.ID] = true
-		day := o.Date.Format(clock.DateLayout)
-		sellKey := day + " " + o.Strategy + " " + o.Symbol
-		before, own := slices.Clone(taken[day]), slices.Clone(approved[day])
+		sellKey := o.Date.Format(clock.DateLayout) + " " + o.Strategy + " " + o.Symbol
+		before, own := s.ahead(o, through)
 		if o.Side == signals.SideSell && o.State != orders.Approved {
 			for _, b := range list {
-				if done[b.ID] || b.State != orders.Approved || b.Side != signals.SideBuy || !b.Date.Equal(o.Date) || sendTime(b).Before(sendTime(o)) {
+				if b.State != orders.Approved || b.Side != signals.SideBuy || !sendTime(b).Equal(sendTime(o)) || s.place(b) != s.place(o) {
 					continue
 				}
 				snap, err := s.snapshot(ctx, tx, b, now, yours...)
@@ -323,10 +351,7 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 		}
 		if c.Waits() || c.State == cardApproved {
 			d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Value: c.value, Open: c.buy}
-			taken[day] = append(taken[day], d)
-			if c.State == cardApproved {
-				approved[day] = append(approved[day], d)
-			}
+			through = append(through, placed{order: o, state: c.State, day: d})
 			if !c.buy && c.Waits() {
 				selling[sellKey] = selling[sellKey].Add(o.Quantity)
 			}
@@ -493,6 +518,11 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 			c.Alone = c.Alone && (r.Passed || r.Check == risk.CheckSwitch)
 		}
 		if c.Alone {
+			why, err := execution.Oversold(ctx, tx, o, money.Quantity{})
+			if err != nil {
+				return orderCard{}, "", err
+			}
+			c.Alone = why == ""
 			c.Refused = []string{"The orders ahead of it reach a limit. Decline one of them to make room."}
 		}
 	}

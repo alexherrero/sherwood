@@ -485,18 +485,27 @@ func TestApproveRechecksAndApproves(t *testing.T) {
 	}
 }
 
-func TestApproveBlocksAnOrderTheCheckNowRefuses(t *testing.T) {
+// notApproved taps Approve on an order the check refuses, and returns the page
+// it leads to.
+func (f *fixture) notApproved(id int64) string {
+	f.t.Helper()
+	w := f.act(approvePath, id, fromAddr(phoneAddr))
+	if w.Code != http.StatusSeeOther || !strings.HasPrefix(w.Header().Get("Location"), "/approvals?"+noticeParam+"=") {
+		f.t.Fatalf("a refused approval = %d to %q", w.Code, w.Header().Get("Location"))
+	}
+	if got := f.order(id).State; got != orders.AwaitingApproval {
+		f.t.Errorf("a refused approval moved the order to %s", got)
+	}
+	return f.phonePage(w.Header().Get("Location"))
+}
+
+func TestARefusedApprovalLeavesTheOrderWaiting(t *testing.T) {
 	f := newFixture(t)
 	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	f.checker.setRefuse(true)
-	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "blocked")
-	got, e := f.order(o.ID), f.lastEvent(o.ID)
-	if got.State != orders.Blocked || e.Actor != orders.Risk {
-		t.Fatalf("after a refused approval: state %s, last event %+v", got.State, e)
-	}
-	if !strings.Contains(e.Reason, "Cash only: Cash covers it") || !strings.Contains(got.Verdict, "Refused: Cash only.") {
-		t.Errorf("the blocked order's reason %q, verdict %q", e.Reason, got.Verdict)
-	}
+	wantIn(t, f.notApproved(o.ID), "AAA was not approved.", "Cash covers it, made up for the test. The order still waits.")
+	f.checker.setRefuse(false)
+	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "approved")
 }
 
 func TestDeclineDeclines(t *testing.T) {
@@ -628,7 +637,7 @@ func TestTheApprovalSnapshotReadsHoldingsCashAndTheSessionsOrders(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	wantApprovals(t, f.act(approvePath, o.ID, fromAddr(phoneAddr)), "blocked")
+	f.act(approvePath, o.ID, fromAddr(phoneAddr))
 	_, snap := f.checker.last(t)
 	if !snap.Held["BBB"].Equal(money.MustParseQuantity("5")) || !snap.Cash.Equal(money.MustParseMoney("1000.00")) {
 		t.Errorf("held %v, cash %s", snap.Held, snap.Cash)
@@ -811,4 +820,39 @@ func TestADeclinedOrderAloneStillShowsTheHold(t *testing.T) {
 	wantIn(t, page, "No order goes out for now.", "No orders are going out")
 	wantNotIn(t, page, "Undo", "0 orders on hold")
 	wantNotIn(t, f.page("/"), `class="stop-link"`)
+}
+
+// Sends are planned one at a time: with automatic orders off, one that waits
+// for you holds no place against one you approved for a later send, and the
+// 09:35 send comes before a strategy's own run at 09:35.
+func TestSendsArePlannedOneAtATime(t *testing.T) {
+	f := newFixture(t)
+	s := f.srv
+	at := func(hour, minute int) *time.Time {
+		v := time.Date(2026, 11, 17, hour, minute, 0, 0, clock.Eastern)
+		return &v
+	}
+	day := date(t, session)
+	daily := orders.Order{Date: day, Strategy: "steady", State: orders.AwaitingApproval}
+	run := orders.Order{Date: day, Strategy: "coin", SendAt: at(10, 0), State: orders.Approved}
+	if s.place(daily) != 0 || s.place(orders.Order{Date: day, Strategy: "coin", SendAt: at(9, 35)}) == 0 {
+		t.Error("the 09:35 send does not come first")
+	}
+	for _, tc := range []struct {
+		state string
+		o     orders.Order
+		want  int
+	}{
+		{cardAsking, run, 0},
+		{cardGoing, run, 1},
+		{cardApproved, run, 1},
+		{cardDue, run, 0},
+		{cardDue, daily, 1},
+		{cardAsking, daily, 1},
+	} {
+		all, own := s.ahead(tc.o, []placed{{order: daily, state: tc.state}})
+		if len(all) != tc.want || (len(own) == 1) != (tc.state == cardApproved) {
+			t.Errorf("%s against %s: %d counted, %d yours; want %d", tc.state, tc.o.Strategy, len(all), len(own), tc.want)
+		}
+	}
 }

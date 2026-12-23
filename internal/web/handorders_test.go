@@ -169,10 +169,10 @@ func TestHandOrdersBySharesAddAndSell(t *testing.T) {
 	}
 }
 
-// TestApprovingASellPastTheBookBlocksIt checks approval adds up the
+// TestApprovingASellPastTheBookIsRefused checks approval adds up the
 // strategy's sells: a rule's sell of all 5 shares, approved after a hand
-// sell of 2, would sell 7 of 5, so it is blocked.
-func TestApprovingASellPastTheBookBlocksIt(t *testing.T) {
+// sell of 2, would sell 7 of 5, so it is refused and keeps waiting.
+func TestApprovingASellPastTheBookIsRefused(t *testing.T) {
 	f := handFixture(t, true, nil)
 	ctx := context.Background()
 	var rule orders.Order
@@ -190,11 +190,7 @@ func TestApprovingASellPastTheBookBlocksIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.placeHand("test-hold", phoneAddr, "t-hand", handSide, "sell", handSymbol, "KO", handShares, "2")
-	wantApprovals(t, f.act(approvePath, rule.ID, fromAddr(phoneAddr)), "blocked")
-	if o := f.order(rule.ID); o.State != orders.Blocked ||
-		!strings.Contains(f.lastEvent(rule.ID).Reason, "2 are already in approved sells for Tue 17 Nov, so this sell of 5 would sell more than it holds") {
-		t.Errorf("rule's sell %s: %q", o.State, f.lastEvent(rule.ID).Reason)
-	}
+	wantIn(t, f.notApproved(rule.ID), "2 are already in approved sells for Tue 17 Nov, so this sell of 5 would sell more than it holds")
 }
 
 // TestAHandOrdersNoticeShowsOnlyOnItsOwnPage checks one action's outcome

@@ -231,8 +231,7 @@ type run struct {
 	// sells, stops and buys are the session's approved orders, with those
 	// still waiting for approval after the approved ones (see claim).
 	sells, stops, buys []orders.Order
-	// yours are the buys you approved that are still to go this session, at
-	// this send or a later one.
+	// yours are the buys of this send that you approved.
 	yours []orders.Order
 	// resting are each book's stops resting at the broker.
 	resting map[book][]orders.Order
@@ -388,9 +387,6 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 			}
 			continue
 		}
-		if o.State == orders.Approved && !auto && o.Side == signals.SideBuy && dueAt(o).After(e.clock.Now()) {
-			r.yours = append(r.yours, o) // another strategy's, for a later send
-		}
 		counts, err := r.counts(ctx, q, o)
 		if err != nil {
 			return nil, err
@@ -402,8 +398,9 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 	// What you approved goes before what goes without a tap, so an automatic
 	// buy never takes your own buy's place in the day's limits. Sells go before
 	// buys all the same, so an automatic sell is checked with your buys counted
-	// (see sell).
-	r.yours = append(r.yours, r.buys...)
+	// (see sell). This holds within one send: strategies that send at other
+	// times take the day's limits in the order their sends come.
+	r.yours = slices.Clone(r.buys)
 	r.sells, r.buys = append(r.sells, waitingSells...), append(r.buys, waitingBuys...)
 	open, err := orders.InState(ctx, q, orders.Accepted, orders.PartiallyFilled)
 	if err != nil {

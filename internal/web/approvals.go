@@ -68,8 +68,6 @@ var approvalResults = map[string]notice{
 	"undone": {Class: "notice--info", Title: "Decline undone.", Body: "The order is waiting again."},
 	"stays": {Class: "notice--warning", Title: "That order stays declined.",
 		Body: "Only an order you declined can come back, and only before its send time, with trading not halted since."},
-	"blocked": {Class: "notice--warning", Title: "Not approved: the risk check refused it.",
-		Body: "The check was run again when you approved, and the order would now break a limit, so it is blocked and will not be sent. Activity shows the reasons."},
 	"late": {Class: "notice--warning", Title: "Too late to change it.",
 		Body: "Its send time has passed. Activity shows what happened to it."},
 	"expired": {Class: "notice--warning", Title: "That order has expired.",
@@ -168,40 +166,56 @@ func backToApprovals(w http.ResponseWriter, r *http.Request, result string) {
 // why.
 var errStop = errors.New("web: nothing to change")
 
-// approve re-runs the risk check on a waiting order and approves it, or
-// blocks it if the check now refuses. It refuses an order that is no longer
-// waiting, and one whose send time has passed.
+// approve re-runs the risk check on a waiting order and approves it. One the
+// check refuses now is left waiting, as Approve all does, and the outcome says
+// why: what refuses it may change before its send, which checks it again. It
+// refuses an order that is no longer waiting, and one whose send time has
+// passed.
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	device, _ := callerAddr(r) // the device check already passed, so this is set
-	s.act(w, r, func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
+	var why string
+	outcome, o, err := s.change(r, func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
 		if !now.Before(sendTime(o)) {
 			return "late", nil, nil
 		}
-		if why, err := execution.Oversold(ctx, tx, o, money.Quantity{}); err != nil || why != "" {
-			if err != nil {
-				return "", nil, err
-			}
-			return "blocked", &orders.Change{To: orders.Blocked, Actor: orders.Risk,
-				Reason: "Refused when you approved it on the approval device " + device.String() + ": " + why}, nil
-		}
-		snap, err := s.snapshot(ctx, tx, o, now)
-		if err != nil {
-			return "", nil, err
-		}
-		v := s.checker.Check(riskOrder(o), snap)
-		if !v.Passed() {
-			why := v.Reason()
-			if why == "" {
-				why = "The risk check did not pass the order."
-			}
-			return "blocked", &orders.Change{To: orders.Blocked, Actor: orders.Risk,
-				Reason:  "Refused when you approved it on the approval device " + device.String() + ": " + why,
-				Verdict: v.String()}, nil
+		v, refused, err := s.refusal(ctx, tx, o, now)
+		if why = refused; err != nil || why != "" {
+			return "refused", nil, err
 		}
 		return "approved", &orders.Change{To: orders.Approved, Actor: orders.Operator,
 			Reason:  "You approved it on the approval device " + device.String() + ". The risk check passed again.",
 			Verdict: v.String()}, nil
-	})
+	}, orders.AwaitingApproval)
+	if err != nil {
+		s.failed(w, r)
+		return
+	}
+	if outcome == "refused" {
+		s.tell(w, r, notice{Class: "notice--warning", Title: o.Symbol + " was not approved.", Body: why + " The order still waits."})
+		return
+	}
+	backToApprovals(w, r, outcome)
+}
+
+// refusal runs the risk check on o as an approval does, and says why it can't
+// be approved now, or "".
+func (s *Server) refusal(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Verdict, string, error) {
+	why, err := execution.Oversold(ctx, tx, o, money.Quantity{})
+	if err != nil {
+		return risk.Verdict{}, "", err
+	}
+	snap, err := s.snapshot(ctx, tx, o, now)
+	if err != nil {
+		return risk.Verdict{}, "", err
+	}
+	v := s.checker.Check(riskOrder(o), snap)
+	if why == "" && !v.Passed() {
+		why = "The risk check did not pass it."
+		if ref := v.Refusals(); len(ref) > 0 {
+			why = ref[0].Detail
+		}
+	}
+	return v, why, nil
 }
 
 // decline declines an order that waits, or that you approved and has not been
@@ -396,20 +410,9 @@ func (s *Server) approveAll(w http.ResponseWriter, r *http.Request) {
 				left = append(left, o.Symbol+": its send time has passed.")
 				continue
 			}
-			why, err := execution.Oversold(ctx, tx, o, money.Quantity{})
+			v, why, err := s.refusal(ctx, tx, o, now)
 			if err != nil {
 				return err
-			}
-			snap, err := s.snapshot(ctx, tx, o, now)
-			if err != nil {
-				return err
-			}
-			v := s.checker.Check(riskOrder(o), snap)
-			if why == "" && !v.Passed() {
-				why = "the risk check did not pass it."
-				if ref := v.Refusals(); len(ref) > 0 {
-					why = ref[0].Detail
-				}
 			}
 			if why != "" {
 				left = append(left, o.Symbol+": "+why)
@@ -499,16 +502,6 @@ func (s *Server) failed(w http.ResponseWriter, r *http.Request) {
 // decide works out what an action does to an order: the outcome to show, and
 // the change to make, if any.
 type decide func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error)
-
-// act runs one action on a waiting order and goes back with its outcome.
-func (s *Server) act(w http.ResponseWriter, r *http.Request, fn decide) {
-	outcome, _, err := s.change(r, fn, orders.AwaitingApproval)
-	if err != nil {
-		s.failed(w, r)
-		return
-	}
-	backToApprovals(w, r, outcome)
-}
 
 // change runs one action in a single write transaction: it reads the order,
 // checks it is in one of the states from, and makes the change fn asks for. An
