@@ -55,7 +55,7 @@
 {{- else -}}
 <p>Automatic orders are off, so an order you don't approve is not sent, and expires.</p>
 {{- end}}
-<p>Every order passes the risk check again just before it goes. <a href="/settings#automatic">Change automatic orders</a></p>
+<p>Every order passes the risk check again just before it goes. You can send one anyway over a limit you set, such as orders in a day. The cash, the shares held, market hours, the stop switch and buying and selling one stock in a day always hold. <a href="/settings#automatic">Change automatic orders</a></p>
 </details>
 </section>
 {{- else -}}
@@ -102,7 +102,7 @@
 <li class="order order--{{.State}}" id="order-{{.ID}}">
 <details>
 <summary>
-<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{template "chevron"}}{{if eq .State "approved"}}<span class="badge badge--passed">Approved</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
+<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{template "chevron"}}{{if eq .State "approved"}}<span class="badge badge--passed">{{if .Over}}Sending anyway{{else}}Approved{{end}}</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
 </summary>
 <div class="order-body">
 <p>{{.Why}}</p>
@@ -135,14 +135,36 @@
 <h3 class="field-label">{{.CheckWords}}</h3>
 <ul class="rows">
 {{- range .Checks}}
-<li class="row order-check"><span class="row-label">{{.Name}}<span class="row-meta">{{.Detail}}</span></span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
+<li class="row order-check"><span class="row-label">{{.Name}}<span class="row-meta">{{.Detail}}</span></span><span class="badge {{if .Passed}}badge--passed{{else if .Overridden}}badge--waiting{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else if .Overridden}}Overridden{{else}}Refused{{end}}</span></li>
 {{- end}}
 </ul>
 </details>
 </div>
 </details>
 {{if eq .State "refused"}}<p class="order-warning">{{range $i, $why := .Refused}}{{if $i}} {{end}}{{$why}}{{end}}</p>{{end}}
-{{if and $.Data.CanApprove (or .CanDecline (not $.Data.Held)) -}}
+{{if and $.Data.CanApprove (not $.Data.Held) .CanOverride (eq .State "refused") -}}
+<details class="order-over">
+<summary><span class="button-quiet">Send anyway<span class="visually-hidden"> {{.Symbol}}</span></span></summary>
+{{with .Limits -}}
+<p>This goes over {{if eq (len .) 1}}a limit you set{{else}}limits you set{{end}}:</p>
+<ul>
+{{- range .}}
+<li><strong>{{.Name}}.</strong> {{.Detail}}</li>
+{{- end}}
+</ul>
+<p>It goes on top of {{if eq (len .) 1}}that limit{{else}}those limits{{end}}, so it takes no other order's place.</p>
+{{- end}}
+<form method="post" action="/approvals/override">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="order" value="{{.ID}}">
+{{- range .Limits}}
+<input type="hidden" name="limit" value="{{.Name}}">
+{{- end}}
+<button type="submit" class="button button--primary button--full">Send {{.Symbol}} anyway</button>
+</form>
+</details>
+{{- end}}
+{{if and $.Data.CanApprove (or .CanDecline (and .CanUndo (not $.Data.Held))) -}}
 <form class="order-act" method="post" action="/approvals/{{if .CanDecline}}decline{{else}}undo{{end}}">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
 <input type="hidden" name="order" value="{{.ID}}">

@@ -124,7 +124,13 @@ type orderCard struct {
 	Refused []string
 	// Alone is true when only the waiting orders ahead of it keep it from
 	// going, so you can still approve it by itself.
-	Alone  bool
+	Alone bool
+	// Limits are the limits of yours that refuse it, and CanOverride is true
+	// when nothing else does, so you can send it anyway.
+	Limits      []checkLine
+	CanOverride bool
+	// Over is true when you approved it over a limit.
+	Over   bool
 	Shares string
 	// Price says how it trades, and Reason is the rule's own reason, a step
 	// to a line.
@@ -140,9 +146,10 @@ type orderCard struct {
 	Checks     []checkLine
 	CheckWords string
 
-	at    time.Time
-	value money.Money
-	buy   bool
+	at      time.Time
+	value   money.Money
+	buy     bool
+	blocked bool // refused as it was proposed, so it never waited for you
 }
 
 // Waits reports whether the order still waits for a decision of yours.
@@ -151,13 +158,18 @@ func (c orderCard) Waits() bool {
 }
 
 // CanDecline reports whether Decline is offered.
-func (c orderCard) CanDecline() bool { return c.State != cardDeclined }
+func (c orderCard) CanDecline() bool { return c.State != cardDeclined && !c.blocked }
+
+// CanUndo reports whether Undo is offered.
+func (c orderCard) CanUndo() bool { return c.State == cardDeclined }
 
 // checkLine is one check of the risk check run for a card.
 type checkLine struct {
 	Passed bool
-	Name   string
-	Detail string
+	// Overridden is true for a limit you chose to go over.
+	Overridden bool
+	Name       string
+	Detail     string
 }
 
 // loadOrders reads the orders still to be sent and runs the risk check on
@@ -191,7 +203,8 @@ func loadOrders(s *Server, r *http.Request) (any, error) {
 }
 
 // upcoming lists the orders Orders shows: every one waiting for approval, and
-// those you approved or declined whose send time has not come.
+// those whose send time has not come that you approved or declined, or that the
+// risk check refused as they were proposed.
 func (s *Server) upcoming(ctx context.Context, tx *sql.Tx, now time.Time) ([]orders.Order, error) {
 	list, err := orders.InState(ctx, tx, orders.AwaitingApproval)
 	if err != nil {
@@ -223,7 +236,20 @@ func (s *Server) upcoming(ctx context.Context, tx *sql.Tx, now time.Time) ([]ord
 			return nil, err
 		}
 		for _, o := range day {
-			if o.State != orders.Declined || !now.Before(sendTime(o)) {
+			if !now.Before(sendTime(o)) {
+				continue
+			}
+			if o.State == orders.Blocked {
+				ok, err := reopens(ctx, tx, o)
+				if err != nil {
+					return nil, err
+				}
+				if ok {
+					list = append(list, o)
+				}
+				continue
+			}
+			if o.State != orders.Declined {
 				continue
 			}
 			hist, err := orders.History(ctx, tx, o.ID)
@@ -236,6 +262,29 @@ func (s *Server) upcoming(ctx context.Context, tx *sql.Tx, now time.Time) ([]ord
 		}
 	}
 	return list, nil
+}
+
+// reopens reports whether you could still send an order the risk check refused:
+// one refused as it was proposed, with no halt since.
+func reopens(ctx context.Context, tx *sql.Tx, o orders.Order) (bool, error) {
+	ok, err := orders.Reopens(ctx, tx, o)
+	if err != nil || !ok {
+		return false, err
+	}
+	halted, err := haltedSince(ctx, tx, o.Updated)
+	return !halted, err
+}
+
+// find is the card of the order with this id.
+func (p orderPlan) find(id int64) (orderCard, bool) {
+	for _, g := range p.Groups {
+		for _, c := range g.Cards {
+			if c.ID == id {
+				return c, true
+			}
+		}
+	}
+	return orderCard{}, false
 }
 
 // turn is where an order comes in its send, as the execution layer takes them:
@@ -381,7 +430,7 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 			p.Approve = append(p.Approve, o.ID)
 		}
 		if c.Waits() || c.State == cardApproved {
-			d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Value: c.value, Open: c.buy}
+			d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Value: c.value, Open: c.buy, Override: o.Overrides}
 			through = append(through, placed{order: o, state: c.State, day: d})
 			if !c.buy && c.Waits() {
 				selling[sellKey] = selling[sellKey].Add(o.Quantity)
@@ -494,6 +543,8 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		Explanation: freshItem(explained, now),
 		at:          at,
 		buy:         o.Side == signals.SideBuy,
+		Over:        len(o.Overrides) > 0,
+		blocked:     o.State == orders.Blocked,
 	}
 	switch {
 	case o.Price != nil:
@@ -516,10 +567,19 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 			c.Price += "; it last closed at " + dollars(last.Money())
 		}
 	}
-	held, refusals := "", 0
+	held, refusals, over := "", 0, 0
 	for _, r := range v.Results {
-		c.Checks = append(c.Checks, checkLine{Passed: r.Passed, Name: r.Check, Detail: r.Detail})
-		if r.Passed {
+		line := checkLine{Passed: r.Passed, Overridden: r.Overridden, Name: r.Check, Detail: r.Detail}
+		c.Checks = append(c.Checks, line)
+		if r.Overridden {
+			over++
+		}
+		// An override you gave before is still one to give again if another limit
+		// has stopped the order since.
+		if r.Limit {
+			c.Limits = append(c.Limits, line)
+		}
+		if r.Passed || r.Overridden {
 			continue
 		}
 		refusals++
@@ -530,6 +590,8 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		c.Refused = append(c.Refused, r.Detail)
 	}
 	switch {
+	case v.Passed() && over > 0:
+		c.CheckWords = fmt.Sprintf("Passes %d of %d risk checks; you chose to go over the rest", len(c.Checks)-over, len(c.Checks))
 	case v.Passed():
 		c.CheckWords = fmt.Sprintf("Passes all %d risk checks", len(c.Checks))
 	case len(c.Checks) == 0:
@@ -538,6 +600,8 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 	default:
 		c.CheckWords = fmt.Sprintf("Refused by %d of %d risk checks", refusals, len(c.Checks))
 	}
+	// The order can go anyway when limits of yours are all that refuse it.
+	c.CanOverride = v.Overridable()
 	if o.State == orders.AwaitingApproval && len(c.Refused) > 0 && len(own) < len(before) {
 		snap.DayOrders = append(slices.Clone(day), own...)
 		c.Alone = true
@@ -551,6 +615,9 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 			}
 			c.Alone = why == ""
 			c.Refused = []string{"The orders ahead of it reach a limit. Decline one of them to make room."}
+			if c.CanOverride {
+				c.Refused = []string{"The orders ahead of it reach a limit. Decline one of them to make room, or send this one anyway."}
+			}
 		}
 	}
 	if o.State == orders.AwaitingApproval && len(c.Refused) == 0 {
@@ -560,6 +627,20 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		}
 		if why != "" {
 			c.Refused = []string{why}
+		}
+	}
+	if c.blocked && v.Passed() {
+		c.Refused = []string{"The risk check refused it when it was proposed. It would pass now."}
+		c.CanOverride = true
+	}
+	if c.CanOverride {
+		why, err := execution.Oversold(ctx, tx, o, selling)
+		if err != nil {
+			return orderCard{}, "", err
+		}
+		if why != "" {
+			c.CanOverride = false
+			c.Refused = append(c.Refused, why)
 		}
 	}
 	switch {

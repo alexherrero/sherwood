@@ -48,7 +48,7 @@
 <h3 class="field-label">Latest risk check</h3>
 <ul class="rows">
 {{- range .Verdict}}
-<li class="row"><span class="row-label">{{.Text}}</span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
+<li class="row"><span class="row-label">{{.Text}}</span><span class="badge {{if .Passed}}badge--passed{{else if .Overridden}}badge--waiting{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else if .Overridden}}Overridden{{else}}Refused{{end}}</span></li>
 {{- end}}
 </ul>
 {{- end}}

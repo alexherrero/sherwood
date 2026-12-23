@@ -62,6 +62,9 @@ func Check(o Order, s Snapshot) Verdict {
 			c.marketOpen(),
 		}
 	}
+	for i, r := range rs {
+		rs[i].Overridden = r.Limit && slices.Contains(o.Override, r.Check)
+	}
 	return Verdict{Results: rs}
 }
 
@@ -127,6 +130,9 @@ type checker struct {
 
 func pass(check, detail string) Result   { return Result{Check: check, Passed: true, Detail: detail} }
 func refuse(check, detail string) Result { return Result{Check: check, Passed: false, Detail: detail} }
+
+// over refuses an order that goes over a limit you set, which you may override.
+func over(check, detail string) Result { return Result{Check: check, Detail: detail, Limit: true} }
 
 // orderValue is shares times the limit or stop price, or times the last close
 // for a sell at the open. The second result explains why it could not be found.
@@ -201,10 +207,14 @@ func (c checker) book(check string) (Book, *Result) {
 }
 
 // ownOpenBuys sums the session's open buys of the order's strategy that
-// match keep.
-func (c checker) ownOpenBuys(keep func(symbol string) bool) money.Money {
-	return c.openBuys(func(d DayOrder) bool { return d.Strategy == c.o.Strategy && keep(d.Symbol) })
+// match keep and count against check.
+func (c checker) ownOpenBuys(check string, keep func(symbol string) bool) money.Money {
+	return c.openBuys(func(d DayOrder) bool { return d.Strategy == c.o.Strategy && !d.beyond(check) && keep(d.Symbol) })
 }
+
+// beyond reports whether d went over check's limit by your choice, so that it
+// takes none of the room the limit leaves.
+func (d DayOrder) beyond(check string) bool { return slices.Contains(d.Override, check) }
 
 // stockShare: the largest share of the strategy's book one stock may hold
 // after the buy fills. The book's value is its cash and its shares at their
@@ -234,10 +244,10 @@ func (c checker) stockShare() Result {
 	if !total.IsPositive() {
 		return refuse(name, fmt.Sprintf("%s's book has no value yet, so the stock's share of it cannot be measured.", c.o.Strategy))
 	}
-	after := held.Add(c.ownOpenBuys(func(sym string) bool { return sym == c.o.Symbol })).Add(c.value)
+	after := held.Add(c.ownOpenBuys(name, func(sym string) bool { return sym == c.o.Symbol })).Add(c.value)
 	share := shareOf(after, total)
 	if after.Cmp(times(total, limit)) > 0 {
-		return refuse(name, fmt.Sprintf("After this buy %s would be %s of %s's book (%s of %s), over the %s limit.",
+		return over(name, fmt.Sprintf("After this buy %s would be %s of %s's book (%s of %s), over the %s limit.",
 			c.o.Symbol, percent(share), c.o.Strategy, dollars(after), dollars(total), percent(limit)))
 	}
 	return pass(name, fmt.Sprintf("After this buy %s would be %s of %s's book; the limit is %s.",
@@ -261,7 +271,7 @@ func (c checker) orderValueLimit() Result {
 		return refuse(name, fmt.Sprintf("%s's limit (max_order_value) is not set.", c.o.Strategy))
 	}
 	if c.value.Cmp(limit) > 0 {
-		return refuse(name, fmt.Sprintf("The order is worth %s, over the %s limit for one of %s's orders.", dollars(c.value), dollars(limit), c.o.Strategy))
+		return over(name, fmt.Sprintf("The order is worth %s, over the %s limit for one of %s's orders.", dollars(c.value), dollars(limit), c.o.Strategy))
 	}
 	return pass(name, fmt.Sprintf("The order is worth %s; the limit is %s.", dollars(c.value), dollars(limit)))
 }
@@ -280,12 +290,12 @@ func (c checker) orderCount() Result {
 	}
 	n := 0
 	for _, d := range c.s.DayOrders {
-		if d.Kind != ProtectiveSell && d.Strategy == c.o.Strategy {
+		if d.Kind != ProtectiveSell && d.Strategy == c.o.Strategy && !d.beyond(name) {
 			n++
 		}
 	}
 	if n+1 > limit {
-		return refuse(name, fmt.Sprintf("For %s, %s already sent or approved today; the limit is %d a day.", c.o.Strategy, countOrders(n), limit))
+		return over(name, fmt.Sprintf("For %s, %s already sent or approved today; the limit is %d a day.", c.o.Strategy, countOrders(n), limit))
 	}
 	return pass(name, fmt.Sprintf("This would be %s's order %d of at most %d today.", c.o.Strategy, n+1, limit))
 }
@@ -318,7 +328,7 @@ func (c checker) dailyLoss() Result {
 	}
 	loss := before.Sub(after)
 	if loss.Cmp(limit) >= 0 {
-		return refuse(name, fmt.Sprintf("%s's shares lost %s over the last trading day, which reaches its %s daily loss limit, so its trading has stopped for this session.",
+		return over(name, fmt.Sprintf("%s's shares lost %s over the last trading day, which reaches its %s daily loss limit, so its trading has stopped for this session.",
 			c.o.Strategy, dollars(loss), dollars(limit)))
 	}
 	if !loss.IsPositive() {
@@ -363,14 +373,18 @@ func (c checker) holdings() Result {
 		}
 	}
 	for _, d := range c.s.DayOrders {
-		if d.Kind == Buy && d.Open && d.Strategy == c.o.Strategy {
+		if d.Kind == Buy && d.Open && d.Strategy == c.o.Strategy && !d.beyond(name) {
 			stocks[d.Symbol] = true
 		}
 	}
 	stocks[c.o.Symbol] = true
 	n := len(stocks)
 	if n > limit {
-		return refuse(name, fmt.Sprintf("After this buy %s's book would have %d holdings, over the limit of %d.", c.o.Strategy, n, limit))
+		no := over
+		if n > config.MaxHoldings {
+			no = refuse // sherwood's own ceiling
+		}
+		return no(name, fmt.Sprintf("After this buy %s's book would have %d holdings, over the limit of %d.", c.o.Strategy, n, limit))
 	}
 	return pass(name, fmt.Sprintf("After this buy %s's book would have %d holdings; the limit is %d.", c.o.Strategy, n, limit))
 }
@@ -413,10 +427,10 @@ func (c checker) sectorShare() Result {
 			after = after.Add(p.Mul(b.Held[sym]))
 		}
 	}
-	after = after.Add(c.ownOpenBuys(inSector)).Add(c.value)
+	after = after.Add(c.ownOpenBuys(name, inSector)).Add(c.value)
 	share := shareOf(after, total)
 	if after.Cmp(times(total, limit)) > 0 {
-		return refuse(name, fmt.Sprintf("After this buy the %s sector would be %s of %s's book (%s of %s), over the %s limit.",
+		return over(name, fmt.Sprintf("After this buy the %s sector would be %s of %s's book (%s of %s), over the %s limit.",
 			sector, percent(share), c.o.Strategy, dollars(after), dollars(total), percent(limit)))
 	}
 	return pass(name, fmt.Sprintf("After this buy the %s sector would be %s of %s's book; the limit is %s.",
@@ -437,7 +451,7 @@ func (c checker) cash() Result {
 	if r != nil {
 		return *r
 	}
-	own := b.Cash.Sub(c.ownOpenBuys(func(string) bool { return true }))
+	own := b.Cash.Sub(c.openBuys(func(d DayOrder) bool { return d.Strategy == c.o.Strategy }))
 	if c.value.Cmp(own) > 0 {
 		return refuse(name, fmt.Sprintf("The buy costs %s, more than the %s of cash free in %s's book after its other buys today. A strategy buys only with its own cash.",
 			dollars(c.value), dollars(own), c.o.Strategy))
@@ -460,7 +474,7 @@ func (c checker) watchlist() Result {
 	case slices.Contains(c.s.Books[c.o.Strategy].Stocks, c.o.Symbol):
 		return pass(name, fmt.Sprintf("%s is on %s's own list.", c.o.Symbol, c.o.Strategy))
 	default:
-		return refuse(name, fmt.Sprintf("%s is not on %s's own list or the watchlist, and is not held.", c.o.Symbol, c.o.Strategy))
+		return over(name, fmt.Sprintf("%s is not on %s's own list or the watchlist, and is not held.", c.o.Symbol, c.o.Strategy))
 	}
 }
 
@@ -480,7 +494,7 @@ func (c checker) limitPrice() Result {
 	gap := c.o.Price.Decimal().Sub(closePrice.Decimal()).Abs()
 	distance := gap.DivRound(closePrice.Decimal(), 6)
 	if gap.Cmp(closePrice.Decimal().Mul(limit)) > 0 {
-		return refuse(name, fmt.Sprintf("The limit price %s is %s from the last close of %s, further than the %s allowed.",
+		return over(name, fmt.Sprintf("The limit price %s is %s from the last close of %s, further than the %s allowed.",
 			c.o.Price.Money().String(), percent(distance), closePrice.String(), percent(limit)))
 	}
 	return pass(name, fmt.Sprintf("The limit price %s is %s from the last close of %s; at most %s is allowed.",
@@ -534,7 +548,7 @@ func (c checker) notPaused() Result {
 		return *r
 	}
 	if b.Paused != "" {
-		return refuse(name, b.Paused)
+		return over(name, b.Paused)
 	}
 	return pass(name, fmt.Sprintf("%s is not paused.", c.o.Strategy))
 }

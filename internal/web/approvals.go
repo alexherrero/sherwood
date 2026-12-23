@@ -27,7 +27,7 @@ import (
 )
 
 // The actions on Orders: decline an order or take that back, approve one or all
-// of them, and turn automatic orders on or off. Each is limited to the
+// of them, send one anyway over a limit of yours, and turn automatic orders on or off. Each is limited to the
 // approval devices and answers with a redirect back to the page, whose
 // ?result= value picks one of approvalResults to show, or whose ?n= value
 // picks an outcome kept in memory; neither ever changes anything. What the
@@ -37,6 +37,7 @@ const (
 	approvePath   = "/approvals/approve"
 	declinePath   = "/approvals/decline"
 	undoPath      = "/approvals/undo"
+	overridePath  = "/approvals/override"
 	allPath       = "/approvals/approve-all"
 	automaticPath = "/approvals/automatic"
 
@@ -48,6 +49,9 @@ const (
 	// orderField names the order a button acts on. Approve all sends one for
 	// each order the page showed.
 	orderField = "order"
+	// overField names a limit Send anyway goes over, by its check's name: one
+	// for each the page showed.
+	overField = "limit"
 )
 
 // The send window. The send-orders job in cmd/sherwood sends each session's
@@ -79,7 +83,9 @@ var approvalResults = map[string]notice{
 // verdictLine is one check of a verdict.
 type verdictLine struct {
 	Passed bool
-	Text   string
+	// Overridden is true for a refusal you chose to go over.
+	Overridden bool
+	Text       string
 }
 
 // actions words each kind of order and picks its badge.
@@ -104,13 +110,14 @@ func (s *Server) mountApprovals() {
 	s.HandleChange(approvePath, http.HandlerFunc(s.approve), ApprovalDevicesOnly)
 	s.HandleChange(declinePath, http.HandlerFunc(s.decline), ApprovalDevicesOnly)
 	s.HandleChange(undoPath, http.HandlerFunc(s.undo), ApprovalDevicesOnly)
+	s.HandleChange(overridePath, http.HandlerFunc(s.override), ApprovalDevicesOnly)
 	s.HandleChange(allPath, http.HandlerFunc(s.approveAll), ApprovalDevicesOnly)
 	s.HandleChange(automaticPath, http.HandlerFunc(s.setAutomatic), ApprovalDevicesOnly)
 	s.HandleChange(proposePath, http.HandlerFunc(s.propose), ApprovalDevicesOnly)
 }
 
 // storedVerdict splits a stored verdict, one check per line, each starting
-// "Passed: " or "Refused: ".
+// "Passed: ", "Overridden: " or "Refused: ".
 func storedVerdict(text string) []verdictLine {
 	var out []verdictLine
 	for _, line := range strings.Split(text, "\n") {
@@ -120,6 +127,10 @@ func storedVerdict(text string) []verdictLine {
 		}
 		if rest, ok := strings.CutPrefix(line, "Passed: "); ok {
 			out = append(out, verdictLine{Passed: true, Text: rest})
+			continue
+		}
+		if rest, ok := strings.CutPrefix(line, "Overridden: "); ok {
+			out = append(out, verdictLine{Overridden: true, Text: rest})
 			continue
 		}
 		out = append(out, verdictLine{Text: strings.TrimPrefix(line, "Refused: ")})
@@ -216,6 +227,116 @@ func (s *Server) refusal(ctx context.Context, tx *sql.Tx, o orders.Order, now ti
 		}
 	}
 	return v, why, nil
+}
+
+// override approves an order over the limits of yours that refuse it. It works
+// from the page's own plan, so it goes over a limit only when the page showed
+// it, and never over anything else: not the cash, the shares held, the market's
+// hours or the stop switch. The order goes on top of the limits it goes over,
+// so it takes no other order's place in them.
+func (s *Server) override(w http.ResponseWriter, r *http.Request) {
+	device, _ := callerAddr(r)
+	shown := r.PostForm[overField]
+	var why string
+	var before orderPlan
+	outcome, o, err := s.change(r, func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
+		if !now.Before(sendTime(o)) {
+			return "late", nil, nil
+		}
+		var err error
+		if before, err = s.planOrders(ctx, tx, now); err != nil {
+			return "", nil, err
+		}
+		c, ok := before.find(o.ID)
+		if !ok {
+			return "gone", nil, nil
+		}
+		if c.State == cardApproved {
+			return "approved", nil, nil // a second tap
+		}
+		if o.Overrides, why = c.goesOver(shown); why != "" {
+			return "refused", nil, nil
+		}
+		v, refused, err := s.refusal(ctx, tx, o, now)
+		if why = refused; err != nil || why != "" {
+			return "refused", nil, err
+		}
+		if err := waitAgain(ctx, tx, o, now, device.String()); err != nil {
+			return "", nil, err
+		}
+		reason := "You approved it on the approval device " + device.String() + ". The risk check passed again."
+		if len(o.Overrides) > 0 {
+			reason = "You chose on the approval device " + device.String() + " to send it anyway, over: " + strings.Join(o.Overrides, "; ") + "."
+		}
+		if len(o.Overrides) == 0 {
+			return "approved", &orders.Change{To: orders.Approved, Actor: orders.Operator, Reason: reason, Verdict: v.String()}, nil
+		}
+		return "overridden", &orders.Change{To: orders.Approved, Actor: orders.Operator, Reason: reason,
+			Verdict: v.String(), Overrides: o.Overrides}, nil
+	}, orders.AwaitingApproval, orders.Approved, orders.Blocked)
+	if err != nil {
+		s.failed(w, r)
+		return
+	}
+	switch outcome {
+	case "refused":
+		s.tell(w, r, notice{Class: "notice--warning", Title: o.Symbol + " still won't go.", Body: why})
+		return
+	case "overridden":
+		n := notice{Class: "notice--info", Title: o.Symbol + " will be sent anyway.",
+			Body: "It goes out at " + sendWords(sendTime(o)) + ". You can still decline it until then."}
+		after, err := s.goingNow(r.Context())
+		if err != nil {
+			s.logger.Error("orders not planned after an override", "reason", err.Error())
+		} else if out := newcomers(after, before.goingIDs()); len(out) > 0 {
+			n.Class, n.Body = "notice--warning", n.Body+" It leaves no room for "+wordList(out)+", which won't go now."
+		}
+		s.tell(w, r, n)
+		return
+	}
+	backToApprovals(w, r, outcome)
+}
+
+// goesOver is the limits of yours that approving c goes over, given those the
+// page showed, or why it can't be approved.
+func (c orderCard) goesOver(shown []string) ([]string, string) {
+	if c.State != cardRefused {
+		return nil, ""
+	}
+	if !c.CanOverride {
+		return nil, strings.Join(c.Refused, " ")
+	}
+	var names []string
+	for _, l := range c.Limits {
+		if !slices.Contains(shown, l.Name) {
+			return nil, "Another limit stops it now: " + l.Detail + " Look at the order again, and send it anyway if you still want to."
+		}
+		names = append(names, l.Name)
+	}
+	return names, ""
+}
+
+// waitAgain puts an order you are about to approve over a limit back to
+// waiting: one refused as it was proposed, or one you approved that a limit has
+// stopped since.
+func waitAgain(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, device string) error {
+	if now.Before(o.Updated) {
+		now = o.Updated
+	}
+	const again = "Taken back to be approved over a limit, on the approval device "
+	switch o.State {
+	case orders.Blocked:
+		_, err := orders.Reopen(ctx, tx, o.ID, again+device+".", now)
+		return err
+	case orders.Approved:
+		if _, err := orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Declined, Actor: orders.Operator, At: now,
+			Reason: again + device + "."}); err != nil {
+			return err
+		}
+		_, err := orders.Restore(ctx, tx, o.ID, again+device+".", now)
+		return err
+	}
+	return nil
 }
 
 // decline declines an order that waits, or that you approved and has not been
@@ -322,18 +443,18 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 			outcome = "undone" // a second tap
 			return errStop
 		}
-		if !now.Before(sendTime(o)) {
+		if o.State != orders.Declined || !now.Before(sendTime(o)) {
 			return errStop
 		}
 		st, err := halt.Active(ctx, tx)
 		if err != nil {
 			return err
 		}
-		var since int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM halts WHERE at >= ?`, store.FormatTime(o.Updated)).Scan(&since); err != nil {
-			return fmt.Errorf("web: reading the halts since a decline: %w", err)
+		halted, err := haltedSince(ctx, tx, o.Updated)
+		if err != nil {
+			return err
 		}
-		if st.On() || since > 0 {
+		if st.On() || halted {
 			return errStop
 		}
 		if now.Before(o.Updated) {
@@ -356,6 +477,16 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	backToApprovals(w, r, outcome)
+}
+
+// haltedSince reports whether trading has halted since t. The switch declines
+// what waits, so an order set aside before a halt does not come back after it.
+func haltedSince(ctx context.Context, tx *sql.Tx, t time.Time) (bool, error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM halts WHERE at >= ?`, store.FormatTime(t)).Scan(&n); err != nil {
+		return false, fmt.Errorf("web: reading the halts since an order was set aside: %w", err)
+	}
+	return n > 0, nil
 }
 
 // maxApproveAll is the most orders one Approve all takes.
@@ -571,7 +702,7 @@ func notWaiting(ctx context.Context, tx *sql.Tx, o orders.Order) (string, error)
 // riskOrder is o as the risk check sees it.
 func riskOrder(o orders.Order) risk.Order {
 	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Quantity: o.Quantity,
-		Session: o.Date, SendAt: o.SendAt}
+		Session: o.Date, SendAt: o.SendAt, Override: o.Overrides}
 	if o.Price != nil {
 		ro.Price = *o.Price
 	}
@@ -781,7 +912,7 @@ func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except []in
 // dayOrder is o as one of the session's other orders. A sell with no price of
 // its own is valued at its close in closes.
 func dayOrder(o orders.Order, closes map[string]money.Price) risk.DayOrder {
-	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
+	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Override: o.Overrides}
 	switch {
 	case o.Price != nil:
 		d.Value = o.Price.Mul(o.Quantity)
