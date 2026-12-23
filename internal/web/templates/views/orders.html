@@ -25,6 +25,9 @@
 <h2 class="batch-title" id="batch">{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval</h2>
 {{- else if .Going -}}
 <h2 class="batch-title" id="batch">{{.Going}} {{if eq .Going 1}}order goes{{else}}orders go{{end}} out</h2>
+{{- else if .Due -}}
+<h2 class="batch-title" id="batch">{{.Due}} {{if eq .Due 1}}order is{{else}}orders are{{end}} due now</h2>
+<p class="batch-meta">Still here because the send is late or left {{if eq .Due 1}}it{{else}}them{{end}}. Decline to be sure.</p>
 {{- else -}}
 <h2 class="batch-title" id="batch">No orders are going out</h2>
 {{- end}}
@@ -99,7 +102,7 @@
 <li class="order order--{{.State}}" id="order-{{.ID}}">
 <details>
 <summary>
-<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{template "chevron"}}{{if eq .State "approved"}}<span class="badge badge--passed">Approved</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
+<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{template "chevron"}}{{if eq .State "approved"}}<span class="badge badge--passed">Approved</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
 </summary>
 <div class="order-body">
 <p>{{.Why}}</p>

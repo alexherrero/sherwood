@@ -231,8 +231,9 @@ type run struct {
 	// sells, stops and buys are the session's approved orders, with those
 	// still waiting for approval after the approved ones (see claim).
 	sells, stops, buys []orders.Order
-	// yours are the buys you approved, as orders of the day.
-	yours []risk.DayOrder
+	// yours are the buys you approved that are still to go this session, at
+	// this send or a later one.
+	yours []orders.Order
 	// resting are each book's stops resting at the broker.
 	resting map[book][]orders.Order
 	// suggested is the highest stop the strategy's stop rules gave each of
@@ -387,6 +388,9 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 			}
 			continue
 		}
+		if o.State == orders.Approved && !auto && o.Side == signals.SideBuy && dueAt(o).After(e.clock.Now()) {
+			r.yours = append(r.yours, o) // another strategy's, for a later send
+		}
 		counts, err := r.counts(ctx, q, o)
 		if err != nil {
 			return nil, err
@@ -397,10 +401,9 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 	}
 	// What you approved goes before what goes without a tap, so an automatic
 	// buy never takes your own buy's place in the day's limits. Sells go before
-	// buys all the same, so an automatic sell is checked with your buys counted.
-	for _, o := range r.buys {
-		r.yours = append(r.yours, r.dayOrder(o))
-	}
+	// buys all the same, so an automatic sell is checked with your buys counted
+	// (see sell).
+	r.yours = append(r.yours, r.buys...)
 	r.sells, r.buys = append(r.sells, waitingSells...), append(r.buys, waitingBuys...)
 	open, err := orders.InState(ctx, q, orders.Accepted, orders.PartiallyFilled)
 	if err != nil {
@@ -663,12 +666,17 @@ func (r *run) block(ctx context.Context, o orders.Order, v risk.Verdict) error {
 }
 
 // sell sends one ordinary sell, resizing the holding's stop first. One that
-// goes without your say (auto) counts the buys you approved, which come later,
-// so it never takes their place in the day's limits.
+// goes without your say (auto) counts the buys you approved that would go, which
+// come later, so it never takes their place in the day's limits. A buy the check
+// would refuse anyway holds no place, so it never keeps an exit from going.
 func (r *run) sell(ctx context.Context, o orders.Order, auto bool) error {
 	var also []risk.DayOrder
 	if auto {
-		also = r.yours
+		for _, b := range r.yours {
+			if r.check(b, b.Quantity, also...).Passed() {
+				also = append(also, r.dayOrder(b))
+			}
+		}
 	}
 	v := r.check(o, o.Quantity, also...)
 	if !v.Passed() {

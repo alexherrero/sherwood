@@ -45,6 +45,10 @@ type orderPlan struct {
 	// Going counts the orders that go out by themselves or that you
 	// approved; Asking those that need your approval first.
 	Going, Asking int
+	// Due counts those whose send time has just come and that still wait. The
+	// page can't tell a send that is late from one that left them, so it
+	// promises neither.
+	Due int
 	// Buys is what the buys counted in Going and Asking come to.
 	Buys string
 	// When is the one time they all go out, or "" when they differ and each
@@ -71,7 +75,7 @@ type orderGroup struct {
 	Cards    []orderCard
 	// Going of Cards go out, or would once approved.
 	Going int
-	// Left counts the cards you have not declined.
+	// Left counts the cards you have not declined and whose time has not come.
 	Left int
 	When string
 }
@@ -83,6 +87,7 @@ const (
 	cardApproved = "approved" // you approved it; it goes out
 	cardDeclined = "declined" // you declined it, and can still take that back
 	cardRefused  = "refused"  // the risk check would not let it go
+	cardDue      = "due"      // its send time has just come, and it still waits
 	cardLate     = "late"     // its send time has passed, and it no longer goes
 )
 
@@ -127,7 +132,9 @@ type orderCard struct {
 }
 
 // Waits reports whether the order still waits for a decision of yours.
-func (c orderCard) Waits() bool { return c.State == cardGoing || c.State == cardAsking }
+func (c orderCard) Waits() bool {
+	return c.State == cardGoing || c.State == cardAsking || c.State == cardDue
+}
 
 // CanDecline reports whether Decline is offered.
 func (c orderCard) CanDecline() bool { return c.State != cardDeclined }
@@ -231,10 +238,20 @@ func turn(o orders.Order) int {
 	return n
 }
 
+// place is where the strategy file lists a strategy, or after them all.
+func (s *Server) place(strategy string) int {
+	for i, def := range s.strategy.Strategies {
+		if def.Name == strategy {
+			return i
+		}
+	}
+	return len(s.strategy.Strategies)
+}
+
 // planOrders works out what happens to each order still to be sent, by going
 // through them as the send does and counting each one that goes against the
-// next. A waiting sell also counts the buys you approved, though they go after
-// it, so it never takes their place.
+// next. A waiting sell also counts the buys you approved that would go, though
+// they come after it, so it never takes their place.
 func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (orderPlan, error) {
 	auto, err := limits.ReadAutomatic(ctx, tx)
 	if err != nil {
@@ -249,6 +266,11 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 	slices.SortStableFunc(list, func(a, b orders.Order) int {
 		if c := sendTime(a).Compare(sendTime(b)); c != 0 {
 			return c
+		}
+		// Strategies with their own runs send one after the other, even at the
+		// same time.
+		if a.Scheduled() && b.Scheduled() && a.Strategy != b.Strategy {
+			return s.place(a.Strategy) - s.place(b.Strategy)
 		}
 		if c := turn(a) - turn(b); c != 0 {
 			return c
@@ -267,13 +289,23 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 	taken, approved := map[string][]risk.DayOrder{}, map[string][]risk.DayOrder{}
 	selling := map[string]money.Quantity{}
 	byStrategy := map[string][]orderCard{}
+	done := map[int64]bool{}
 	for _, o := range list {
+		done[o.ID] = true
 		day := o.Date.Format(clock.DateLayout)
 		sellKey := day + " " + o.Strategy + " " + o.Symbol
 		before, own := slices.Clone(taken[day]), slices.Clone(approved[day])
 		if o.Side == signals.SideSell && o.State != orders.Approved {
 			for _, b := range list {
-				if b.State == orders.Approved && b.Side == signals.SideBuy && b.Date.Equal(o.Date) && sendTime(b).Equal(sendTime(o)) {
+				if done[b.ID] || b.State != orders.Approved || b.Side != signals.SideBuy || !b.Date.Equal(o.Date) || sendTime(b).Before(sendTime(o)) {
+					continue
+				}
+				snap, err := s.snapshot(ctx, tx, b, now, yours...)
+				if err != nil {
+					return orderPlan{}, err
+				}
+				snap.DayOrders = append(snap.DayOrders, before...)
+				if s.checker.Check(riskOrder(b), snap).Passed() {
 					d := dayOrder(b, nil)
 					before, own = append(before, d), append(own, d)
 				}
@@ -328,10 +360,13 @@ func (p *orderPlan) group(s *Server, byStrategy map[string][]orderCard) {
 		}
 		g := orderGroup{Strategy: name, Href: strategiesPath + "/" + url.PathEscape(name), Cards: cards}
 		for _, c := range cards {
-			if c.State != cardDeclined {
+			if c.State != cardDeclined && c.State != cardDue && c.State != cardLate {
 				g.Left++
 			}
 			switch c.State {
+			case cardDue:
+				p.Due++
+				continue
 			case cardGoing, cardApproved:
 				p.Going++
 			case cardAsking:
@@ -479,6 +514,8 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		c.State = cardRefused
 	case o.State == orders.Approved:
 		c.State = cardApproved
+	case !now.Before(at):
+		c.State = cardDue
 	case automatic:
 		c.State = cardGoing
 	default:

@@ -44,7 +44,19 @@ func (r *run) sendDue() time.Time {
 	if r.scope.run != nil {
 		return *r.scope.run
 	}
-	d := clock.DateOf(r.session)
+	return daySend(r.session)
+}
+
+// dueAt is when o's own send is due.
+func dueAt(o orders.Order) time.Time {
+	if o.SendAt != nil {
+		return *o.SendAt
+	}
+	return daySend(o.Date)
+}
+
+func daySend(session time.Time) time.Time {
+	d := clock.DateOf(session)
 	return time.Date(d.Year(), d.Month(), d.Day(), 9, 35, 0, 0, clock.Eastern)
 }
 

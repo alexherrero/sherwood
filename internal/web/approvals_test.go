@@ -730,8 +730,8 @@ func TestAWaitingOrderCanGoForAWhileAfterItsTime(t *testing.T) {
 	o := f.propose(signals.KindBuy, "AAA", "1", "12.00")
 	f.setNow(t, "2026-11-17 09:45")
 	page := f.phonePage("/approvals")
-	wantIn(t, page, "1 order goes out", fmt.Sprintf(`order--going" id="order-%d"`, o.ID))
-	wantNotIn(t, page, "Approve all")
+	wantIn(t, page, "1 order is due now", fmt.Sprintf(`order--due" id="order-%d"`, o.ID), `action="/approvals/decline"`)
+	wantNotIn(t, page, "Approve all", "goes out unless", " fit")
 	f.setNow(t, "2026-11-17 09:51")
 	wantIn(t, f.phonePage("/approvals"), fmt.Sprintf(`order--late" id="order-%d"`, o.ID))
 }

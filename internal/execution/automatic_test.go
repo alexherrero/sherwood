@@ -279,3 +279,50 @@ func TestAnAutomaticApprovalDoesNotOutliveItsSend(t *testing.T) {
 		})
 	}
 }
+
+// refuses refuses one stock and otherwise passes one order a day.
+type refuses struct{ symbol string }
+
+func (c refuses) Check(o risk.Order, s risk.Snapshot) risk.Verdict {
+	if o.Symbol == c.symbol {
+		return risk.Verdict{Results: []risk.Result{{Check: risk.CheckCash, Detail: "made up"}}}
+	}
+	return oneADay{}.Check(o, s)
+}
+
+// A buy you approved that would be refused anyway holds no place, so it does
+// not keep an exit from going.
+func TestARefusedBuyDoesNotBlockAnExit(t *testing.T) {
+	h := newHarness(t, refuses{"AAA"})
+	h.hold(t, map[string]string{"BBB": "5"})
+	exit := h.waiting(t, signals.KindSell, "BBB", "5", nil)
+	buy := h.approved(t, signals.KindBuy, "AAA", "1", p("10.10"))
+	h.send(t)
+	if got := h.get(t, exit.ID).State; got != orders.Accepted {
+		t.Errorf("the exit is %s", got)
+	}
+	if got := h.get(t, buy.ID).State; got != orders.Blocked {
+		t.Errorf("the buy is %s, want blocked", got)
+	}
+}
+
+// Your buy for a later send keeps its place too.
+func TestAnAutomaticSellCountsYourLaterBuy(t *testing.T) {
+	h := newHarness(t, oneADay{})
+	h.hold(t, map[string]string{"BBB": "5"})
+	sell := h.waiting(t, signals.KindTrim, "BBB", "2", nil)
+	made := h.clock.Now()
+	buy := h.scheduledWaiting(t, signals.KindBuy, "AAA", "1", p("10.10"), made, et(session, 16, 0))
+	err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+		_, err := orders.Move(context.Background(), tx, buy.ID, orders.Change{To: orders.Approved,
+			Actor: orders.Operator, At: made, Reason: "Approved for the test."})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.send(t)
+	if got := h.get(t, sell.ID).State; got != orders.Blocked {
+		t.Errorf("the sell is %s, want blocked by the buy to come", got)
+	}
+}
