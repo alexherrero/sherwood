@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
+	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/notify"
@@ -567,6 +569,7 @@ func TestAnApprovalAfterExpiryIsRefused(t *testing.T) {
 func TestAnApprovalAfterTheSendIsRefused(t *testing.T) {
 	f := newFixture(t)
 	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	f.setAuto("off")
 	f.setNow(t, session+" 09:35")
 
 	body := f.phonePage("/approvals")
@@ -699,4 +702,66 @@ func TestOrdersListsEachOrderWithItsHistoryAndFills(t *testing.T) {
 		"Filled", "1000 of 1500 shares, $12,300.00",
 		"Order value. Stored at proposal.")
 	wantNotIn(t, body, "Not built yet.")
+}
+
+// The page works through the orders as the send does: approved orders count
+// against each other in turn, and a sell that waits gives way to your buy.
+func TestThePagePlansAsTheSendDoes(t *testing.T) {
+	f := newFixture(t)
+	first := f.propose(signals.KindBuy, "AAA", "1", "12.00", orders.Approved)
+	second := f.propose(signals.KindBuy, "CCC", "1", "12.00", orders.Approved)
+	f.checker.setPerDay(1)
+	page := f.phonePage("/approvals")
+	wantIn(t, page, fmt.Sprintf(`order--approved" id="order-%d"`, first.ID), fmt.Sprintf(`order--refused" id="order-%d"`, second.ID))
+
+	g := newFixture(t)
+	g.recordHoldings("2026-11-16T14:00:00Z", "5000.00", holding(t, "BBB", "5", "20.00"))
+	g.assignTo("steady", "BBB", "5")
+	sell := g.propose(signals.KindTrim, "BBB", "2", "")
+	buy := g.propose(signals.KindBuy, "AAA", "1", "12.00", orders.Approved)
+	g.checker.setPerDay(1)
+	wantIn(t, g.phonePage("/approvals"), fmt.Sprintf(`order--refused" id="order-%d"`, sell.ID), fmt.Sprintf(`order--approved" id="order-%d"`, buy.ID))
+}
+
+// A late send still takes a waiting order for a while, so the page does not
+// call it too late until then, and Decline works all along.
+func TestAWaitingOrderCanGoForAWhileAfterItsTime(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "1", "12.00")
+	f.setNow(t, "2026-11-17 09:45")
+	page := f.phonePage("/approvals")
+	wantIn(t, page, "1 order goes out", fmt.Sprintf(`order--going" id="order-%d"`, o.ID))
+	wantNotIn(t, page, "Approve all")
+	f.setNow(t, "2026-11-17 09:51")
+	wantIn(t, f.phonePage("/approvals"), fmt.Sprintf(`order--late" id="order-%d"`, o.ID))
+}
+
+// A protective stop is never yours to decline, and asking does no harm.
+func TestAProtectiveStopIsNotDeclined(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindStopSell, "AAA", "5", "9.00")
+	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "gone")
+	if got := f.order(o.ID).State; got != orders.Approved {
+		t.Errorf("the stop is %s", got)
+	}
+	if st, err := halt.Active(context.Background(), f.store.Reader()); err != nil || st.On() {
+		t.Errorf("halted: %+v, %v", st, err)
+	}
+}
+
+// With the setting unreadable, nothing waiting goes, the page says so, and an
+// approved order can still be declined.
+func TestAnUnreadableSettingDoesNotStopADecline(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "1", "12.00", orders.Approved)
+	f.propose(signals.KindBuy, "CCC", "1", "12.00")
+	if _, err := f.store.Writer().Exec(`INSERT INTO settings_changes (changed_at, setting, new_value, source)
+		VALUES ('2026-99-99T99:99:99.000000000Z', ?, 'on', 'phone')`, limits.AutomaticPaper); err != nil {
+		t.Fatal(err)
+	}
+	wantIn(t, f.phonePage("/approvals"), "1 order needs your approval")
+	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "declined")
+	if got := f.order(o.ID).State; got != orders.Declined {
+		t.Errorf("the order is %s", got)
+	}
 }

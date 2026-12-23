@@ -23,6 +23,15 @@
 {{if and .Live (not .Automatic)}}<p><strong>Turning this on lets sherwood buy and sell with real money without asking you.</strong></p>{{end}}
 <button type="submit" class="button button--secondary button--full">{{if .Automatic}}Turn off{{else}}Turn on{{end}}</button>
 </form>
+{{with .PaperOnly -}}
+<form class="card-body stack" method="post" action="/approvals/automatic">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="mode" value="paper">
+<input type="hidden" name="automatic" value="{{if $.Data.PaperAutomatic}}off{{else}}on{{end}}">
+<p>{{.}} trades on paper only, and has its own setting: {{if $.Data.PaperAutomatic}}its orders go out unless you decline them{{else}}its orders wait for you too{{end}}.</p>
+<button type="submit" class="button button--secondary button--full">{{if $.Data.PaperAutomatic}}Turn off for paper only{{else}}Turn on for paper only{{end}}</button>
+</form>
+{{- end}}
 <details class="info">
 {{template "info" "automatic orders"}}
 <p>Buys and ordinary sells both count. Each passes the risk check just before it goes, and none goes out while the stop switch is on, the broker is not answering, or the send is more than 15 minutes late.</p>

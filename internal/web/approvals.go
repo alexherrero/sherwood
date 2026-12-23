@@ -13,6 +13,7 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
@@ -41,6 +42,8 @@ const (
 
 	// automaticField is "on" or "off".
 	automaticField = "automatic"
+	// automaticModeField is "paper" to change the paper setting in live mode.
+	automaticModeField = "mode"
 
 	// orderField names the order a button acts on. Approve all sends one for
 	// each order the page showed.
@@ -206,12 +209,15 @@ func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 // names it, so nothing starts to go out unsaid.
 func (s *Server) decline(w http.ResponseWriter, r *http.Request) {
 	device, _ := callerAddr(r)
-	before, err := s.goingNow(r.Context())
-	if err != nil {
-		s.failed(w, r)
-		return
+	// Working out what this makes room for must never stop a decline.
+	before, unplanned := s.goingNow(r.Context())
+	if unplanned != nil {
+		s.logger.Error("orders not planned before a decline", "reason", unplanned.Error())
 	}
 	outcome, o, err := s.change(r, func(_ context.Context, _ *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
+		if o.Protective() {
+			return "gone", nil, nil // never yours to approve or decline
+		}
 		if o.State == orders.Approved && !now.Before(sendTime(o)) {
 			return "late", nil, nil // the send may already have it
 		}
@@ -222,11 +228,10 @@ func (s *Server) decline(w http.ResponseWriter, r *http.Request) {
 		s.failed(w, r)
 		return
 	}
-	if outcome == "declined" {
+	if outcome == "declined" && unplanned == nil {
 		after, err := s.goingNow(r.Context())
 		if err != nil {
-			s.failed(w, r)
-			return
+			s.logger.Error("orders not planned after a decline", "reason", err.Error())
 		}
 		if in := newcomers(before, after); len(in) > 0 {
 			s.tell(w, r, notice{Class: "notice--warning", Title: "Declined " + o.Symbol + ". " + wordList(in) + " now fits instead.",
@@ -442,8 +447,10 @@ func (s *Server) approveAll(w http.ResponseWriter, r *http.Request) {
 // automaticResults are the words Settings shows after automatic orders are
 // turned on or off.
 var automaticResults = map[string]pushResult{
-	"on":  {Class: "notice--info", Title: "Automatic orders are on.", Body: "Orders go out at their send time unless you decline them."},
-	"off": {Class: "notice--info", Title: "Automatic orders are off.", Body: "Every order waits for you, and one you don't approve expires."},
+	"on":        {Class: "notice--info", Title: "Automatic orders are on.", Body: "Orders go out at their send time unless you decline them."},
+	"off":       {Class: "notice--info", Title: "Automatic orders are off.", Body: "Every order waits for you, and one you don't approve expires."},
+	"paper-on":  {Class: "notice--info", Title: "Automatic orders are on for paper-only strategies.", Body: "Their orders go out at their send time unless you decline them."},
+	"paper-off": {Class: "notice--info", Title: "Automatic orders are off for paper-only strategies.", Body: "Their orders wait for you too."},
 }
 
 // setAutomatic turns automatic orders on or off for the mode sherwood is in.
@@ -453,15 +460,25 @@ func (s *Server) setAutomatic(w http.ResponseWriter, r *http.Request) {
 		refuse(w, r, "a bad form value", http.StatusBadRequest, "Choose on or off.")
 		return
 	}
-	wrote, err := limits.SetAutomatic(r.Context(), s.store, s.mode, want == "on", s.clock.Now())
+	// In live mode a paper_only strategy keeps the paper setting, so that one
+	// can be changed too.
+	mode := s.mode
+	if r.PostForm.Get(automaticModeField) == string(config.ModePaper) {
+		mode = config.ModePaper
+	}
+	wrote, err := limits.SetAutomatic(r.Context(), s.store, mode, want == "on", s.clock.Now())
 	if err != nil {
 		s.failed(w, r)
 		return
 	}
 	if wrote {
-		s.logger.Warn("automatic orders changed", "mode", string(s.mode), "new_value", want, "change_source", string(limits.Phone))
+		s.logger.Warn("automatic orders changed", "mode", string(mode), "new_value", want, "change_source", string(limits.Phone))
 	}
-	http.Redirect(w, r, settingsPath+"?automatic="+want+"#automatic", http.StatusSeeOther) //nolint:gosec // a fixed path, and want is on or off
+	result := want
+	if mode != s.mode {
+		result = "paper-" + want
+	}
+	http.Redirect(w, r, settingsPath+"?automatic="+result+"#automatic", http.StatusSeeOther) //nolint:gosec // a fixed path, and result is one of automaticResults' keys
 }
 
 // tell goes back to Orders with an outcome of its own words.
@@ -583,7 +600,7 @@ func riskKind(o orders.Order) risk.Kind {
 // other orders. An order made at a run is measured from the day before that
 // run to the run's prices, as it was when proposed. A book holding a stock with no close refuses buys and
 // ordinary sells: it fails closed.
-func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Snapshot, error) {
+func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, skip ...int64) (risk.Snapshot, error) {
 	prev, err := s.calendar.PreviousTradingDay(o.Date)
 	if err != nil {
 		return risk.Snapshot{}, fmt.Errorf("web: %w", err)
@@ -661,7 +678,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
-	day, err := dayOrders(ctx, tx, append(session, stopped...), o.ID, closes)
+	day, err := dayOrders(ctx, tx, append(session, stopped...), append(skip, o.ID), closes)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
@@ -707,11 +724,11 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 // counts only once it has filled. Orders still waiting for approval do not
 // count, so you choose among them; the check before sending sees every
 // order approved by then.
-func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except int64,
+func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except []int64,
 	closes map[string]money.Price) ([]risk.DayOrder, error) {
 	var out []risk.DayOrder
 	for _, o := range list {
-		if o.ID == except {
+		if slices.Contains(except, o.ID) {
 			continue
 		}
 		switch o.State {
@@ -729,22 +746,28 @@ func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except int6
 				continue
 			}
 		}
-		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
-		switch {
-		case o.Price != nil:
-			d.Value = o.Price.Mul(o.Quantity)
-		default:
-			if c, ok := closes[o.Symbol]; ok {
-				d.Value = c.Mul(o.Quantity)
-			}
-		}
-		if d.Kind == risk.Buy {
-			switch o.State {
-			case orders.Approved, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown:
-				d.Open = true
-			}
-		}
-		out = append(out, d)
+		out = append(out, dayOrder(o, closes))
 	}
 	return out, nil
+}
+
+// dayOrder is o as one of the session's other orders. A sell with no price of
+// its own is valued at its close in closes.
+func dayOrder(o orders.Order, closes map[string]money.Price) risk.DayOrder {
+	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
+	switch {
+	case o.Price != nil:
+		d.Value = o.Price.Mul(o.Quantity)
+	default:
+		if c, ok := closes[o.Symbol]; ok {
+			d.Value = c.Mul(o.Quantity)
+		}
+	}
+	if d.Kind == risk.Buy {
+		switch o.State {
+		case orders.Approved, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown:
+			d.Open = true
+		}
+	}
+	return d
 }

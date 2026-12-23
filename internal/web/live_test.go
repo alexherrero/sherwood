@@ -154,3 +154,17 @@ func TestSettingsShowsBookMovesInTheHistory(t *testing.T) {
 		"made-up-steady&#39;s AAA shares: 6 to 10",
 		"made-up-swing&#39;s cash: $200.00 to $600.00")
 }
+
+// In live mode a paper_only strategy keeps the paper setting, so Settings
+// says how it stands and changes it on its own.
+func TestPaperOnlyStrategiesHaveTheirOwnAutomaticOrders(t *testing.T) {
+	f := newFixtureWith(t, config.ModeLive, func(_ *fixture, cfg *Config) { cfg.Strategy = coinStrategy(t) })
+	wantIn(t, f.page("/settings"), "test-coin trades on paper only, and has its own setting: its orders go out unless you decline them.")
+	c, token := f.session()
+	w := f.postSwitch(automaticPath, token, c, fromAddr(phoneAddr), automaticField, "off", automaticModeField, "paper")
+	if got := w.Header().Get("Location"); got != "/settings?automatic=paper-off#automatic" {
+		t.Fatalf("turning it off = %d to %q", w.Code, got)
+	}
+	wantIn(t, f.page("/settings?automatic=paper-off"), "Automatic orders are off for paper-only strategies.", "its orders wait for you too")
+	wantNotIn(t, newFixture(t).page("/settings"), "trades on paper only")
+}

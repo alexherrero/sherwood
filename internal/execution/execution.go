@@ -231,6 +231,8 @@ type run struct {
 	// sells, stops and buys are the session's approved orders, with those
 	// still waiting for approval after the approved ones (see claim).
 	sells, stops, buys []orders.Order
+	// yours are the buys you approved, as orders of the day.
+	yours []risk.DayOrder
 	// resting are each book's stops resting at the broker.
 	resting map[book][]orders.Order
 	// suggested is the highest stop the strategy's stop rules gave each of
@@ -362,7 +364,11 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 	var dayOrders []risk.DayOrder
 	var waitingSells, waitingBuys []orders.Order
 	for _, o := range append(day, stopped...) {
-		if o.State == orders.Approved && scope.takes(o) {
+		auto, err := unasked(ctx, q, o)
+		if err != nil {
+			return nil, fmt.Errorf("execution: %w", err)
+		}
+		if o.State == orders.Approved && !auto && scope.takes(o) {
 			switch o.Type {
 			case orders.SellAtOpen, orders.LimitSell:
 				r.sells = append(r.sells, o)
@@ -373,7 +379,7 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 			}
 			continue
 		}
-		if o.State == orders.AwaitingApproval && scope.takes(o) {
+		if auto && scope.takes(o) {
 			if o.Side == signals.SideSell {
 				waitingSells = append(waitingSells, o)
 			} else {
@@ -390,7 +396,11 @@ func (e *Executor) load(ctx context.Context, session time.Time, scope sendScope)
 		}
 	}
 	// What you approved goes before what goes without a tap, so an automatic
-	// buy never takes your own buy's place in the day's limits.
+	// buy never takes your own buy's place in the day's limits. Sells go before
+	// buys all the same, so an automatic sell is checked with your buys counted.
+	for _, o := range r.buys {
+		r.yours = append(r.yours, r.dayOrder(o))
+	}
 	r.sells, r.buys = append(r.sells, waitingSells...), append(r.buys, waitingBuys...)
 	open, err := orders.InState(ctx, q, orders.Accepted, orders.PartiallyFilled)
 	if err != nil {
@@ -567,14 +577,14 @@ func (r *run) work(ctx context.Context) error {
 			r.hold(o)
 			continue
 		}
-		o, ok, err := r.claim(ctx, o)
+		o, ok, auto, err := r.claim(ctx, o)
 		if err != nil {
 			return err
 		}
 		if !ok {
 			continue
 		}
-		if err := r.sell(ctx, o); err != nil {
+		if err := r.sell(ctx, o, auto); err != nil {
 			return err
 		}
 	}
@@ -593,7 +603,7 @@ func (r *run) work(ctx context.Context) error {
 			r.hold(o)
 			continue
 		}
-		o, ok, err := r.claim(ctx, o)
+		o, ok, _, err := r.claim(ctx, o)
 		if err != nil {
 			return err
 		}
@@ -617,8 +627,8 @@ func (r *run) switchOn(ctx context.Context) (bool, error) {
 	return st.On(), nil
 }
 
-// check runs the risk check on o now.
-func (r *run) check(o orders.Order, qty money.Quantity) risk.Verdict {
+// check runs the risk check on o now, with also counted among the day's orders.
+func (r *run) check(o orders.Order, qty money.Quantity, also ...risk.DayOrder) risk.Verdict {
 	ro := risk.Order{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o), Quantity: qty, Session: o.Date,
 		SendAt: o.SendAt}
 	if o.Price != nil {
@@ -627,7 +637,7 @@ func (r *run) check(o orders.Order, qty money.Quantity) risk.Verdict {
 	snap := r.snap
 	snap.Now = r.e.clock.Now()
 	snap.Held = maps(r.held)
-	snap.DayOrders = slices.Clone(r.snap.DayOrders)
+	snap.DayOrders = append(slices.Clone(r.snap.DayOrders), also...)
 	return r.e.checker.Check(ro, snap)
 }
 
@@ -652,9 +662,15 @@ func (r *run) block(ctx context.Context, o orders.Order, v risk.Verdict) error {
 	return nil
 }
 
-// sell sends one ordinary sell, resizing the holding's stop first.
-func (r *run) sell(ctx context.Context, o orders.Order) error {
-	v := r.check(o, o.Quantity)
+// sell sends one ordinary sell, resizing the holding's stop first. One that
+// goes without your say (auto) counts the buys you approved, which come later,
+// so it never takes their place in the day's limits.
+func (r *run) sell(ctx context.Context, o orders.Order, auto bool) error {
+	var also []risk.DayOrder
+	if auto {
+		also = r.yours
+	}
+	v := r.check(o, o.Quantity, also...)
 	if !v.Passed() {
 		return r.block(ctx, o, v)
 	}

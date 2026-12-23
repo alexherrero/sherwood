@@ -223,6 +223,15 @@ func (s *Server) loadLimits(ctx context.Context, d *settingsData) error {
 		return err
 	}
 	d.Automatic = auto.For(s.strategy, s.mode, "")
+	if s.mode == config.ModeLive {
+		var names []string
+		for _, def := range s.strategy.Strategies {
+			if def.PaperOnly {
+				names = append(names, def.Name)
+			}
+		}
+		d.PaperOnly, d.PaperAutomatic = wordList(names), auto.Paper
+	}
 	d.Paper, err = loadPaperRecord(ctx, tx)
 	return err
 }

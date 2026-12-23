@@ -83,7 +83,7 @@ const (
 	cardApproved = "approved" // you approved it; it goes out
 	cardDeclined = "declined" // you declined it, and can still take that back
 	cardRefused  = "refused"  // the risk check would not let it go
-	cardLate     = "late"     // its send time has passed
+	cardLate     = "late"     // its send time has passed, and it no longer goes
 )
 
 // orderCard is one order. Every figure is text already formatted from the
@@ -214,13 +214,30 @@ func (s *Server) upcoming(ctx context.Context, tx *sql.Tx, now time.Time) ([]ord
 	return list, nil
 }
 
-// planOrders works out what happens to each order still to be sent, in the
-// order the send takes them: what you approved is already counted against the
-// day's limits, then the waiting sells, then the waiting buys.
+// turn is where an order comes in its send, as the execution layer takes them:
+// the sells you approved, the sells that wait, the buys you approved, then the
+// buys that wait. A declined order is placed as if it waited.
+func turn(o orders.Order) int {
+	n := 0
+	if o.Side != signals.SideSell {
+		n = 2
+	}
+	if o.State != orders.Approved {
+		n++
+	}
+	return n
+}
+
+// planOrders works out what happens to each order still to be sent, by going
+// through them as the send does and counting each one that goes against the
+// next. A waiting sell also counts the buys you approved, though they go after
+// it, so it never takes their place.
 func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (orderPlan, error) {
 	auto, err := limits.ReadAutomatic(ctx, tx)
 	if err != nil {
-		return orderPlan{}, err
+		// The send leaves waiting orders alone then, so the page says so too.
+		s.logger.Error("automatic orders setting not read", "reason", err.Error())
+		auto = limits.AutomaticModes{}
 	}
 	list, err := s.upcoming(ctx, tx, now)
 	if err != nil {
@@ -230,38 +247,47 @@ func (s *Server) planOrders(ctx context.Context, tx *sql.Tx, now time.Time) (ord
 		if c := sendTime(a).Compare(sendTime(b)); c != 0 {
 			return c
 		}
-		if a.Side != b.Side {
-			if a.Side == signals.SideSell {
-				return -1
-			}
-			return 1
+		if c := turn(a) - turn(b); c != 0 {
+			return c
 		}
 		return int(a.ID - b.ID)
 	})
+	var yours []int64 // the approved orders, counted here and not by the snapshot
+	for _, o := range list {
+		if o.State == orders.Approved {
+			yours = append(yours, o.ID)
+		}
+	}
 
 	p := orderPlan{Automatic: auto.For(s.strategy, s.mode, "")}
-	taken := map[string][]risk.DayOrder{} // by session date: the waiting orders that go
+	taken := map[string][]risk.DayOrder{} // by session date: the orders that go
 	selling := map[string]money.Quantity{}
 	byStrategy := map[string][]orderCard{}
 	for _, o := range list {
 		day := o.Date.Format(clock.DateLayout)
 		sellKey := day + " " + o.Strategy + " " + o.Symbol
-		before, sold := taken[day], selling[sellKey]
-		if o.State == orders.Approved {
-			before, sold = nil, money.Quantity{} // it goes before anything that waits
+		before := slices.Clone(taken[day])
+		if o.Side == signals.SideSell && o.State != orders.Approved {
+			for _, b := range list {
+				if b.State == orders.Approved && b.Side == signals.SideBuy && b.Date.Equal(o.Date) && sendTime(b).Equal(sendTime(o)) {
+					before = append(before, dayOrder(b, nil))
+				}
+			}
 		}
-		c, held, err := s.card(ctx, tx, o, now, before, sold, auto.For(s.strategy, s.mode, o.Strategy))
+		c, held, err := s.card(ctx, tx, o, now, before, yours, selling[sellKey], auto.For(s.strategy, s.mode, o.Strategy))
 		if err != nil {
 			return orderPlan{}, err
 		}
 		if held != "" {
 			p.Held = held
 		}
-		if c.Waits() {
+		if c.Waits() && now.Before(c.at) {
 			p.Approve = append(p.Approve, o.ID)
+		}
+		if c.Waits() || c.State == cardApproved {
 			taken[day] = append(taken[day], risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o),
 				Value: c.value, Open: c.buy})
-			if !c.buy {
+			if !c.buy && c.Waits() {
 				selling[sellKey] = selling[sellKey].Add(o.Quantity)
 			}
 		}
@@ -341,12 +367,13 @@ func (p orderPlan) goingIDs() map[int64]string {
 }
 
 // card is one order as Orders shows it, with the risk check run again as if
-// the orders in before went first and selling shares were already being sold.
+// the orders in before went first, and not those in skip, and selling shares
+// were already being sold.
 // The second result is why nothing goes out at all, or "".
 func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, before []risk.DayOrder,
-	selling money.Quantity, automatic bool) (orderCard, string, error) {
+	skip []int64, selling money.Quantity, automatic bool) (orderCard, string, error) {
 	at := sendTime(o)
-	snap, err := s.snapshot(ctx, tx, o, now)
+	snap, err := s.snapshot(ctx, tx, o, now, skip...)
 	if err != nil {
 		return orderCard{}, "", err
 	}
@@ -425,7 +452,7 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 	switch {
 	case o.State == orders.Declined:
 		c.State, c.Refused = cardDeclined, nil
-	case !now.Before(at):
+	case !now.Before(at) && (!automatic || o.State != orders.AwaitingApproval || now.After(at.Add(execution.AutomaticGrace))):
 		c.State, c.Refused = cardLate, nil
 	case len(c.Refused) > 0:
 		c.State = cardRefused

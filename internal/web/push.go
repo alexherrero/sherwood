@@ -67,6 +67,10 @@ type settingsData struct {
 	// Automatic is true when an order you have not declined goes out by
 	// itself in this mode.
 	Automatic bool
+	// PaperOnly names the strategies that trade on paper in live mode, which
+	// keep the paper setting, PaperAutomatic. It is empty in paper mode.
+	PaperOnly      string
+	PaperAutomatic bool
 	// Strategies is each strategy's limits and pause (strategies.go).
 	Strategies []strategyView
 }

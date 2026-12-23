@@ -25,13 +25,15 @@ import (
 // still yours to decline. The risk check then runs on it like any other order.
 //
 // Nothing goes without a tap when the switch is on, the broker is not
-// healthy, the send is more than automaticGrace late, or the setting cannot
+// healthy, the send is more than AutomaticGrace late, or the setting cannot
 // be read: those orders keep waiting, and expire with their session or run.
+// The same holds for one a send approved here and then failed to send, so a
+// second send never takes it on the strength of the first.
 
-// automaticGrace is how long after its time a send still takes orders that
+// AutomaticGrace is how long after its time a send still takes orders that
 // you did not approve. After a longer outage you may not have been able to
 // decline them.
-const automaticGrace = 15 * time.Minute
+const AutomaticGrace = 15 * time.Minute
 
 // automaticReason is the reason recorded when the standing approval approves
 // an order.
@@ -46,6 +48,23 @@ func (r *run) sendDue() time.Time {
 	return time.Date(d.Year(), d.Month(), d.Day(), 9, 35, 0, 0, clock.Eastern)
 }
 
+// unasked reports whether o goes without your say: it still waits, or an
+// earlier send approved it here and did not get to send it.
+func unasked(ctx context.Context, q orders.Querier, o orders.Order) (bool, error) {
+	switch o.State {
+	case orders.AwaitingApproval:
+		return true, nil
+	case orders.Approved:
+		hist, err := orders.History(ctx, q, o.ID)
+		if err != nil {
+			return false, err
+		}
+		return len(hist) > 0 && hist[len(hist)-1].Actor == orders.Automatic, nil
+	default:
+		return false, nil
+	}
+}
+
 // hold notes an order the stop switch kept back.
 func (r *run) hold(o orders.Order) {
 	if o.State == orders.AwaitingApproval {
@@ -55,36 +74,35 @@ func (r *run) hold(o orders.Order) {
 	r.res.Held = append(r.res.Held, o)
 }
 
-// claim reads o again just before it is sent and reports whether it may go.
-// An approved order may, unless you have declined it since the send began. An
-// order still waiting is approved here when the standing approval covers it.
+// claim reads o again just before it is sent and reports whether it may go,
+// and whether it goes without your say. An order you approved may go, unless
+// you have declined it since the send began. An order still waiting is
+// approved here when the standing approval covers it.
 // An ordinary sell taken this way is refused when the strategy's sells would
 // come to more than its book holds: your tap checks that for an approved one.
-func (r *run) claim(ctx context.Context, o orders.Order) (orders.Order, bool, error) {
+func (r *run) claim(ctx context.Context, o orders.Order) (out orders.Order, ok, auto bool, err error) {
 	mode := config.ModePaper
 	if r.e.live {
 		mode = config.ModeLive
 	}
-	var out orders.Order
-	var ok, automatic bool
+	var automatic bool
 	var why, oversold string
 	now := r.e.clock.Now()
-	err := orders.Update(ctx, r.e.store, func(tx *sql.Tx) error {
-		ok, automatic, why, oversold = false, false, "", ""
+	err = orders.Update(ctx, r.e.store, func(tx *sql.Tx) error {
+		ok, auto, automatic, why, oversold = false, false, false, "", ""
 		cur, err := orders.Get(ctx, tx, o.ID)
 		if err != nil {
 			return err
 		}
 		out = cur
-		switch cur.State {
-		case orders.Approved:
-			ok = true
-			return nil
-		case orders.AwaitingApproval:
-		default:
-			return nil // decided since the send began
+		if auto, err = unasked(ctx, tx, cur); err != nil {
+			return err
 		}
-		auto, err := limits.ReadAutomatic(ctx, tx)
+		if !auto {
+			ok = cur.State == orders.Approved // or decided since the send began
+			return nil
+		}
+		standing, err := limits.ReadAutomatic(ctx, tx)
 		if err != nil {
 			// Your approved orders still go; these wait.
 			why = "the automatic orders setting could not be read: " + err.Error()
@@ -95,7 +113,7 @@ func (r *run) claim(ctx context.Context, o orders.Order) (orders.Order, bool, er
 			return err
 		}
 		switch {
-		case !auto.For(r.e.strategy, mode, cur.Strategy):
+		case !standing.For(r.e.strategy, mode, cur.Strategy):
 			return nil
 		case st.On():
 			why = "the stop switch is on"
@@ -103,12 +121,16 @@ func (r *run) claim(ctx context.Context, o orders.Order) (orders.Order, bool, er
 		case !r.snap.BrokerHealthy:
 			why = "the broker is not healthy"
 			return nil
-		case now.After(r.sendDue().Add(automaticGrace)):
-			why = "the send is more than " + automaticGrace.String() + " late"
+		case now.After(r.sendDue().Add(AutomaticGrace)):
+			why = "the send is more than " + AutomaticGrace.String() + " late"
 			return nil
 		}
 		if oversold, err = Oversold(ctx, tx, cur, money.Quantity{}); err != nil {
 			return err
+		}
+		if cur.State == orders.Approved {
+			ok = true
+			return nil
 		}
 		at := now
 		if at.Before(cur.Updated) {
@@ -120,9 +142,9 @@ func (r *run) claim(ctx context.Context, o orders.Order) (orders.Order, bool, er
 		return err
 	})
 	if err = r.e.sw.OrderError(ctx, err); err != nil {
-		return orders.Order{}, false, fmt.Errorf("execution: %w", err)
+		return orders.Order{}, false, false, fmt.Errorf("execution: %w", err)
 	}
-	if out.State == orders.AwaitingApproval {
+	if auto && !ok && oversold == "" {
 		r.res.Waiting = append(r.res.Waiting, out)
 	}
 	if why != "" {
@@ -135,9 +157,9 @@ func (r *run) claim(ctx context.Context, o orders.Order) (orders.Order, bool, er
 			"state", string(out.State))
 	}
 	if oversold != "" {
-		return out, false, r.block(ctx, out, risk.Verdict{Results: []risk.Result{{Check: risk.CheckSharesHeld, Detail: oversold}}})
+		return out, false, auto, r.block(ctx, out, risk.Verdict{Results: []risk.Result{{Check: risk.CheckSharesHeld, Detail: oversold}}})
 	}
-	return out, ok, nil
+	return out, ok, auto, nil
 }
 
 // Oversold says why an ordinary sell would take its strategy's sells for the

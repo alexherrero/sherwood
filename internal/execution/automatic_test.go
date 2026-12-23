@@ -2,6 +2,7 @@ package execution
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
@@ -224,5 +225,57 @@ func TestARunTakesOnlyItsOwnWaitingOrders(t *testing.T) {
 		if got := h.get(t, id); got.State != want {
 			t.Errorf("%s %s is %s, want %s", got.Kind, got.Symbol, got.State, want)
 		}
+	}
+}
+
+// A sell goes before your buy, but one you did not approve never takes your
+// buy's place in the day's limits.
+func TestAnAutomaticSellNeverTakesYourBuysPlace(t *testing.T) {
+	h := newHarness(t, oneADay{})
+	h.hold(t, map[string]string{"BBB": "5"})
+	auto := h.waiting(t, signals.KindTrim, "BBB", "2", nil)
+	yours := h.approved(t, signals.KindBuy, "AAA", "1", p("10.10"))
+	h.send(t)
+	if got := h.get(t, yours.ID).State; got != orders.Accepted {
+		t.Errorf("your buy is %s", got)
+	}
+	if got := h.get(t, auto.ID).State; got != orders.Blocked {
+		t.Errorf("the automatic sell is %s, want blocked", got)
+	}
+}
+
+// An order a send approved but failed to send is still not one you approved:
+// a later send takes it only when it would take a waiting one.
+func TestAnAutomaticApprovalDoesNotOutliveItsSend(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		set  func(*harness)
+		want orders.State
+	}{
+		{"soon after", func(h *harness) { h.clock.Set(sendTime.Add(time.Minute)) }, orders.Accepted},
+		{"late", func(h *harness) { h.clock.Set(sendTime.Add(4 * time.Hour)) }, orders.Approved},
+		{"turned off", func(h *harness) { h.automatic(t, config.ModePaper, false) }, orders.Approved},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t, passAll{})
+			h.hold(t, nil)
+			o := h.waiting(t, signals.KindBuy, "AAA", "2", p("10.10"))
+			h.clock.Set(sendTime)
+			err := orders.Update(context.Background(), h.store, func(tx *sql.Tx) error {
+				_, err := orders.Move(context.Background(), tx, o.ID, orders.Change{To: orders.Approved,
+					Actor: orders.Automatic, At: h.clock.Now(), Reason: automaticReason})
+				return err
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.set(h)
+			if _, err := h.ex.Send(context.Background(), session); err != nil {
+				t.Fatal(err)
+			}
+			if got := h.get(t, o.ID).State; got != tc.want {
+				t.Errorf("the order is %s, want %s", got, tc.want)
+			}
+		})
 	}
 }
