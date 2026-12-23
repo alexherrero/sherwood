@@ -6,13 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
-	"github.com/alexherrero/sherwood/internal/feed"
+	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
@@ -21,18 +23,30 @@ import (
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/signals"
+	"github.com/alexherrero/sherwood/internal/store"
 )
 
-// Approvals: one card per order waiting for you, and the two actions on it.
-// Both actions are limited to the approval devices. Each answers with a
-// redirect back to Approvals, whose ?result= value picks one of
-// approvalResults to show; the value only picks fixed words.
+// The actions on Orders: decline an order or take that back, approve one or all
+// of them, and turn automatic orders on or off. Each is limited to the
+// approval devices and answers with a redirect back to the page, whose
+// ?result= value picks one of approvalResults to show, or whose ?n= value
+// picks an outcome kept in memory; neither ever changes anything. What the
+// page shows is worked out in orderplan.go.
 const (
 	approvalsPath = "/approvals"
 	approvePath   = "/approvals/approve"
 	declinePath   = "/approvals/decline"
+	undoPath      = "/approvals/undo"
+	allPath       = "/approvals/approve-all"
+	automaticPath = "/approvals/automatic"
 
-	// orderField names the order a card's buttons act on.
+	// automaticField is "on" or "off".
+	automaticField = "automatic"
+	// automaticModeField is "paper" to change the paper setting in live mode.
+	automaticModeField = "mode"
+
+	// orderField names the order a button acts on. Approve all sends one for
+	// each order the page showed.
 	orderField = "order"
 )
 
@@ -50,75 +64,16 @@ var approvalResults = map[string]notice{
 	"approved": {Class: "notice--info", Title: "Approved.",
 		Body: "It goes out at its send time, after one more risk check."},
 	"declined": {Class: "notice--info", Title: "Declined.",
-		Body: "The order will not be sent. It stays in Orders with its history."},
-	"blocked": {Class: "notice--warning", Title: "Not approved: the risk check refused it.",
-		Body: "The check was run again when you approved, and the order would now break a limit, so it is blocked and will not be sent. Orders shows the reasons."},
-	"late": {Class: "notice--warning", Title: "Too late to approve.",
-		Body: "Orders are sent at 9:35 am ET on their trading day, and that time has passed. The order is declined at the evening's after-close."},
+		Body: "It won't be sent. You can undo this until its send time."},
+	"undone": {Class: "notice--info", Title: "Decline undone.", Body: "The order is waiting again."},
+	"stays": {Class: "notice--warning", Title: "That order stays declined.",
+		Body: "Only an order you declined can come back, and only before its send time, with trading not halted since."},
+	"late": {Class: "notice--warning", Title: "Too late to change it.",
+		Body: "Its send time has passed. Activity shows what happened to it."},
 	"expired": {Class: "notice--warning", Title: "That order has expired.",
-		Body: "It was not approved by the end of its trading day, so it was declined and cannot be approved now."},
+		Body: "It was still waiting at the end of its trading day, so it was declined and cannot be approved now."},
 	"gone": {Class: "notice--info", Title: "That order is no longer waiting.",
-		Body: "It was already decided, so nothing was changed. Orders shows what happened to it."},
-}
-
-// approvalsData is what the Approvals view shows.
-type approvalsData struct {
-	// Result is the outcome of the last action, if any.
-	Result *notice
-	Cards  []approvalCard
-	// ApproveBy is the one time every order still in time has to be approved
-	// by; "" when they differ, and then each card gives its own.
-	ApproveBy string
-	// CanApprove is true on an approval device.
-	CanApprove bool
-	// Propose is the Propose now card, or nil when no signals are recorded.
-	Propose *proposeNow
-	// Hand lists the strategies you can place an order by hand for, on an
-	// approval device; empty elsewhere.
-	Hand []handLink
-}
-
-// approvalCard is one order waiting for approval. Every figure is text
-// already formatted from the money types. The card shows the stock, the
-// action and the amount; opening it shows Why, and Learn more the rest.
-type approvalCard struct {
-	ID       int64
-	Symbol   string
-	Strategy string
-	Action   string
-	Badge    string
-	// Amount is what the order is worth at its limit, or about what a sell at
-	// the open is worth at the last close; "" with no close to value it at.
-	Amount string
-	// Why is one short sentence on why the rule wants it.
-	Why string
-	// Refused is why the risk check, run again for this page, would refuse the
-	// order now; empty when it passes.
-	Refused []string
-
-	// The rest is under Learn more. Price says how it trades, and Reason is
-	// the rule's own reason, a step to a line.
-	Shares string
-	Price  string
-	Reason []string
-	// Deadline is when the order goes out, so when an approval has to land
-	// by. Late is true once that time has passed.
-	Deadline string
-	Late     bool
-	// Explanation is the research feed's explanation of the order's signal,
-	// matched by its key, or nil when there is none from a fresh upload.
-	Explanation *feedItemView
-	// Checks is the risk check run again for this page, and CheckWords its
-	// outcome in a few words.
-	Checks     []checkLine
-	CheckWords string
-}
-
-// checkLine is one check of the risk check run for a card.
-type checkLine struct {
-	Passed bool
-	Name   string
-	Detail string
+		Body: "It was already decided, so nothing was changed. Activity shows what happened to it."},
 }
 
 // verdictLine is one check of a verdict.
@@ -143,130 +98,15 @@ func actionOf(k signals.Kind) (string, string) {
 	return string(k), "badge--hold"
 }
 
-// mountApprovals registers Approvals' two actions. The view itself is in the
+// mountApprovals registers Orders' actions. The view itself is in the
 // views table.
 func (s *Server) mountApprovals() {
 	s.HandleChange(approvePath, http.HandlerFunc(s.approve), ApprovalDevicesOnly)
 	s.HandleChange(declinePath, http.HandlerFunc(s.decline), ApprovalDevicesOnly)
+	s.HandleChange(undoPath, http.HandlerFunc(s.undo), ApprovalDevicesOnly)
+	s.HandleChange(allPath, http.HandlerFunc(s.approveAll), ApprovalDevicesOnly)
+	s.HandleChange(automaticPath, http.HandlerFunc(s.setAutomatic), ApprovalDevicesOnly)
 	s.HandleChange(proposePath, http.HandlerFunc(s.propose), ApprovalDevicesOnly)
-}
-
-// loadApprovals reads every order waiting for approval and runs the risk
-// check on each again, in one read transaction.
-func loadApprovals(s *Server, r *http.Request) (any, error) {
-	ctx := r.Context()
-	tx, err := s.store.Reader().BeginTx(ctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
-
-	d := approvalsData{}
-	if res, ok := approvalResults[r.URL.Query().Get("result")]; ok {
-		d.Result = &res
-	} else if r.URL.Query().Get("result") == "proposed" {
-		d.Result = s.proposals.take(r.URL.Query().Get(noticeParam))
-	}
-	waiting, err := orders.InState(ctx, tx, orders.AwaitingApproval)
-	if err != nil {
-		return nil, err
-	}
-	now := s.clock.Now()
-	if d.Propose, err = s.proposeCard(ctx, tx, now); err != nil {
-		return nil, err
-	}
-	if s.fromApprovalDevice(r) {
-		d.CanApprove = true
-		d.Hand = s.handLinksAll()
-	}
-	for _, o := range waiting {
-		c, err := s.card(ctx, tx, o, now)
-		if err != nil {
-			return nil, err
-		}
-		d.Cards = append(d.Cards, c)
-	}
-	d.ApproveBy = sharedDeadline(d.Cards)
-	return d, nil
-}
-
-// sharedDeadline is the deadline of every card still in time, or "" when they
-// differ or none is in time.
-func sharedDeadline(cards []approvalCard) string {
-	shared := ""
-	for _, c := range cards {
-		switch {
-		case c.Late:
-		case shared == "":
-			shared = c.Deadline
-		case shared != c.Deadline:
-			return ""
-		}
-	}
-	return shared
-}
-
-// card is one waiting order as Approvals shows it, with the risk check run
-// again.
-func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (approvalCard, error) {
-	deadline := sendTime(o)
-	snap, err := s.snapshot(ctx, tx, o, now)
-	if err != nil {
-		return approvalCard{}, err
-	}
-	v := s.checker.Check(riskOrder(o), snap)
-	explained, err := feed.Explanation(ctx, tx, o.Key)
-	if err != nil {
-		return approvalCard{}, err
-	}
-	if explained != nil && explained.Symbol != o.Symbol {
-		explained = nil
-	}
-	words, badge := actionOf(o.Kind)
-	c := approvalCard{
-		ID: o.ID, Symbol: o.Symbol, Strategy: o.Strategy, Action: words, Badge: badge,
-		Why:         plainWhy(o.Kind, o.Reason),
-		Shares:      o.Quantity.String(),
-		Reason:      reasonParts(o.Reason),
-		Deadline:    sendWords(deadline),
-		Late:        !now.Before(deadline),
-		Explanation: freshItem(explained, now),
-	}
-	switch {
-	case o.Price != nil:
-		c.Amount = cents(o.Price.Mul(o.Quantity))
-		limit := dollars(o.Price.Money())
-		switch o.Type {
-		case orders.DayLimitBuy:
-			c.Price = "At most " + limit + " a share"
-		case orders.LimitSell:
-			c.Price = "At least " + limit + " a share"
-		default:
-			c.Price = "Stop at " + limit
-		}
-	default:
-		c.Price = "Whatever it opens at"
-		if last, ok := snap.LastCloses[o.Symbol]; ok {
-			c.Amount = "about " + cents(last.Mul(o.Quantity))
-			c.Price += "; it last closed at " + dollars(last.Money())
-		}
-	}
-	for _, r := range v.Results {
-		c.Checks = append(c.Checks, checkLine{Passed: r.Passed, Name: r.Check, Detail: r.Detail})
-		if !r.Passed {
-			c.Refused = append(c.Refused, r.Detail)
-		}
-	}
-	switch {
-	case v.Passed():
-		c.CheckWords = fmt.Sprintf("Passes all %d risk checks", len(c.Checks))
-	case len(c.Checks) == 0:
-		c.CheckWords = "The risk check ran no checks"
-		c.Refused = []string{c.CheckWords + "."}
-	default:
-		c.CheckWords = fmt.Sprintf("Refused by %d of %d risk checks", len(c.Refused), len(c.Checks))
-	}
-	return c, nil
 }
 
 // storedVerdict splits a stored verdict, one check per line, each starting
@@ -319,98 +159,156 @@ func goesOut(at, now time.Time) string {
 }
 
 func backToApprovals(w http.ResponseWriter, r *http.Request, result string) {
-	http.Redirect(w, r, approvalsPath+"?result="+result, http.StatusSeeOther)
+	http.Redirect(w, r, approvalsPath+"?result="+result, http.StatusSeeOther) //nolint:gosec // a fixed path and one of approvalResults' keys
 }
 
 // errStop ends an action's transaction without a change; the outcome says
 // why.
 var errStop = errors.New("web: nothing to change")
 
-// approve re-runs the risk check on a waiting order and approves it, or
-// blocks it if the check now refuses. It refuses an order that is no longer
-// waiting, and one whose send time has passed.
+// approve re-runs the risk check on a waiting order and approves it. One the
+// check refuses now is left waiting, as Approve all does, and the outcome says
+// why: what refuses it may change before its send, which checks it again. It
+// refuses an order that is no longer waiting, and one whose send time has
+// passed.
 func (s *Server) approve(w http.ResponseWriter, r *http.Request) {
 	device, _ := callerAddr(r) // the device check already passed, so this is set
-	s.act(w, r, func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
+	var why string
+	outcome, o, err := s.change(r, func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
 		if !now.Before(sendTime(o)) {
 			return "late", nil, nil
 		}
-		if why, err := s.oversold(ctx, tx, o); err != nil || why != "" {
-			if err != nil {
-				return "", nil, err
-			}
-			return "blocked", &orders.Change{To: orders.Blocked, Actor: orders.Risk,
-				Reason: "Refused when you approved it on the approval device " + device.String() + ": " + why}, nil
-		}
-		snap, err := s.snapshot(ctx, tx, o, now)
-		if err != nil {
-			return "", nil, err
-		}
-		v := s.checker.Check(riskOrder(o), snap)
-		if !v.Passed() {
-			why := v.Reason()
-			if why == "" {
-				why = "The risk check did not pass the order."
-			}
-			return "blocked", &orders.Change{To: orders.Blocked, Actor: orders.Risk,
-				Reason:  "Refused when you approved it on the approval device " + device.String() + ": " + why,
-				Verdict: v.String()}, nil
+		v, refused, err := s.refusal(ctx, tx, o, now)
+		if why = refused; err != nil || why != "" {
+			return "refused", nil, err
 		}
 		return "approved", &orders.Change{To: orders.Approved, Actor: orders.Operator,
 			Reason:  "You approved it on the approval device " + device.String() + ". The risk check passed again.",
 			Verdict: v.String()}, nil
-	})
-}
-
-// oversold says why an ordinary sell would take the strategy's sells for
-// its session past the shares its book holds, or "" when it would not. The
-// risk check measures each order alone; once an order can be placed by hand,
-// two sells of one stock can each pass it, so approval adds them up.
-func (s *Server) oversold(ctx context.Context, tx *sql.Tx, o orders.Order) (string, error) {
-	if o.Side != signals.SideSell || o.Protective() {
-		return "", nil
-	}
-	books, err := holdings.CurrentBooks(ctx, tx)
-	if err != nil && !errors.Is(err, holdings.ErrNone) {
-		return "", err
-	}
-	own, _ := books.Find(o.Strategy, o.Symbol)
-	selling, err := sellsUnder(ctx, tx, o.Strategy, o.Symbol, o.Date, o.ID)
+	}, orders.AwaitingApproval)
 	if err != nil {
-		return "", err
+		s.failed(w, r)
+		return
 	}
-	if selling.Add(o.Quantity).Cmp(own.Quantity) <= 0 {
-		return "", nil
+	if outcome == "refused" {
+		s.tell(w, r, notice{Class: "notice--warning", Title: o.Symbol + " was not approved.", Body: why + " The order still waits."})
+		return
 	}
-	return fmt.Sprintf("%s holds %s shares of %s, and %s are already in approved sells for %s, so this sell of %s would sell more than it holds.",
-		o.Strategy, own.Quantity, o.Symbol, selling, o.Date.Format("Mon 2 Jan"), o.Quantity), nil
+	backToApprovals(w, r, outcome)
 }
 
-// decline declines a waiting order.
+// refusal runs the risk check on o as an approval does, and says why it can't
+// be approved now, or "".
+func (s *Server) refusal(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Verdict, string, error) {
+	why, err := execution.Oversold(ctx, tx, o, money.Quantity{})
+	if err != nil {
+		return risk.Verdict{}, "", err
+	}
+	snap, err := s.snapshot(ctx, tx, o, now)
+	if err != nil {
+		return risk.Verdict{}, "", err
+	}
+	v := s.checker.Check(riskOrder(o), snap)
+	if why == "" && !v.Passed() {
+		why = "The risk check did not pass it."
+		if ref := v.Refusals(); len(ref) > 0 {
+			why = ref[0].Detail
+		}
+	}
+	return v, why, nil
+}
+
+// decline declines an order that waits, or that you approved and has not been
+// sent. When that makes room for another under the day's limits, the outcome
+// names it, so nothing starts to go out unsaid.
 func (s *Server) decline(w http.ResponseWriter, r *http.Request) {
 	device, _ := callerAddr(r)
-	s.act(w, r, func(context.Context, *sql.Tx, orders.Order, time.Time) (string, *orders.Change, error) {
+	// Working out what this makes room for must never stop a decline.
+	before, unplanned := s.goingNow(r.Context())
+	if unplanned != nil {
+		s.logger.Error("orders not planned before a decline", "reason", unplanned.Error())
+	}
+	outcome, o, err := s.change(r, func(_ context.Context, _ *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error) {
+		if o.Protective() {
+			return "gone", nil, nil // never yours to approve or decline
+		}
+		if o.State == orders.Approved && !now.Before(sendTime(o)) {
+			return "late", nil, nil // the send may already have it
+		}
 		return "declined", &orders.Change{To: orders.Declined, Actor: orders.Operator,
 			Reason: "You declined it on the approval device " + device.String() + "."}, nil
-	})
+	}, orders.AwaitingApproval, orders.Approved)
+	if err != nil {
+		s.failed(w, r)
+		return
+	}
+	if outcome == "declined" && unplanned == nil {
+		after, err := s.goingNow(r.Context())
+		if err != nil {
+			s.logger.Error("orders not planned after a decline", "reason", err.Error())
+		}
+		if in := newcomers(before, after); len(in) > 0 {
+			s.tell(w, r, notice{Class: "notice--warning", Title: "Declined " + o.Symbol + ". " + wordList(in) + " now fits instead.",
+				Body: "It was over a limit before. Decline it too if you don't want it."})
+			return
+		}
+	}
+	backToApprovals(w, r, outcome)
 }
 
-// decide works out what an action does to a waiting order: the outcome to
-// show, and the change to make, if any.
-type decide func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error)
+// goingNow is the orders that go out as things stand.
+func (s *Server) goingNow(ctx context.Context) (map[int64]string, error) {
+	p, err := s.plan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return p.goingIDs(), nil
+}
 
-// act runs one approval action in a single write transaction: it reads the
-// order, checks it is still waiting, and makes the change decide asks for.
-// An illegal move throws the stop switch, after the transaction has ended.
-func (s *Server) act(w http.ResponseWriter, r *http.Request, fn decide) {
-	ctx := r.Context()
+// plan is planOrders in a read transaction of its own.
+func (s *Server) plan(ctx context.Context) (orderPlan, error) {
+	tx, err := s.store.Reader().BeginTx(ctx, nil)
+	if err != nil {
+		return orderPlan{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	return s.planOrders(ctx, tx, s.clock.Now())
+}
+
+// newcomers are the stocks in after but not in before, in order.
+func newcomers(before, after map[int64]string) []string {
+	var out []string
+	for id, sym := range after {
+		if _, was := before[id]; !was {
+			out = append(out, sym)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// wordList joins words as "A", "A and B" or "A, B and C".
+func wordList(words []string) string {
+	if len(words) < 2 {
+		return strings.Join(words, "")
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
+}
+
+// undo takes back your own decline before the order's send time. The order
+// waits again, never approved by this, and it stays declined if trading has
+// halted since: the switch would have declined it.
+func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
+	device, _ := callerAddr(r)
+	outcome := "stays"
 	id, err := strconv.ParseInt(r.PostForm.Get(orderField), 10, 64)
 	if err != nil || id <= 0 {
 		backToApprovals(w, r, "gone")
 		return
 	}
-	var outcome string
-	err = orders.Update(ctx, s.store, func(tx *sql.Tx) error {
+	err = orders.Update(r.Context(), s.store, func(tx *sql.Tx) error {
+		outcome = "stays"
+		ctx := r.Context()
 		o, err := orders.Get(ctx, tx, id)
 		if errors.Is(err, orders.ErrNotFound) {
 			outcome = "gone"
@@ -419,7 +317,214 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, fn decide) {
 		if err != nil {
 			return err
 		}
-		if o.State != orders.AwaitingApproval {
+		now := s.clock.Now()
+		if o.State == orders.AwaitingApproval {
+			outcome = "undone" // a second tap
+			return errStop
+		}
+		if !now.Before(sendTime(o)) {
+			return errStop
+		}
+		st, err := halt.Active(ctx, tx)
+		if err != nil {
+			return err
+		}
+		var since int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM halts WHERE at >= ?`, store.FormatTime(o.Updated)).Scan(&since); err != nil {
+			return fmt.Errorf("web: reading the halts since a decline: %w", err)
+		}
+		if st.On() || since > 0 {
+			return errStop
+		}
+		if now.Before(o.Updated) {
+			now = o.Updated
+		}
+		_, err = orders.Restore(ctx, tx, id, "You took back your decline on the approval device "+device.String()+".", now)
+		if errors.Is(err, orders.ErrNotYours) {
+			return errStop
+		}
+		if err == nil {
+			outcome = "undone"
+		}
+		return err
+	})
+	if errors.Is(err, errStop) {
+		err = nil
+	}
+	if err = s.stop.OrderError(r.Context(), err); err != nil {
+		s.failed(w, r)
+		return
+	}
+	backToApprovals(w, r, outcome)
+}
+
+// maxApproveAll is the most orders one Approve all takes.
+const maxApproveAll = 500
+
+// approveAll approves the orders the page listed, and only those: one
+// proposed since you looked is not among them. Each is checked again, sells
+// first, with those just approved counted, and one the check refuses is left
+// waiting rather than blocked. The outcome names what was left.
+func (s *Server) approveAll(w http.ResponseWriter, r *http.Request) {
+	device, _ := callerAddr(r)
+	var ids []int64
+	for _, v := range r.PostForm[orderField] {
+		if id, err := strconv.ParseInt(v, 10, 64); err == nil && id > 0 && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+	if len(ids) == 0 || len(ids) > maxApproveAll {
+		backToApprovals(w, r, "gone")
+		return
+	}
+	var approved int
+	var left []string
+	err := orders.Update(r.Context(), s.store, func(tx *sql.Tx) error {
+		approved, left = 0, nil
+		ctx := r.Context()
+		var list []orders.Order
+		for _, id := range ids {
+			o, err := orders.Get(ctx, tx, id)
+			if errors.Is(err, orders.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if o.State == orders.AwaitingApproval {
+				list = append(list, o)
+			}
+		}
+		slices.SortFunc(list, func(a, b orders.Order) int {
+			if a.Side != b.Side {
+				if a.Side == signals.SideSell {
+					return -1
+				}
+				return 1
+			}
+			return int(a.ID - b.ID)
+		})
+		now := s.clock.Now()
+		for _, o := range list {
+			if !now.Before(sendTime(o)) {
+				left = append(left, o.Symbol+": its send time has passed.")
+				continue
+			}
+			v, why, err := s.refusal(ctx, tx, o, now)
+			if err != nil {
+				return err
+			}
+			if why != "" {
+				left = append(left, o.Symbol+": "+why)
+				continue
+			}
+			at := now
+			if at.Before(o.Updated) {
+				at = o.Updated
+			}
+			if _, err := orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Approved, Actor: orders.Operator, At: at,
+				Reason:  "You approved it with the rest on the approval device " + device.String() + ". The risk check passed again.",
+				Verdict: v.String()}); err != nil {
+				return err
+			}
+			approved++
+		}
+		return nil
+	})
+	if err = s.stop.OrderError(r.Context(), err); err != nil {
+		s.failed(w, r)
+		return
+	}
+	n := notice{Class: "notice--info", Title: fmt.Sprintf("Approved %d orders.", approved),
+		Body: "You can still decline any of them until they go out."}
+	switch {
+	case approved == 0 && len(left) == 0:
+		backToApprovals(w, r, "gone")
+		return
+	case approved == 0:
+		n.Title = "Nothing was approved."
+	case approved == 1:
+		n.Title = "Approved 1 order."
+	}
+	if len(left) > 0 {
+		n.Class, n.Body = "notice--warning", "Not approved: "+strings.Join(left, " ")
+	}
+	s.tell(w, r, n)
+}
+
+// automaticResults are the words Settings shows after automatic orders are
+// turned on or off.
+var automaticResults = map[string]pushResult{
+	"on":        {Class: "notice--info", Title: "Automatic orders are on.", Body: "Orders go out at their send time unless you decline them."},
+	"off":       {Class: "notice--info", Title: "Automatic orders are off.", Body: "Every order waits for you, and one you don't approve expires."},
+	"paper-on":  {Class: "notice--info", Title: "Automatic orders are on for paper-only strategies.", Body: "Their orders go out at their send time unless you decline them."},
+	"paper-off": {Class: "notice--info", Title: "Automatic orders are off for paper-only strategies.", Body: "Their orders wait for you too."},
+}
+
+// setAutomatic turns automatic orders on or off for the mode sherwood is in.
+func (s *Server) setAutomatic(w http.ResponseWriter, r *http.Request) {
+	want := r.PostForm.Get(automaticField)
+	if want != "on" && want != "off" {
+		refuse(w, r, "a bad form value", http.StatusBadRequest, "Choose on or off.")
+		return
+	}
+	// In live mode a paper_only strategy keeps the paper setting, so that one
+	// can be changed too.
+	mode := s.mode
+	if r.PostForm.Get(automaticModeField) == string(config.ModePaper) {
+		mode = config.ModePaper
+	}
+	wrote, err := limits.SetAutomatic(r.Context(), s.store, mode, want == "on", s.clock.Now())
+	if err != nil {
+		s.failed(w, r)
+		return
+	}
+	if wrote {
+		s.logger.Warn("automatic orders changed", "mode", string(mode), "new_value", want, "change_source", string(limits.Phone))
+	}
+	result := want
+	if mode != s.mode {
+		result = "paper-" + want
+	}
+	http.Redirect(w, r, settingsPath+"?automatic="+result+"#automatic", http.StatusSeeOther) //nolint:gosec // a fixed path, and result is one of automaticResults' keys
+}
+
+// tell goes back to Orders with an outcome of its own words.
+func (s *Server) tell(w http.ResponseWriter, r *http.Request, n notice) {
+	http.Redirect(w, r, approvalsPath+"?"+noticeParam+"="+s.proposals.set(n), http.StatusSeeOther)
+}
+
+func (s *Server) failed(w http.ResponseWriter, r *http.Request) {
+	refuse(w, r, "the handler failed", http.StatusInternalServerError,
+		"Sherwood could not record your choice, so nothing was changed. Try again.")
+}
+
+// decide works out what an action does to an order: the outcome to show, and
+// the change to make, if any.
+type decide func(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (string, *orders.Change, error)
+
+// change runs one action in a single write transaction: it reads the order,
+// checks it is in one of the states from, and makes the change fn asks for. An
+// illegal move throws the stop switch, after the transaction has ended.
+func (s *Server) change(r *http.Request, fn decide, from ...orders.State) (string, orders.Order, error) {
+	ctx := r.Context()
+	id, err := strconv.ParseInt(r.PostForm.Get(orderField), 10, 64)
+	if err != nil || id <= 0 {
+		return "gone", orders.Order{}, nil //nolint:nilerr // no such order
+	}
+	var outcome string
+	var o orders.Order
+	err = orders.Update(ctx, s.store, func(tx *sql.Tx) error {
+		var err error
+		o, err = orders.Get(ctx, tx, id)
+		if errors.Is(err, orders.ErrNotFound) {
+			outcome = "gone"
+			return errStop
+		}
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(from, o.State) {
 			if outcome, err = notWaiting(ctx, tx, o); err != nil {
 				return err
 			}
@@ -444,12 +549,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request, fn decide) {
 	if errors.Is(err, errStop) {
 		err = nil
 	}
-	if err = s.stop.OrderError(ctx, err); err != nil {
-		refuse(w, r, "the handler failed", http.StatusInternalServerError,
-			"Sherwood could not record your choice, so nothing was changed. Try again.")
-		return
-	}
-	backToApprovals(w, r, outcome)
+	return outcome, o, s.stop.OrderError(ctx, err)
 }
 
 // notWaiting picks the outcome for an order that is no longer waiting:
@@ -498,7 +598,7 @@ func riskKind(o orders.Order) risk.Kind {
 // other orders. An order made at a run is measured from the day before that
 // run to the run's prices, as it was when proposed. A book holding a stock with no close refuses buys and
 // ordinary sells: it fails closed.
-func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time) (risk.Snapshot, error) {
+func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now time.Time, skip ...int64) (risk.Snapshot, error) {
 	prev, err := s.calendar.PreviousTradingDay(o.Date)
 	if err != nil {
 		return risk.Snapshot{}, fmt.Errorf("web: %w", err)
@@ -576,7 +676,7 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
-	day, err := dayOrders(ctx, tx, append(session, stopped...), o.ID, closes)
+	day, err := dayOrders(ctx, tx, append(session, stopped...), append(skip, o.ID), closes)
 	if err != nil {
 		return risk.Snapshot{}, err
 	}
@@ -622,11 +722,11 @@ func (s *Server) snapshot(ctx context.Context, tx *sql.Tx, o orders.Order, now t
 // counts only once it has filled. Orders still waiting for approval do not
 // count, so you choose among them; the check before sending sees every
 // order approved by then.
-func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except int64,
+func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except []int64,
 	closes map[string]money.Price) ([]risk.DayOrder, error) {
 	var out []risk.DayOrder
 	for _, o := range list {
-		if o.ID == except {
+		if slices.Contains(except, o.ID) {
 			continue
 		}
 		switch o.State {
@@ -644,22 +744,28 @@ func dayOrders(ctx context.Context, tx *sql.Tx, list []orders.Order, except int6
 				continue
 			}
 		}
-		d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
-		switch {
-		case o.Price != nil:
-			d.Value = o.Price.Mul(o.Quantity)
-		default:
-			if c, ok := closes[o.Symbol]; ok {
-				d.Value = c.Mul(o.Quantity)
-			}
-		}
-		if d.Kind == risk.Buy {
-			switch o.State {
-			case orders.Approved, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown:
-				d.Open = true
-			}
-		}
-		out = append(out, d)
+		out = append(out, dayOrder(o, closes))
 	}
 	return out, nil
+}
+
+// dayOrder is o as one of the session's other orders. A sell with no price of
+// its own is valued at its close in closes.
+func dayOrder(o orders.Order, closes map[string]money.Price) risk.DayOrder {
+	d := risk.DayOrder{Strategy: o.Strategy, Symbol: o.Symbol, Kind: riskKind(o)}
+	switch {
+	case o.Price != nil:
+		d.Value = o.Price.Mul(o.Quantity)
+	default:
+		if c, ok := closes[o.Symbol]; ok {
+			d.Value = c.Mul(o.Quantity)
+		}
+	}
+	if d.Kind == risk.Buy {
+		switch o.State {
+		case orders.Approved, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown:
+			d.Open = true
+		}
+	}
+	return d
 }

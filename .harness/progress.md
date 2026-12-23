@@ -133,3 +133,11 @@ Operator tapped "buys waiting" and saw Holdings, not Approve. The alert's path w
 ## 2026-12-22 — Approve shows short cards (same branch)
 
 Operator found Approve convoluted: details hidden until expanded, one short sentence on expanding, the rest behind Learn more. Cards now follow that; `plainwhy.go` words each rule's order and tidies the stored reason's figures. The proposal-time verdict moved off the card (Activity still shows it). Looked at in headless Chromium at 375 and 320 px, light and dark, with made-up orders; not on a phone.
+
+PR #198 → 9fb8631, v2.11.3 released, deployed to the NAS 2026-12-22 21:33 ET.
+
+## 2026-12-22 — orders go out unless declined; lighter, wider pages (branch automatic-orders)
+
+Operator asked for buys without a yes, bulk approval with single declines, and a lighter app that expands on a computer, designed with sub-agents, agy and Nano Banana. `limits.Automatic` (paper on, live off and lapsing with the mode) is read by `execution.claim`, which approves each waiting order just before its own send; `ExpireRun` now follows the send. `orders.Restore` takes back an operator's own decline. The web side plans the send in `orderplan.go`, so a row says when an order would not go and when declining one makes room for another. Approve became Orders; every template was rewritten, with a sidebar and two columns from 64rem. Ordinary sells are included (agent's call, in the amendment). Looked at in headless Chromium at 320, 390, 768, 1024 and 1440 px, light and dark, paper, live and halted, with made-up data; not on a phone.
+
+Reviewed four times by the adversarial sub-agent and once by agy. The reviews found that an automatic sell could take an approved buy's place in the limits; the page now plans exactly as the send does (`planOrders`, `ahead`), send by send. The last pass: 5,400 random mixes with the real `risk.Standard`, no mismatch, nothing declined sent. Known limit: an order approved automatically and then lost to a crash can't be declined, and a restart within 15 minutes sends it. PR #199.

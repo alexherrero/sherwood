@@ -4,7 +4,7 @@
 <section class="mode-banner mode-banner--live" aria-label="Trading mode">
 <span class="mode-tag">Live</span>
 {{if .Gate.On -}}
-<p>Live trading: orders you approve are placed with the broker and use real money.</p>
+<p>Live trading: orders are placed with the broker and use real money.{{if .Orders.Automatic}} They go out unless you decline them.{{end}}</p>
 {{- else if .Gate.Restart -}}
 <p>Live mode is confirmed, but live trading is not on yet: restart sherwood on the NAS to start it. Until then nothing is sent to the broker.</p>
 {{- else -}}
@@ -14,7 +14,7 @@
 {{- end}}
 <header class="page-head">
 <h1>Home</h1>
-<a class="stop-link" href="#stop">Stop</a>
+{{if not .Switch.On}}<a class="stop-link" href="#stop">Stop</a>{{end}}
 </header>
 {{with .Result -}}
 <section class="notice {{.Class}}" role="status" aria-label="Stop switch result">
@@ -60,12 +60,14 @@
 <p>{{if .Detail}}{{.Detail}} {{end}}<a href="/activity?show=jobs">See the jobs</a></p>
 </section>
 {{- end}}{{end}}
-{{if .Waiting -}}
+<div class="columns">
+<div class="col-main">
+{{with .Orders}}{{if .Total -}}
 <a class="card home-waiting" href="/approvals">
-<span><strong>{{if eq .Waiting 1}}1 order waits{{else}}{{.Waiting}} orders wait{{end}} for your approval.</strong><span class="row-meta">Approve by {{.ApproveBy}}.</span></span>
+<span><strong>{{if .Held}}{{.Total}} {{if eq .Total 1}}order{{else}}orders{{end}} on hold{{else if .Asking}}{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval{{else}}{{.Going}} {{if eq .Going 1}}order goes{{else}}orders go{{end}} out{{end}}</strong><span class="row-meta">{{if .Held}}{{.Held}}{{else}}{{with .When}}{{if $.Data.Orders.Asking}}By {{end}}{{.}}{{else}}At different times{{end}}{{if not .Asking}}, unless you decline{{end}}{{end}}</span></span>
 <span class="home-waiting-go">Review<span aria-hidden="true"> ›</span></span>
 </a>
-{{- end}}
+{{- end}}{{end}}
 <section class="card portfolio-summary" aria-label="Account value">
 {{with .Portfolio -}}
 {{if not .Imported -}}
@@ -91,7 +93,7 @@
 <section class="card compare-chart" aria-labelledby="compare-title">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="compare-title">Change in value</h2>
-<span class="card-subtitle">All start at 0%</span>
+<span class="card-subtitle series"><svg class="swatch chart-series--total" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>Account</span>
 </div>
 {{with .Chart -}}
 <figure class="chart chart--lines">
@@ -101,11 +103,10 @@
 <g class="{{.Class}}">
 <path class="chart-line" d="{{.Path}}"/>
 <circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
-<text class="chart-name" x="{{.LabelX}}" y="{{.LabelY}}">{{.Name}}</text>
 </g>
 {{- end}}
 </svg>
-<figcaption class="chart-text">{{$.Data.Compare.ChartText}}</figcaption>
+<figcaption class="visually-hidden">{{$.Data.Compare.ChartText}}</figcaption>
 </figure>
 {{- else -}}
 <p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
@@ -117,19 +118,26 @@
 {{- end}}
 </ul>
 </nav>
-<p class="field-hint chart-source">Account is every book together. Each value is at the checked closes, recorded after each evening run; the latest is from the {{.AsOf}} close.</p>
+<details class="info">
+{{template "info" "this chart"}}
+<p>Every line starts at 0%. Account is all the strategies and unassigned money together. Values are recorded after each evening run at the checked closes; the latest is from {{.AsOf}}.</p>
+</details>
 </section>
 {{- end}}
+{{- end}}
+</div>
+<div class="col-side">
+{{with .Compare -}}
 <section class="card stock-list" aria-labelledby="home-strategies">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="home-strategies">Strategies</h2>
-{{if .Recorded}}<span class="card-subtitle">Change over {{.RangeWords}}</span>{{end}}
+{{if .Recorded}}<span class="card-subtitle">Over {{.RangeWords}}</span>{{end}}
 </div>
 {{if .Strategies -}}
 <ul class="stock-rows">
 {{- range .Strategies}}
 <li><a class="stock-row strategy-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{if .Cash}} · Cash {{.Cash}}{{end}}</span></span>
+<span class="stock-row-name"><span class="stock-row-symbol" id="strategy-{{.Name}}">{{with .Line}}<svg class="swatch {{.}}" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>{{end}}{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span><span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{if .Cash}} · Cash {{.Cash}}{{end}}</span></span>
 {{if .Valued -}}
 <span class="stock-row-value">{{.Value}}{{with .Range}}<span class="stock-row-pct delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.Compare.RangeWords}}</span></span>{{end}}</span>
 {{- else -}}
@@ -139,8 +147,8 @@
 {{- end}}
 {{with .Unassigned -}}
 <li><a class="stock-row strategy-row" href="{{.Href}}">
-<span class="stock-row-name"><span class="stock-row-symbol">Unassigned</span><span class="row-meta">Shares and cash no strategy owns{{if .Holdings}}, {{.Holdings}} {{if eq .Holdings 1}}stock{{else}}stocks{{end}}{{end}}</span></span>
-<span class="stock-row-value">{{if .Valued}}{{.Value}}{{else}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
+<span class="stock-row-name"><span class="stock-row-symbol">Unassigned</span><span class="row-meta">{{if .Holdings}}{{.Holdings}} {{if eq .Holdings 1}}stock{{else}}stocks{{end}}{{if .Cash}} · {{end}}{{end}}{{if .Cash}}Cash {{.Cash}}{{else}}Not in any strategy{{end}}</span>{{if not .Valued}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
+{{if .Valued}}<span class="stock-row-value">{{.Value}}</span>{{end}}
 </a></li>
 {{- end}}
 </ul>
@@ -152,6 +160,8 @@
 {{- end}}
 <p class="home-status"><a href="/activity?show=jobs">{{if .PricesChecked}}Prices checked for {{.PricesChecked}}{{else}}Prices not checked yet{{end}} · {{if .Next.Known}}Next: {{.Next.Name}}, {{.Next.At}}{{else}}The schedule is not known{{end}}<span aria-hidden="true"> ›</span></a></p>
 {{if not .Switch.On}}{{template "stop-card" $}}{{end}}
+</div>
+</div>
 {{- end}}
 {{- end}}
 
@@ -179,7 +189,7 @@
 {{- else -}}
 <form class="card-body stack" method="post" action="/stop-switch/on">
 <input type="hidden" name="csrf_token" value="{{$.Token}}">
-<p>Stop all trading halts every strategy: nothing is sent to the broker until you reset the switch. Only an approval device can throw it.</p>
+<p class="field-hint">Halts every strategy until you reset it. Only an approval device can.</p>
 {{with .Switch.LastReset}}<p class="field-hint">Last reset {{.At}} from {{.Device}}: {{.Reason}}</p>{{end}}
 <button type="submit" class="button button--destructive button--full">Stop all trading</button>
 </form>

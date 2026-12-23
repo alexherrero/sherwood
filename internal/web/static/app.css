@@ -2,11 +2,16 @@
  * Sherwood App Shell & Component Stylesheet
  *
  * Built for one-handed phone use as a full-screen installed web app (PWA):
- * - High contrast in light and dark themes (body/labels >= 10:1, UI >= 8:1,
- *   borders/focus >= 5.2:1).
+ * - High contrast in light and dark themes (body >= 10:1, muted text >= 6:1,
+ *   the borders of inputs and buttons and the focus ring >= 5.2:1). A card's
+ *   border is only decoration, so it is faint.
  * - Minimum 48x48 CSS px tap targets (--tap: 3rem) with thumb-reach bottom nav.
  * - Scalable rem typography: 17px (1.0625rem) body copy, 14px (0.875rem) floor.
  * - Words, weight, and borders carry meaning; color only reinforces.
+ * - One column on a phone. From 64rem the tabs become a sidebar and most pages
+ *   two columns (section 17, at the end).
+ * - Explanations, forms and method notes fold away (section 16). A halt, a
+ *   refusal, a warning and the live mode never do.
  *
  * Component Reference for View Templates:
  * 1. Mode Banner (.mode-banner, .mode-banner--paper, .mode-banner--live, .mode-tag)
@@ -23,8 +28,8 @@
  *    .row-value, .num)
  *    Key-value and schedule rows with lining, tabular numerals for alignment.
  * 5. Value with Gain/Loss (.delta, .delta--up, .delta--down, .delta--flat)
- *    Inline pill for price changes where markup carries sign and words
- *    (e.g. "+3.4% (up $42.10)"); solid vs dashed borders reinforce direction.
+ *    Coloured figures where markup carries sign and words
+ *    (e.g. "+3.4% (up $42.10)").
  * 6. Badges & Tags (.badge, .badge--passed, .badge--blocked, .badge--hold,
  *    .badge--add, .badge--trim)
  *    Pill and rectangular tags for risk-check verdicts and holding suggestions.
@@ -46,13 +51,13 @@
   color-scheme: light dark;
 
   /* Light theme palette */
-  --bg: #f8faf8;
+  --bg: #f3f6f4;
   --surface: #edf2ee;
   --surface-card: #ffffff;
   --text: #0c1710;
-  --muted: #2c3e32;
+  --muted: #465a4d;
   --line: #55695c;
-  --line-subtle: #b8c7bd;
+  --line-subtle: #d9e2dc;
 
   /* Brand & interactive accents (from pine icon #14532d / #dcfce7) */
   --brand: #14532d;
@@ -76,8 +81,9 @@
   /* Sizing, spacing & geometry tokens */
   --tap: 3rem;
   --col-max: 40rem;
-  --radius-sm: 0.375rem;
-  --radius: 0.625rem;
+  --side: 13.75rem;
+  --radius-sm: 0.5rem;
+  --radius: 0.75rem;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -91,9 +97,9 @@
     --surface: #17221b;
     --surface-card: #121b15;
     --text: #f1f6f2;
-    --muted: #c9d6cc;
+    --muted: #b3c2b7;
     --line: #8a9b8f;
-    --line-subtle: #2e3d33;
+    --line-subtle: #29372e;
 
     --brand: #0f2417;
     --on-brand: #f1f6f2;
@@ -202,16 +208,15 @@ main {
 .page-head {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2) var(--space-3);
-  margin: var(--space-1) 0 var(--space-4);
-  padding-bottom: var(--space-3);
-  border-bottom: 1px solid var(--line-subtle);
+  min-height: var(--tap);
+  align-items: center;
+  margin: 0 0 var(--space-3);
 }
 
 h1 {
-  font-size: 1.75rem;
+  font-size: 1.5rem;
   line-height: 1.2;
   font-weight: 700;
   letter-spacing: -0.01em;
@@ -341,13 +346,14 @@ a {
 
 .card {
   background: var(--surface-card);
-  border: 1.5px solid var(--line);
+  border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
   padding: var(--space-4);
   margin-bottom: var(--space-4);
 }
 
-.stack > .card {
+.stack > .card,
+.stack > p {
   margin-bottom: 0;
 }
 
@@ -357,19 +363,23 @@ a {
   align-items: baseline;
   justify-content: space-between;
   gap: var(--space-2);
-  padding-bottom: var(--space-3);
   margin-bottom: var(--space-3);
-  border-bottom: 1px solid var(--line-subtle);
+}
+
+/* A head whose link is a full tap high needs no room of its own. */
+.card-head:has(> .add-link) {
+  align-items: center;
+  margin: calc(-1 * var(--space-2)) 0 0;
 }
 
 .card-title {
-  font-size: 1.1875rem;
+  font-size: 1.125rem;
   font-weight: 700;
   margin: 0;
 }
 
 .card-subtitle {
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
   color: var(--muted);
   margin: 0;
 }
@@ -395,9 +405,15 @@ a {
   border-top: 1px solid var(--line-subtle);
 }
 
-/* A card's head already draws the line above its rows. */
-.card-head + .rows {
+/* A card's head needs no line above its rows, nor its last row one below. */
+.card-head + .rows,
+.fold > .rows {
   border-top: 0;
+}
+
+.rows > :last-child > .row,
+.rows > .row:last-child {
+  border-bottom: 0;
 }
 
 .row {
@@ -427,6 +443,8 @@ a {
 }
 
 .row-label {
+  flex: 1 1 5rem;
+  min-width: 0;
   font-weight: 600;
   color: var(--text);
 }
@@ -445,51 +463,40 @@ a {
   text-align: right;
 }
 
-/* 5. Value with Gain / Loss (markup carries sign and "up"/"down" words) */
+/* 5. Value with Gain / Loss: coloured figures whose sign, and an arrow or the
+ * words "up" and "down", carry the direction. */
 .delta {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 0.125rem 0.5rem;
-  border-radius: var(--radius-sm);
-  font-size: 0.9375rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums lining-nums;
-  border: 1.5px solid var(--line);
-  background: var(--surface);
-  color: var(--text);
 }
 
 .delta--up {
-  background: var(--gain-bg);
   color: var(--gain);
-  border-color: var(--gain);
 }
 
 .delta--down {
-  background: var(--danger-bg);
   color: var(--danger);
-  border: 1.5px dashed var(--danger);
 }
 
 .delta--flat {
-  background: var(--surface);
   color: var(--muted);
-  border-color: var(--line);
 }
 
 /* 6. Badges & Tags (verdicts and portfolio suggestions) */
 .badge {
   display: inline-flex;
   align-items: center;
-  padding: 0.1875rem 0.625rem;
+  padding: 0.125rem 0.5rem;
   border-radius: 999px;
-  font-size: 0.875rem;
+  font-size: 0.8125rem;
   line-height: 1.3;
   font-weight: 600;
   background: var(--surface);
   color: var(--text);
-  border: 1.5px solid var(--line);
+  border: 1px solid var(--line-subtle);
   white-space: nowrap;
 }
 
@@ -503,7 +510,7 @@ a {
 .badge--hold {
   background: var(--surface);
   color: var(--text);
-  border-color: var(--line);
+  border-color: var(--line-subtle);
 }
 
 .badge--trim {
@@ -524,8 +531,6 @@ a {
   color: var(--danger);
   border: 1.5px dashed var(--danger);
   border-radius: var(--radius-sm);
-  text-transform: uppercase;
-  letter-spacing: 0.02em;
 }
 
 /* 7. Buttons (at least 48x48px tap targets, clear visual separation) */
@@ -554,8 +559,8 @@ button,
 
 .button--secondary {
   background: var(--surface-card);
-  color: var(--text);
-  border-color: var(--line);
+  color: var(--accent);
+  border: 1.5px solid var(--line);
 }
 
 /* Destructive actions use a tinted surface + heavy border so they never
@@ -631,11 +636,29 @@ select,
 textarea {
   min-height: var(--tap);
   padding: var(--space-2) var(--space-3);
-  border: 2px solid var(--line);
+  border: 1.5px solid var(--line);
   border-radius: var(--radius-sm);
   background: var(--surface-card);
   color: var(--text);
   font: inherit;
+  max-width: 100%;
+}
+
+/* A checkbox beside its words, each in line with the other. */
+.field-label:has(input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--tap);
+}
+
+input[type="checkbox"] {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 /* 9. Empty State */
@@ -661,7 +684,7 @@ textarea {
   min-height: var(--tap);
   margin-left: auto;
   padding: 0 var(--space-4);
-  border: 2px solid var(--danger);
+  border: 1.5px solid var(--danger);
   border-radius: 999px;
   color: var(--danger);
   font-weight: 700;
@@ -707,6 +730,8 @@ textarea {
   display: block;
   padding: var(--space-3) 0;
   color: var(--muted);
+  font-size: 0.875rem;
+  text-decoration: none;
 }
 
 /* A link in a page's heading row, such as Portfolio's Research feed */
@@ -847,8 +872,8 @@ textarea {
 .segments ul {
   display: flex;
   gap: var(--space-1);
-  margin: 0 0 var(--space-5);
-  padding: var(--space-1);
+  margin: 0 0 var(--space-4);
+  padding: 0.1875rem;
   list-style: none;
   background: var(--surface);
   border: 1px solid var(--line-subtle);
@@ -873,7 +898,7 @@ textarea {
 .segments a[aria-current="true"] {
   background: var(--surface-card);
   color: var(--text);
-  border: 1.5px solid var(--line);
+  box-shadow: 0 0 0 1px var(--line);
 }
 
 .segments a:focus-visible {
@@ -1009,17 +1034,20 @@ textarea {
   white-space: nowrap;
 }
 
+/* A page opened from another: the way back is a line of its own, so a long
+   name never meets it. */
 .stock-head {
-  position: relative;
-  justify-content: center;
+  min-height: 0;
+  gap: 0 var(--space-3);
 }
 
 .back-link {
-  position: absolute;
-  left: 0;
+  flex: 0 0 100%;
   display: inline-flex;
   align-items: center;
-  min-height: var(--tap);
+  gap: var(--space-1);
+  min-height: 2.5rem;
+  margin-top: calc(-1 * var(--space-2));
   color: var(--accent);
   font-weight: 600;
   text-decoration: none;
@@ -1102,22 +1130,24 @@ textarea {
 
 .chart-ref--stop {
   stroke: var(--danger);
+  stroke-dasharray: 3 7;
 }
 
-.chart-label {
-  fill: var(--muted);
-  font-size: 30px;
-  font-weight: 600;
-}
-
-.chart-label.chart-ref--stop {
-  fill: var(--danger);
-}
-
-.chart-text {
-  margin-top: var(--space-2);
+/* What each dashed level is, under the chart, where no line runs through it. */
+.chart-key {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-4);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
   color: var(--muted);
   font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-key .chart-ref {
+  stroke-width: 6;
 }
 
 .chart-empty {
@@ -1132,9 +1162,14 @@ textarea {
   margin: 0;
 }
 
+.card-title--caps a {
+  color: inherit;
+  text-decoration: none;
+}
+
 .card-title--caps {
-  font-size: 0.875rem;
-  letter-spacing: 0.08em;
+  font-size: 0.8125rem;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--muted);
 }
@@ -1148,12 +1183,12 @@ textarea {
 
 .stat-grid dt {
   color: var(--muted);
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
 }
 
 .stat-grid dd {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.125rem;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -1189,6 +1224,11 @@ textarea {
 .year-table tbody th {
   text-align: left;
   font-weight: 600;
+}
+
+.stat-grid + .rows,
+.field-hint + .feed-text {
+  margin-top: var(--space-3);
 }
 
 .suggestion + .suggestion {
@@ -1281,7 +1321,7 @@ textarea {
 }
 
 .stock-list {
-  margin-bottom: var(--space-4);
+  padding-bottom: var(--space-2);
 }
 
 .stock-rows {
@@ -1341,27 +1381,8 @@ textarea {
   font-weight: 500;
 }
 
-.stock-row-pct,
-.stock-row-pct.delta--up,
-.stock-row-pct.delta--down,
-.stock-row-pct.delta--flat {
-  padding: 0;
-  border: 0;
-  background: none;
-  font-size: 0.9375rem;
-  font-weight: 600;
-}
-
-.stock-row-pct.delta--up {
-  color: var(--gain);
-}
-
-.stock-row-pct.delta--down {
-  color: var(--danger);
-}
-
-.stock-row-pct.delta--flat {
-  color: var(--muted);
+.stock-row-pct {
+  font-size: 0.875rem;
 }
 
 .spark {
@@ -1369,14 +1390,6 @@ textarea {
   width: 4.5rem;
   height: 1.5rem;
   color: var(--muted);
-}
-
-.spark.chart--up {
-  color: var(--gain);
-}
-
-.spark.chart--down {
-  color: var(--danger);
 }
 
 .spark-line {
@@ -1425,11 +1438,12 @@ textarea {
 
 
 /*
- * 15. Strategies (.compare-chart, .chart--lines, .chart-series--*, .chart-name,
- *     .strategy-rows, .tag--paused)
- *     On Home, one line per strategy, each ending in its name and drawn with
- *     its own stroke pattern, so the lines are told apart without colour; the
- *     whole account's line is the heaviest, solid and in the text colour.
+ * 15. Strategies (.compare-chart, .chart--lines, .chart-series--*, .swatch,
+ *     .strategy-rows, .stat-strip, .tag--paused)
+ *     On Home, one line per strategy, drawn with its own stroke pattern, so
+ *     the lines are told apart without colour; the strategy's row shows a
+ *     sample of its line. The whole account's line is the heaviest, solid and
+ *     in the text colour.
  *     Each strategy is a row like a stock's, its value at the right.
  */
 .chart--lines {
@@ -1475,11 +1489,21 @@ textarea {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 
-.chart-name {
-  fill: currentColor;
-  font-size: 34px;
-  font-weight: 700;
-  dominant-baseline: middle;
+/* A sample of a line, beside the name it belongs to. */
+.swatch {
+  flex: none;
+  width: 1.25rem;
+  height: 0.25rem;
+}
+
+.swatch .chart-line {
+  stroke-width: 10;
+}
+
+.series {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .tag--class {
@@ -1500,40 +1524,33 @@ textarea {
   text-transform: none;
 }
 
-.strategy-rows {
-  margin: var(--space-3) 0;
-  padding: var(--space-3) 0;
+/* A strategy's few figures, side by side: two to a line on a phone. */
+.stat-strip {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: var(--space-4) 0 0;
+  padding: var(--space-4) 0 0;
   border-top: 1px solid var(--line-subtle);
-  border-bottom: 1px solid var(--line-subtle);
 }
 
-.strategy-rows div {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-3);
-}
-
-.strategy-rows div + div {
-  margin-top: var(--space-1);
-}
-
-.strategy-rows dt {
+.stat-strip dt {
   color: var(--muted);
+  font-size: 0.875rem;
 }
 
-.strategy-rows dd {
+.stat-strip dd {
   margin: 0;
-  font-weight: 600;
+  font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
 
 .book-filter ul {
-  overflow-x: auto;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
 }
 
 .book-filter li {
-  flex: 0 0 auto;
+  flex: 1 1 auto;
 }
 
 .book-filter a {
@@ -1542,44 +1559,92 @@ textarea {
 }
 
 /*
- * 16. Approvals (.approve-by, .orders, .order, .order-top, .order-why,
- *     .order-warning, .more, .order-steps, .chevron)
- *     One short card per waiting order: the stock, the action, the amount and
- *     the two buttons. Tapping its top line opens one sentence on why; Learn
- *     more inside that opens the figures and the risk check.
+ * 16. Orders and folds (.batch, .order-list, .order, .order-act, .button-quiet,
+ *     .info, .fold, .folds)
+ *     One card says how many orders go out and approves them together. Then a
+ *     card per strategy with one line per order: the stock, the action and the
+ *     amount, with Decline at the right. Tapping the line opens why.
+ *
+ *     .info is a quiet "More info" line that opens an explanation. .fold is a
+ *     whole row with a chevron that opens a form or a list.
  */
-.approve-by {
-  margin: 0 0 var(--space-3);
-  color: var(--muted);
+.batch-title {
+  margin: 0;
+  font-size: 1.375rem;
 }
 
-.approve-by strong {
-  color: var(--text);
+.batch-meta {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch form,
+.batch-note {
+  margin: var(--space-4) 0 0;
+}
+
+.order-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .orders {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-3);
-  margin-bottom: var(--space-5);
+  padding-bottom: var(--space-1);
+}
+
+.orders .card-head {
+  margin-bottom: 0;
 }
 
 .order {
-  margin-bottom: 0;
-  padding: var(--space-3) var(--space-4) var(--space-4);
+  position: relative;
 }
 
-.order-top {
+.order + .order {
+  border-top: 1px solid var(--line-subtle);
+}
+
+/* The line keeps clear of the button that sits over its right end. The button
+   is outside the fold, so it can be used without opening it. */
+.order > details > summary {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
-  min-height: var(--tap);
-  margin-bottom: var(--space-3);
+  gap: var(--space-2);
+  min-height: 4rem;
+  padding: var(--space-2) 0;
+}
+
+.order:has(.order-act) > details > summary {
+  padding-right: 6rem;
+}
+
+.order-act {
+  position: absolute;
+  top: 0.5rem;
+  right: 0;
+}
+
+.button-quiet {
+  min-width: 5.5rem;
+  padding: 0 var(--space-3);
+  border: 1.5px solid var(--line-subtle);
+  border-radius: 999px;
+  background: var(--surface-card);
+  color: var(--accent);
+  font-size: 0.9375rem;
+}
+
+.button-quiet--decline {
+  color: var(--danger);
 }
 
 .order-text {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
   overflow-wrap: anywhere;
 }
 
@@ -1587,78 +1652,42 @@ textarea {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-1) var(--space-2);
-}
-
-.order-amount {
+  gap: var(--space-1);
   font-size: 1.0625rem;
   font-weight: 700;
+  line-height: 1.3;
+}
+
+.order-sub {
+  color: var(--muted);
+  font-size: 0.9375rem;
   font-variant-numeric: tabular-nums lining-nums;
-  text-align: right;
 }
 
-.order summary,
-.more > summary {
-  cursor: pointer;
-  list-style: none;
-}
-
-.order summary::-webkit-details-marker,
-.more > summary::-webkit-details-marker {
-  display: none;
-}
-
-.order summary:focus-visible,
-.more > summary:focus-visible {
-  outline: 3px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-
-.chevron {
-  flex: none;
+.order--declined .order-symbol,
+.order--declined .order-sub {
+  text-decoration: line-through;
   color: var(--muted);
 }
 
-details[open] > summary > .chevron {
-  transform: rotate(180deg);
-}
-
-.order-why {
-  margin: 0;
-}
-
-.more {
-  margin-bottom: var(--space-3);
-}
-
-.more > summary {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-height: var(--tap);
-  color: var(--accent);
-  font-weight: 600;
-}
-
-.more > summary > .chevron {
-  color: inherit;
-}
-
-.more .field-label {
-  margin: var(--space-4) 0 var(--space-2);
-}
-
-.more .row-label {
+.order-warning {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-3);
+  border-left: 4px solid var(--warn);
   font-size: 0.9375rem;
 }
 
-.more .more {
-  margin: var(--space-2) 0 0;
+.order-body {
+  padding-bottom: var(--space-3);
 }
 
-.order .button-row > * {
-  flex-basis: 6rem;
+.order-body > .rows {
+  margin: 0 0 var(--space-3);
+}
+
+.order-body .row {
+  padding: var(--space-2) 0;
+  font-size: 0.9375rem;
 }
 
 .order-check {
@@ -1672,9 +1701,242 @@ details[open] > summary > .chevron {
   overflow-wrap: anywhere;
 }
 
-.order-warning {
-  margin: 0 0 var(--space-3);
-  padding-left: var(--space-3);
-  border-left: 4px solid var(--warn);
+.order summary,
+.info > summary,
+.fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.order summary::-webkit-details-marker,
+.info > summary::-webkit-details-marker,
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.order summary:focus-visible,
+.info > summary:focus-visible,
+.fold > summary:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+details[open] > summary .chevron {
+  transform: rotate(180deg);
+}
+
+.info > summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: var(--tap);
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.info-icon {
+  flex: none;
+}
+
+/* Closed at a card's foot, its tap height is spent in the card's own padding. */
+.card > .info:last-child:not([open]),
+.fold > .info:last-child:not([open]) {
+  margin-bottom: calc(-1 * var(--space-3));
+}
+
+.info > p {
+  margin-bottom: var(--space-3);
+  color: var(--muted);
   font-size: 0.9375rem;
+}
+
+.info .field-label {
+  margin: var(--space-3) 0 var(--space-2);
+}
+
+.fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  min-height: var(--tap);
+  font-weight: 600;
+}
+
+.fold {
+  border-top: 1px solid var(--line-subtle);
+}
+
+.fold[open] {
+  padding-bottom: var(--space-3);
+}
+
+.folds {
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+}
+
+.folds > .fold:first-child {
+  border-top: 0;
+}
+
+/*
+ * 17. Wide screens (.columns, .col-main, .col-side)
+ *     The parts of a page follow each other in one column on a phone, in the
+ *     order the page lists them. From 64rem the tabs stand at the left and the
+ *     parts take two columns, the side one staying in view while it fits.
+ */
+.columns > * {
+  min-width: 0;
+}
+
+@media (min-width: 64rem) {
+  body {
+    padding-left: var(--side);
+  }
+
+  .bar {
+    position: fixed;
+    inset: 0 auto auto 0;
+    z-index: 11;
+    width: var(--side);
+    height: 5rem;
+    display: flex;
+    align-items: center;
+    border-bottom: 0;
+  }
+
+  .bar-inner {
+    width: 100%;
+    margin: 0;
+  }
+
+  .views {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: var(--side);
+    padding: 5rem var(--space-3) var(--space-4);
+    border-top: 0;
+    background: var(--brand);
+  }
+
+  .views ul {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    max-width: none;
+  }
+
+  .views a {
+    flex-direction: row;
+    justify-content: flex-start;
+    gap: var(--space-3);
+    min-height: var(--tap);
+    padding: 0 var(--space-3);
+    border-radius: var(--radius-sm);
+    color: var(--on-brand);
+    font-size: 1rem;
+  }
+
+  .views a:hover,
+  .views a[aria-current="page"] {
+    background: rgb(255 255 255 / 0.14);
+    color: var(--on-brand);
+  }
+
+  .views-icon {
+    position: static;
+  }
+
+  .views-badge {
+    top: 50%;
+    right: var(--space-3);
+    transform: translateY(-50%);
+  }
+
+  .views a[aria-current="page"]::before {
+    inset: 25% auto 25% 0;
+    width: 3px;
+    height: auto;
+    border-radius: 3px;
+  }
+
+  .views a:focus-visible {
+    outline-color: var(--on-brand);
+  }
+
+  main {
+    max-width: 48rem;
+    padding: var(--space-5) var(--space-5) 3rem;
+  }
+
+  main:has(.columns) {
+    max-width: 73rem;
+  }
+
+  .columns {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(18rem, 22.5rem);
+    grid-template-rows: auto 1fr;
+    align-items: start;
+    column-gap: 1.25rem;
+  }
+
+  .columns--even {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .columns > .col-main {
+    grid-column: 1;
+  }
+
+  .columns > .col-side {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .columns > .col-side--second {
+    grid-row: 2;
+  }
+
+  .columns--holdings > .col-main,
+  .columns--orders > .col-main,
+  .columns--stock > .col-side {
+    grid-row: 1 / span 2;
+  }
+
+  /* With nothing beside it, a side part is the page. */
+  .columns > .col-side:only-child {
+    grid-column: 1;
+  }
+
+  .columns--orders > .col-side:not(:only-child) {
+    grid-row: 1 / span 2;
+    position: sticky;
+    top: var(--space-5);
+  }
+
+  .stock-row,
+  .order > details > summary {
+    transition: background-color 0.1s;
+  }
+
+  .stock-row:hover,
+  .fold > summary:hover,
+  .order > details > summary:hover {
+    background: var(--surface);
+  }
+
+  .ideas {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
+  }
 }

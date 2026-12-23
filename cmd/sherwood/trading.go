@@ -24,9 +24,10 @@ import (
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
-// sendJob is the 09:35 ET job that sends the session's approved orders and
-// keeps the resting stops, and reconcileJob the 09:00 ET reconciliation with
-// the broker. Never rename either once it has run: job_runs keys on the name.
+// sendJob is the 09:35 ET job that sends the session's approved orders, with
+// those you have not declined while automatic orders are on, and keeps the
+// resting stops, and reconcileJob the 09:00 ET reconciliation with the
+// broker. Never rename either once it has run: job_runs keys on the name.
 const (
 	sendJob      = "send-orders"
 	reconcileJob = "reconcile"
@@ -241,10 +242,15 @@ func send(ctx context.Context, ex *execution.Executor, log *slog.Logger, r sched
 		return scheduler.Skip("the market is not open now, so nothing was sent")
 	}
 	if res != nil {
-		log.Info("orders sent", "reason", fmt.Sprintf("%d sent, %d blocked by the risk check, %d held by the stop switch, %d stops called off",
-			len(res.Sent), len(res.Blocked), len(res.Held), len(res.Called)))
+		log.Info("orders sent", "reason", sentWords(res))
 	}
 	return err
+}
+
+// sentWords counts what a send did, for the log.
+func sentWords(res *execution.Result) string {
+	return fmt.Sprintf("%d sent, %d of the session's approved automatically, %d blocked by the risk check, %d held by the stop switch, %d left waiting, %d stops called off",
+		len(res.Sent), res.Automatic, len(res.Blocked), len(res.Held), len(res.Waiting), len(res.Called))
 }
 
 // settle works the date's open paper orders against its checked bars, once

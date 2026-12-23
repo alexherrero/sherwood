@@ -295,7 +295,7 @@ func run(ctx context.Context, e env) (err error) {
 	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
-	if err := registerAfterClose(e, sched, settings.Prices, strategy, db, stopSwitch, alertsOf(push), tr, logger); err != nil {
+	if err := registerAfterClose(e, sched, settings.Prices, strategy, settings.Mode, db, stopSwitch, alertsOf(push), tr, logger); err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
 	if err := registerResearch(e, sched, settings, strategy, db, logger); err != nil {

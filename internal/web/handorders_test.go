@@ -110,7 +110,7 @@ func wantBack(t *testing.T, w *httptest.ResponseRecorder, page string) {
 // post of the same form finds it.
 func TestAHandBuyByDollarsIsPlacedAndApproved(t *testing.T) {
 	f := handFixture(t, false, nil)
-	wantIn(t, f.phonePage(handPage), "Place an order by hand", "An order placed now is for Tue 17 Nov.")
+	wantIn(t, f.phonePage(handPage), "Place an order by hand", "For Tue 17 Nov.")
 	r := f.placeHand("test-hold", phoneAddr, "token-1", handSide, "buy", handSymbol, "aapl", handAmount, "100")
 	wantBack(t, r, handPage)
 	list := f.ordersFor("2026-11-17")
@@ -169,10 +169,10 @@ func TestHandOrdersBySharesAddAndSell(t *testing.T) {
 	}
 }
 
-// TestApprovingASellPastTheBookBlocksIt checks approval adds up the
+// TestApprovingASellPastTheBookIsRefused checks approval adds up the
 // strategy's sells: a rule's sell of all 5 shares, approved after a hand
-// sell of 2, would sell 7 of 5, so it is blocked.
-func TestApprovingASellPastTheBookBlocksIt(t *testing.T) {
+// sell of 2, would sell 7 of 5, so it is refused and keeps waiting.
+func TestApprovingASellPastTheBookIsRefused(t *testing.T) {
 	f := handFixture(t, true, nil)
 	ctx := context.Background()
 	var rule orders.Order
@@ -190,11 +190,7 @@ func TestApprovingASellPastTheBookBlocksIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.placeHand("test-hold", phoneAddr, "t-hand", handSide, "sell", handSymbol, "KO", handShares, "2")
-	wantApprovals(t, f.act(approvePath, rule.ID, fromAddr(phoneAddr)), "blocked")
-	if o := f.order(rule.ID); o.State != orders.Blocked ||
-		!strings.Contains(f.lastEvent(rule.ID).Reason, "2 are already in approved sells for Tue 17 Nov, so this sell of 5 would sell more than it holds") {
-		t.Errorf("rule's sell %s: %q", o.State, f.lastEvent(rule.ID).Reason)
-	}
+	wantIn(t, f.notApproved(rule.ID), "2 are already in approved sells for Tue 17 Nov, so this sell of 5 would sell more than it holds")
 }
 
 // TestAHandOrdersNoticeShowsOnlyOnItsOwnPage checks one action's outcome
@@ -309,7 +305,10 @@ func TestAStocksPageLinksToTheHandOrderForm(t *testing.T) {
 		`<a href="`+sell+`">Sell<span class="visually-hidden"> from test-hold</span></a>`)
 	wantNotIn(t, f.page("/stock/KO"), "row-actions")
 
-	// The links fill the form: the symbol to buy, or the holding to sell.
+	// The links open the form and fill it: the symbol to buy, or the holding
+	// to sell.
+	wantIn(t, f.phonePage(handPage+"?symbol=KO&side=buy"), `id="hand-order" open>`)
+	wantNotIn(t, f.phonePage(handPage), `id="hand-order" open>`)
 	wantIn(t, f.phonePage(handPage+"?symbol=KO&side=buy"), `id="hand-buy-symbol" name="symbol" autocapitalize="characters" autocomplete="off" required value="KO">`)
 	wantIn(t, f.phonePage(handPage+"?symbol=KO&side=sell"), `<option value="KO" selected>KO · 5 sh</option>`)
 	page := f.phonePage(handPage + "?symbol=MSFT&side=sell")
@@ -335,9 +334,9 @@ func TestHandOrdersAreATapAway(t *testing.T) {
 	wantNotIn(t, f.page(handPage), "Buy or sell")
 
 	approvals := f.phonePage("/approvals")
-	wantIn(t, approvals, `id="hand-orders">Place an order by hand</h2>`,
+	wantIn(t, approvals, "<summary>Place an order by hand",
 		`<a class="row row-link" href="/strategies/test-hold#hand-order"><span class="row-label">test-hold</span>`)
-	wantNotIn(t, f.page("/approvals"), `id="hand-orders"`)
+	wantNotIn(t, f.page("/approvals"), "Place an order by hand")
 
 	coin := newFixtureWith(t, config.ModePaper, func(_ *fixture, c *Config) { c.Strategy = coinStrategy(t) })
 	wantNotIn(t, coin.phonePage("/approvals"), "/strategies/test-coin#hand-order")

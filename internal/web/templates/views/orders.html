@@ -1,0 +1,161 @@
+{{define "content" -}}
+{{with .Data -}}
+<header class="page-head">
+<h1>Orders</h1>
+</header>
+{{with .Result -}}
+<section class="notice {{.Class}}" role="status" aria-label="Result">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
+{{- end}}
+{{if .Held -}}
+<section class="notice notice--warning" aria-label="On hold">
+<p class="notice-title"><strong>No order goes out for now.</strong></p>
+<p>{{.Held}}</p>
+</section>
+{{- end}}
+<div class="columns columns--orders">
+<div class="col-side">
+{{if .Groups -}}
+<section class="card batch" aria-labelledby="batch">
+{{if and .Held .Total -}}
+<h2 class="batch-title" id="batch">{{.Total}} {{if eq .Total 1}}order{{else}}orders{{end}} on hold</h2>
+{{- else if .Asking -}}
+<h2 class="batch-title" id="batch">{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval</h2>
+{{- else if .Going -}}
+<h2 class="batch-title" id="batch">{{.Going}} {{if eq .Going 1}}order goes{{else}}orders go{{end}} out</h2>
+{{- else if .Due -}}
+<h2 class="batch-title" id="batch">{{.Due}} {{if eq .Due 1}}order is{{else}}orders are{{end}} due now</h2>
+<p class="batch-meta">Still here because the send is late or left {{if eq .Due 1}}it{{else}}them{{end}}. Decline to be sure.</p>
+{{- else -}}
+<h2 class="batch-title" id="batch">No orders are going out</h2>
+{{- end}}
+{{if .Total -}}
+<p class="batch-meta">{{with .When}}{{if $.Data.Asking}}By {{end}}{{.}}{{end}}{{if and .When .Buys}} · {{end}}{{with .Buys}}{{.}} of buys{{end}}</p>
+{{if and .Asking .Going}}<p class="batch-meta">{{.Going}} more {{if eq .Going 1}}goes{{else}}go{{end}} out without it.</p>{{end}}
+{{- end}}
+{{if .CanApprove -}}
+{{if and .Approve (not .Held) -}}
+<form method="post" action="/approvals/approve-all">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+{{- range .Approve}}
+<input type="hidden" name="order" value="{{.}}">
+{{- end}}
+<button type="submit" class="button button--primary button--full">Approve all {{len .Approve}}</button>
+</form>
+{{- end}}
+{{- else -}}
+<p class="batch-note">Only an approval device can approve or decline.</p>
+{{- end}}
+<details class="info">
+{{template "info" "what happens to these orders"}}
+{{if .Automatic -}}
+<p>Each order goes out at its time unless you decline it first. Approving is optional: it marks an order as seen, and puts it ahead of the others if a limit is reached.</p>
+{{- else -}}
+<p>Automatic orders are off, so an order you don't approve is not sent, and expires.</p>
+{{- end}}
+<p>Every order passes the risk check again just before it goes. <a href="/settings#automatic">Change automatic orders</a></p>
+</details>
+</section>
+{{- else -}}
+<section class="card empty-state" aria-label="Orders">
+<p class="empty-title">No orders right now.</p>
+<p class="empty-body">New ones show here after the evening run.</p>
+</section>
+{{- end}}
+{{if or .Propose .Hand -}}
+<section class="card folds" aria-label="More actions">
+{{with .Hand -}}
+<details class="fold">
+<summary>Place an order by hand{{template "chevron"}}</summary>
+<ul class="rows">
+{{- range .}}
+<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}</span><span class="row-value">Buy or sell<span aria-hidden="true"> ›</span></span></a></li>
+{{- end}}
+</ul>
+</details>
+{{- end}}
+{{with .Propose -}}
+<details class="fold">
+<summary>Propose now{{template "chevron"}}</summary>
+<p>Makes the orders for {{.Session}} from the signals of {{.SignalDate}}, if the evening run made none. Orders already proposed stay as they are.{{if not $.Data.CanApprove}} Only an approval device can propose.{{end}}</p>
+<form method="post" action="/approvals/propose">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<button type="submit" class="button button--secondary button--full">Propose now</button>
+</form>
+</details>
+{{- end}}
+</section>
+{{- end}}
+</div>
+{{if .Groups -}}
+<div class="col-main">
+{{- range .Groups}}
+<section class="card orders" aria-labelledby="orders-{{.Strategy}}">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="orders-{{.Strategy}}"><a href="{{.Href}}">{{.Strategy}}</a></h2>
+{{if .Left}}<span class="card-subtitle">{{if lt .Going .Left}}{{.Going}} of {{.Left}} fit{{else}}{{.Left}} {{if eq .Left 1}}order{{else}}orders{{end}}{{end}}{{if and (not $.Data.When) .When}} · {{.When}}{{end}}</span>{{end}}
+</div>
+<ul class="order-list">
+{{- range .Cards}}
+<li class="order order--{{.State}}" id="order-{{.ID}}">
+<details>
+<summary>
+<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{template "chevron"}}{{if eq .State "approved"}}<span class="badge badge--passed">Approved</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
+</summary>
+<div class="order-body">
+<p>{{.Why}}</p>
+<ul class="rows">
+<li class="row"><span class="row-label">Shares</span><span class="row-value">{{.Shares}}</span></li>
+<li class="row"><span class="row-label">Price</span><span class="row-value">{{.Price}}</span></li>
+<li class="row"><span class="row-label">Goes out</span><span class="row-value">{{.Deadline}}</span></li>
+</ul>
+{{if and $.Data.CanApprove (not $.Data.Held) (or (eq .State "asking") (and .Alone (not $.Data.Automatic))) -}}
+<form method="post" action="/approvals/approve">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="order" value="{{.ID}}">
+<button type="submit" class="button button--secondary button--full">Approve only {{.Symbol}}</button>
+</form>
+{{- end}}
+<details class="info">
+{{template "info" (print "the " .Symbol " order")}}
+<h3 class="field-label">How the rule worked it out</h3>
+<ul class="order-steps">
+{{- range .Reason}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{with .Explanation -}}
+<h3 class="field-label">The research feed's explanation</h3>
+<p class="feed-text">{{.Text}}</p>
+<p class="field-hint">Written by an AI, in the feed that arrived {{.Arrived}}. It can be wrong, and it does not change the order.</p>
+{{template "sources" .Sources}}
+{{- end}}
+<h3 class="field-label">{{.CheckWords}}</h3>
+<ul class="rows">
+{{- range .Checks}}
+<li class="row order-check"><span class="row-label">{{.Name}}<span class="row-meta">{{.Detail}}</span></span><span class="badge {{if .Passed}}badge--passed{{else}}badge--blocked{{end}}">{{if .Passed}}Passed{{else}}Refused{{end}}</span></li>
+{{- end}}
+</ul>
+</details>
+</div>
+</details>
+{{if eq .State "refused"}}<p class="order-warning">{{range $i, $why := .Refused}}{{if $i}} {{end}}{{$why}}{{end}}</p>{{end}}
+{{if and $.Data.CanApprove (or .CanDecline (not $.Data.Held)) -}}
+<form class="order-act" method="post" action="/approvals/{{if .CanDecline}}decline{{else}}undo{{end}}">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<input type="hidden" name="order" value="{{.ID}}">
+<button type="submit" class="button-quiet{{if .CanDecline}} button-quiet--decline{{end}}">{{if .CanDecline}}Decline{{else}}Undo{{end}}<span class="visually-hidden"> {{.Symbol}}</span></button>
+</form>
+{{- end}}
+</li>
+{{- end}}
+</ul>
+</section>
+{{- end}}
+</div>
+{{- end}}
+</div>
+{{- end}}
+{{- end}}

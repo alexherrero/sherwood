@@ -37,6 +37,7 @@ type kind string
 const (
 	kindTest          kind = "test"
 	kindBuysWaiting   kind = "buys_waiting"
+	kindOrdersGoing   kind = "orders_going"
 	kindTradingHalted kind = "trading_halted"
 	kindJobFailed     kind = "job_failed"
 	kindJobMissed     kind = "job_missed"
@@ -63,6 +64,15 @@ func BuysWaiting(n int) Alert {
 		n = maxCount
 	}
 	return Alert{kind: kindBuysWaiting, count: n}
+}
+
+// OrdersGoing says that n orders go out at their next send unless you decline
+// them. Like BuysWaiting it carries the count and nothing else.
+func OrdersGoing(n int) Alert {
+	if n > maxCount {
+		n = maxCount
+	}
+	return Alert{kind: kindOrdersGoing, count: n}
 }
 
 // maxCount is where BuysWaiting stops counting; anything above 99 shows as
@@ -100,7 +110,7 @@ func (a Alert) Valid() bool {
 	switch a.kind {
 	case kindTest, kindTradingHalted, kindJobFailed, kindJobMissed, kindBackupFailed, kindBrokerLogin, kindPaused:
 		return a.count == 0
-	case kindBuysWaiting:
+	case kindBuysWaiting, kindOrdersGoing:
 		return a.count >= 1 && a.count <= maxCount
 	}
 	return false
@@ -123,6 +133,15 @@ func (a Alert) Text() string {
 		default:
 			return strconv.Itoa(a.count) + " buys waiting"
 		}
+	case kindOrdersGoing:
+		switch {
+		case a.count == 1:
+			return "1 order going out"
+		case a.count > 99:
+			return "99+ orders going out"
+		default:
+			return strconv.Itoa(a.count) + " orders going out"
+		}
 	case kindTradingHalted:
 		return "Trading halted"
 	case kindJobFailed:
@@ -142,7 +161,7 @@ func (a Alert) Text() string {
 // Path is the view tapping the alert opens.
 func (a Alert) Path() string {
 	switch a.kind {
-	case kindBuysWaiting:
+	case kindBuysWaiting, kindOrdersGoing:
 		return "/approvals"
 	case kindTest, kindPaused:
 		return "/settings"

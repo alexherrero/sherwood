@@ -156,7 +156,7 @@ Once live trading is on, sherwood runs these jobs on every trading day, all in U
 | Job | When | What it does |
 |---|---|---|
 | `reconcile` | 09:00 | The full reconciliation above: holdings, cash and open orders. |
-| `send-orders` | 09:35 | Reads the account, sends the approved orders, and places or raises a protective stop on every holding, re-placing any lost stop. |
+| `send-orders` | 09:35 | Reads the account, sends the approved orders and, with automatic orders on, those you have not declined, and places or raises a protective stop on every holding, re-placing any lost stop. |
 | `open-orders-check` | Every 15 minutes from 09:30, the last at 15:45 (12:45 on half days) | Lists the broker's open orders, settles by lookup every order that has left the broker's book or was never answered, and compares the open orders. Holdings and cash are left to the full reconciliation. In the log: `open orders agree with the broker`. |
 | The after-close reconciliation | At the end of the after-close run that succeeds | The full reconciliation again. |
 

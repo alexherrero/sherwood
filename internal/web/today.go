@@ -29,11 +29,8 @@ type homeData struct {
 	Result *notice
 	// Switch is the stop switch: on or off, and the halts that turned it on.
 	Switch switchView
-	// Waiting counts the orders waiting for your approval, and Cards holds
-	// each one as Approvals shows it; ApproveBy is the first one's deadline.
-	Waiting   int
-	Cards     []approvalCard
-	ApproveBy string
+	// Orders is what goes out next, as Orders shows it.
+	Orders orderPlan
 	// PricesChecked is the date of the latest price check, or "" if prices
 	// have never been checked.
 	PricesChecked string
@@ -63,7 +60,7 @@ var jobWords = map[string]string{
 	"after-close-retry-1": "After-close, second try",
 	"after-close-retry-2": "After-close, last try",
 	"reconcile":           "Reconcile holdings with the broker",
-	"send-orders":         "Send approved orders",
+	"send-orders":         "Send orders",
 	"backup":              "Nightly backup",
 	"check-orders":        "Check open orders",
 	"research-data":       "Fetch dividend records and SEC figures",
@@ -128,21 +125,9 @@ func loadHome(s *Server, r *http.Request) (any, error) {
 		}
 	}
 	d.Switch = newSwitchView(st, stops)
-	waiting, err := orders.InState(ctx, tx, orders.AwaitingApproval)
-	if err != nil {
-		return nil, err
-	}
-	d.Waiting = len(waiting)
 	now := s.clock.Now()
-	for _, o := range waiting {
-		c, err := s.card(ctx, tx, o, now)
-		if err != nil {
-			return nil, err
-		}
-		d.Cards = append(d.Cards, c)
-	}
-	if len(d.Cards) > 0 {
-		d.ApproveBy = d.Cards[0].Deadline
+	if d.Orders, err = s.planOrders(ctx, tx, now); err != nil {
+		return nil, err
 	}
 	if d.PricesChecked, err = latestPriceCheck(ctx, tx); err != nil {
 		return nil, err

@@ -46,6 +46,24 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.startMessages();
 }
 
+// A link to a folded part of a page opens it.
+function unfold() {
+  if (!window.location.hash) {
+    return;
+  }
+  const part = document.getElementById(window.location.hash.slice(1));
+  for (let el = part; el; el = el.parentElement) {
+    if (el.tagName === 'DETAILS') {
+      el.open = true;
+    }
+  }
+  if (part && part.tagName === 'DETAILS') {
+    part.scrollIntoView();
+  }
+}
+window.addEventListener('hashchange', unfold);
+unfold();
+
 // base64url text to bytes, for the VAPID public key.
 function fromBase64Url(text) {
   const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4);

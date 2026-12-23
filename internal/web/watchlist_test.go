@@ -88,7 +88,7 @@ func TestTheWatchlistTapRecordsTheStockAndCreatesNoOrder(t *testing.T) {
 	wantIn(t, body, `<form method="post" action="/watchlist/add">`,
 		`<input type="hidden" name="csrf_token" value="`, `<input type="hidden" name="symbol" value="CANDA">`,
 		"Add to watchlist", "The rules of example-pullback also run over the watchlist",
-		"Only an approval device can add it.",
+		"Only an approval device can add one.",
 		// CANDB has no sector while the sector limit is in force: no button,
 		// and the page says how to add it.
 		"the strategy file gives CANDB no sector", "(such as CANDB: technology)")

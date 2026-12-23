@@ -505,12 +505,13 @@ func orNone(v string) string {
 
 // History returns the newest n recorded changes to the limits, the
 // watchlist, the strategy file's hash, the mode, the confirmation of live
-// mode, the strategy books and each strategy's own limits, newest first.
+// mode, automatic orders, the strategy books and each strategy's own limits,
+// newest first.
 func History(ctx context.Context, q Querier, n int) ([]Change, error) {
 	rows, err := q.QueryContext(ctx,
 		`SELECT id, changed_at, setting, old_value, new_value, source FROM settings_changes
-		 WHERE setting IN (?, ?, ?, ?) OR setting LIKE 'limits.%' OR setting LIKE 'books.%' OR setting LIKE 'strategies.%' ORDER BY id DESC LIMIT ?`,
-		HashSetting, WatchSetting, ModeSetting, LiveSetting, n)
+		 WHERE setting IN (?, ?, ?, ?, ?, ?) OR setting LIKE 'limits.%' OR setting LIKE 'books.%' OR setting LIKE 'strategies.%' ORDER BY id DESC LIMIT ?`,
+		HashSetting, WatchSetting, ModeSetting, LiveSetting, AutomaticPaper, AutomaticLive, n)
 	if err != nil {
 		return nil, fmt.Errorf("limits: reading changes: %w", err)
 	}

@@ -17,11 +17,13 @@ const (
 	// AwaitingApproval: a buy, or a sell that is not protective, is waiting
 	// for your tap.
 	AwaitingApproval State = "awaiting_approval"
-	// Approved: you approved it (or it is a protective sell that passed the
-	// risk check); it waits for the next send window.
+	// Approved: you approved it, your standing approval did as its send came,
+	// or it is a protective sell that passed the risk check; it waits for the
+	// next send window.
 	Approved State = "approved"
 	// Declined: you declined it, the stop switch declined it, or it expired
-	// unapproved at the end of its trading day.
+	// unapproved at the end of its trading day. Only Restore, which takes back
+	// your own decline, leaves it.
 	Declined State = "declined"
 	// Blocked: the risk check refused it; the reason is stored.
 	Blocked State = "blocked"
@@ -118,6 +120,8 @@ var transitions = map[State]map[State]Only{
 	},
 	Approved: {
 		Submitted: AnyKind,
+		// You changed your mind before it was sent.
+		Declined:  NeedsApproval,
 		Blocked:   AnyKind,
 		Cancelled: AnyKind,
 		Expired:   AnyKind,

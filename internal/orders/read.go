@@ -306,3 +306,39 @@ func CoinsBought(ctx context.Context, q Querier, through time.Time) (map[string]
 	}
 	return out, nil
 }
+
+// SellsUnder is the shares of symbol that the strategy's ordinary sells for
+// the session already cover: those approved, sent, or in an unclear state,
+// less what a partly filled one has already filled (the book no longer holds
+// those). Protective stops are left out: they
+// rest over the whole holding and are resized when it changes. except
+// leaves one order out.
+func SellsUnder(ctx context.Context, q Querier, strategy, symbol string, session time.Time, except int64) (money.Quantity, error) {
+	list, err := ForDate(ctx, q, session)
+	if err != nil {
+		return money.Quantity{}, err
+	}
+	var total money.Quantity
+	for _, o := range list {
+		if o.ID == except || o.Strategy != strategy || o.Symbol != symbol || o.Side != signals.SideSell || o.Protective() {
+			continue
+		}
+		switch o.State {
+		case Approved, Submitted, Accepted, Unknown:
+			total = total.Add(o.Quantity)
+		case PartiallyFilled:
+			left := o.Quantity
+			fills, err := Fills(ctx, q, o.ID)
+			if err != nil {
+				return money.Quantity{}, err
+			}
+			for _, f := range fills {
+				if left, err = left.Sub(f.Quantity); err != nil {
+					return money.Quantity{}, err
+				}
+			}
+			total = total.Add(left)
+		}
+	}
+	return total, nil
+}

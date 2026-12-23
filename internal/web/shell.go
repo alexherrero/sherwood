@@ -73,7 +73,7 @@ type view struct {
 
 var views = []view{
 	{path: "/", name: "Home", content: "home", load: loadHome},
-	{path: approvalsPath, name: "Approvals", content: "approvals", load: loadApprovals},
+	{path: approvalsPath, name: "Orders", content: "orders", load: loadOrders},
 	{path: "/portfolio", name: "Holdings", content: "portfolio", load: loadPortfolio},
 	{path: activityPath, name: "Activity", content: "activity", load: loadActivity},
 	{path: settingsPath, name: "Settings", content: "settings", load: loadSettings},
@@ -121,7 +121,7 @@ type tab struct {
 // tabs are the navigation bar's links, in order. Each is a view's path.
 var tabs = []tab{
 	{path: "/", label: "Home", icon: "home"},
-	{path: approvalsPath, label: "Approve", icon: "approve"},
+	{path: approvalsPath, label: "Orders", icon: "approve"},
 	{path: "/portfolio", label: "Holdings", icon: "portfolio"},
 	{path: activityPath, label: "Activity", icon: "activity"},
 	{path: settingsPath, label: "Settings", icon: "settings"},
@@ -153,7 +153,8 @@ type navItem struct {
 	Name    string
 	Icon    string
 	Current bool
-	// Waiting is how many orders wait for approval, on the Approve tab only.
+	// Waiting is how many orders you have not decided on, on the Orders tab
+	// only.
 	Waiting int
 }
 
@@ -340,11 +341,26 @@ func (s *Server) viewHandler(v view) http.Handler {
 	})
 }
 
-// waitingCount is how many orders wait for approval, read fresh for the
-// Approve tab's badge on every page.
+// waitingCount is how many orders go out, or would, that you have not decided
+// on, read fresh for the Orders tab's badge on every page. It matches the count
+// Orders shows; if that can't be worked out, it counts every waiting order, so
+// a fault there never takes the other pages down.
 func (s *Server) waitingCount(r *http.Request) (int, error) {
+	plan, err := s.plan(r.Context())
+	if err == nil {
+		n := 0
+		for _, g := range plan.Groups {
+			for _, c := range g.Cards {
+				if c.Waits() {
+					n++
+				}
+			}
+		}
+		return n, nil
+	}
+	s.logger.Error("orders not planned for the badge", "reason", err.Error())
 	var n int
-	err := s.store.Reader().QueryRowContext(r.Context(),
+	err = s.store.Reader().QueryRowContext(r.Context(),
 		`SELECT count(*) FROM orders WHERE state = ?`, string(orders.AwaitingApproval)).Scan(&n)
 	if err != nil {
 		return 0, fmt.Errorf("web: counting orders waiting for approval: %w", err)

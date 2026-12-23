@@ -62,6 +62,8 @@ type handForm struct {
 	Held []handHolding
 	// Buy fills the buy form's symbol, when a link asked for a buy.
 	Buy string
+	// Open shows the form at once, when a link asked for it.
+	Open bool
 }
 
 // handHolding is one stock the book holds; Selected picks it in the sell
@@ -86,6 +88,7 @@ func (f *handForm) prefill(symbol, side string) {
 	if symbol == "" || len(symbol) > 20 {
 		return
 	}
+	f.Open = true
 	switch side {
 	case "buy":
 		f.Buy = symbol
@@ -318,7 +321,7 @@ func (s *Server) handOrder(ctx context.Context, tx *sql.Tx, rq handRequest, sess
 		if own.Quantity.IsZero() {
 			return orders.New{}, refused("%s holds no %s to sell.", rq.strategy, rq.symbol)
 		}
-		selling, err := sellsUnder(ctx, tx, rq.strategy, rq.symbol, session, 0)
+		selling, err := orders.SellsUnder(ctx, tx, rq.strategy, rq.symbol, session, 0)
 		if err != nil {
 			return orders.New{}, err
 		}
@@ -411,39 +414,4 @@ func (s *Server) handOrder(ctx context.Context, tx *sql.Tx, rq handRequest, sess
 	n.Reason = fmt.Sprintf("%s: buys %s; limit %s is the latest checked close of %s plus %s", placed, sized, limit,
 		closePrice, margin.Mul(decimal.NewFromInt(100)).String()+"%")
 	return n, nil
-}
-
-// sellsUnder is the shares of symbol that the strategy's ordinary sells for
-// the session already cover: those approved, sent, or in an unclear state, less what a partly filled one has already filled
-// (the book no longer holds those). Protective stops are left out: they
-// rest over the whole holding and are resized when it changes. except
-// leaves one order out.
-func sellsUnder(ctx context.Context, tx *sql.Tx, strategy, symbol string, session time.Time, except int64) (money.Quantity, error) {
-	list, err := orders.ForDate(ctx, tx, session)
-	if err != nil {
-		return money.Quantity{}, err
-	}
-	var total money.Quantity
-	for _, o := range list {
-		if o.ID == except || o.Strategy != strategy || o.Symbol != symbol || o.Side != signals.SideSell || o.Protective() {
-			continue
-		}
-		switch o.State {
-		case orders.Approved, orders.Submitted, orders.Accepted, orders.Unknown:
-			total = total.Add(o.Quantity)
-		case orders.PartiallyFilled:
-			left := o.Quantity
-			fills, err := orders.Fills(ctx, tx, o.ID)
-			if err != nil {
-				return money.Quantity{}, err
-			}
-			for _, f := range fills {
-				if left, err = left.Sub(f.Quantity); err != nil {
-					return money.Quantity{}, err
-				}
-			}
-			total = total.Add(left)
-		}
-	}
-	return total, nil
 }

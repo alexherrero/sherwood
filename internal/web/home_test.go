@@ -64,18 +64,20 @@ func TestHomeShowsItsSectionsInOrder(t *testing.T) {
 
 func TestHomeListsWaitingOrdersWithTheirDeadline(t *testing.T) {
 	f := newFixture(t)
+	f.recordHoldings("2026-11-16T14:00:00Z", "5000.00", holding(t, "BBB", "5", "18.00"))
+	f.assignTo("steady", "BBB", "5")
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	f.propose(signals.KindTrim, "BBB", "4", "")
 	body := f.page("/")
 	wantIn(t, body,
 		`<a class="card home-waiting" href="/approvals">`,
-		"<strong>2 orders wait for your approval.</strong>",
-		"Approve by 9:35 am ET on Tue 17 Nov.")
+		"<strong>2 orders go out</strong>",
+		"9:35 am ET on Tue 17 Nov, unless you decline")
 	inOrder(t, body, `class="card home-waiting"`, `aria-label="Account value"`)
 
 	f = newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
-	wantIn(t, f.page("/"), "<strong>1 order waits for your approval.</strong>")
+	wantIn(t, f.page("/"), "<strong>1 order goes out</strong>")
 }
 
 func TestHomeNamesTheNextJobAndWhen(t *testing.T) {

@@ -70,8 +70,9 @@ type afterClose struct {
 	calendar *clock.Calendar
 	log      *slog.Logger
 	strategy *config.Strategy    // loaded and validated at start-up
+	mode     config.Mode         // paper or live, from the settings file
 	halts    *halt.Switch        // thrown when the sources disagree on a held stock
-	alerts   notify.Notifier     // says when buys are waiting; notify.Nowhere when off
+	alerts   notify.Notifier     // says when orders wait or are about to go; notify.Nowhere when off
 	paper    *paper.Broker       // settles the day's paper fills; nil in live mode
 	exec     *execution.Executor // reconciles after a successful attempt; nil while no adapter is built
 	// healthy is the broker adapter's health for the proposal's preview
@@ -108,7 +109,7 @@ func primaryName(e env, keys config.PriceKeys) string {
 // says so; once the keys are set, the next start catches up the last few
 // dates.
 func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys, strategy *config.Strategy,
-	db *store.Store, halts *halt.Switch, alerts notify.Notifier, tr trading, logger *slog.Logger) error {
+	mode config.Mode, db *store.Store, halts *halt.Switch, alerts notify.Notifier, tr trading, logger *slog.Logger) error {
 	build := e.priceSources
 	if build == nil {
 		build = newPriceSources
@@ -119,7 +120,7 @@ func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys
 			"reason", "prices.tiingo_token and prices.twelvedata_api_key must both be set in the settings file")
 		return nil
 	}
-	a := &afterClose{store: db, clock: e.clock, calendar: clock.NYSE(), log: logger, strategy: strategy,
+	a := &afterClose{store: db, clock: e.clock, calendar: clock.NYSE(), log: logger, strategy: strategy, mode: mode,
 		halts: halts, alerts: alerts, paper: tr.paper, exec: tr.exec, healthy: tr.healthy, primary: primary, check: check}
 	if err := a.register(sched); err != nil {
 		return err
@@ -357,7 +358,7 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 // expires the unapproved ones, logging through log.
 func (a *afterClose) proposer(log *slog.Logger) (*proposal.Proposer, error) {
 	return proposal.New(proposal.Config{Store: a.store, Clock: a.clock, Calendar: a.calendar, Strategy: a.strategy,
-		Checker: risk.Standard{}, Switch: a.halts, Notifier: a.alerts, BrokerHealthy: a.brokerHealthy(), Logger: log})
+		Checker: risk.Standard{}, Switch: a.halts, Notifier: a.alerts, BrokerHealthy: a.brokerHealthy(), Mode: a.mode, Logger: log})
 }
 
 // brokerHealthy is the broker adapter's health: the live adapter's in live

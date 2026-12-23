@@ -3,13 +3,15 @@
 <header class="page-head">
 <h1>Holdings</h1>
 </header>
-{{if .Imported -}}
-{{if .OverLimit -}}
+{{if .Imported}}{{if .OverLimit -}}
 <section class="notice notice--warning" aria-label="Over the limit">
 <p class="notice-title"><strong>Over the limit of {{.Limit}} holdings.</strong></p>
 <p>The current holdings list {{.Count}} stocks, more than the limit of {{.Limit}}. All {{.Count}} are shown below. Bring the count down to {{.Limit}} or fewer.</p>
 </section>
-{{- end}}
+{{- end}}{{end}}
+<div class="columns columns--holdings">
+<div class="col-side">
+{{if .Imported -}}
 <section class="card portfolio-summary" aria-label="Summary">
 {{if .Unpriced -}}
 <p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
@@ -21,13 +23,18 @@
 <p class="summary-split">Holdings {{.Value}}, invested {{.Invested}} · Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
 <p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
 {{- end}}
-<p class="field-hint">Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
+<details class="info">
+{{template "info" "these figures"}}
+<p>Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
+</details>
 </section>
 {{- else if .HasCash -}}
 <section class="card portfolio-summary" aria-label="Summary">
 <p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
 </section>
 {{- end}}
+</div>
+<div class="col-main">
 <nav class="segments" aria-label="Show">
 <ul>
 {{- range .Segments}}
@@ -46,18 +53,23 @@
 {{if not .HasUpload -}}
 <section class="notice" aria-label="Research feed">
 <p class="notice-title"><strong>No research feed has arrived yet.</strong></p>
-<p>The research job on the Mac uploads one each night. Until then, Holdings and Approvals show the rules' own reasons. Trading does not use the feed, so nothing else changes.</p>
+<p>The research job on the Mac uploads one each night. Trading does not use it.</p>
 </section>
 {{- else -}}
 {{if .Stale -}}
 <section class="notice" aria-label="Research feed">
 <p class="notice-title"><strong>The research feed is out of date.</strong></p>
-<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Holdings and Approvals show the rules' own reasons until a new one arrives. Trading does not use the feed, so nothing else changes.</p>
+<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Trading does not use the feed.</p>
 </section>
 {{- end}}
-<p class="field-hint">The latest feed arrived {{.Arrived}}. {{.Accepted}} {{if eq .Accepted 1}}item was{{else}}items were{{end}} kept{{if .Dropped}} and {{.Dropped}} dropped{{end}}. An AI wrote these from public web pages. It can be wrong, so check the sources. Nothing here can place or approve an order.</p>
+<p class="field-hint">Written by an AI from public web pages. It can be wrong, so check the sources.{{if .OptedIn}} A stock you add may be bought automatically.{{end}}</p>
+<details class="info">
+{{template "info" "AI Ideas"}}
+<p>The latest feed arrived {{.Arrived}}. {{.Accepted}} {{if eq .Accepted 1}}item was{{else}}items were{{end}} kept{{if .Dropped}} and {{.Dropped}} dropped{{end}}. Nothing here can place or approve an order.</p>
+<p>{{if .OptedIn}}The rules of {{range $j, $n := .OptedIn}}{{if $j}}, {{end}}{{$n}}{{end}} also run over the watchlist, so they may buy what you add.{{else}}No strategy runs its rules over the watchlist yet, so adding a stock fetches its prices and tells the research job, but makes no signal.{{end}} Only an approval device can add one.</p>
+</details>
 {{if .Candidates -}}
-<div class="stack">
+<div class="stack ideas">
 {{- range $i, $c := .Candidates}}
 <section class="card" aria-labelledby="candidate-{{$i}}">
 <div class="card-head">
@@ -78,7 +90,6 @@
 <button type="submit" class="button button--secondary">Add to watchlist</button>
 </form>
 </div>
-<p class="card-foot field-hint">{{if $.Data.Ideas.OptedIn}}The rules of {{range $j, $n := $.Data.Ideas.OptedIn}}{{if $j}}, {{end}}{{$n}}{{end}} also run over the watchlist, so they may suggest buying it. Any buy waits for your approval.{{else}}No strategy runs its rules over the watchlist yet, so adding it fetches its prices and tells the research job, but makes no signal.{{end}} Only an approval device can add it.</p>
 {{- end}}
 </section>
 {{- end}}
@@ -115,8 +126,7 @@
 {{- end}}
 <section class="card stock-list" aria-labelledby="holdings">
 <div class="card-head">
-<h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}} of {{.Limit}} max</h2>
-{{if .Holdings}}<span class="card-subtitle">Tap for details</span>{{end}}
+<h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}}</h2>
 </div>
 {{if .Holdings -}}
 <ul class="stock-rows">
@@ -133,13 +143,16 @@
 {{- end}}
 </ul>
 {{- else -}}
-<p class="card-body empty-title">No stocks held.</p>
-<p class="field-hint">The current holdings record holds no stocks.</p>
+<p class="card-body">No stocks held.</p>
 {{- end}}
 </section>
 {{- end}}
+{{- end}}
+</div>
+{{if not .Ideas -}}
+<div class="col-side col-side--second">
 {{if .Book -}}
-<p class="field-hint">Only {{if eq .Book "unassigned"}}the unassigned book's{{else}}{{.Book}}'s{{end}} shares and cash are shown. <a href="/strategies/{{.Book}}">Open {{if eq .Book "unassigned"}}the unassigned book{{else}}{{.Book}}{{end}}'s record</a></p>
+<p class="field-hint">Showing {{if eq .Book "unassigned"}}the unassigned shares and cash{{else}}{{.Book}}{{end}} only. <a href="/strategies/{{.Book}}">Open its page</a></p>
 {{- else -}}
 <section class="card stock-list" aria-labelledby="watchlist">
 <div class="card-head">
@@ -163,7 +176,9 @@
 {{- end}}
 </section>
 {{- end}}
+</div>
 {{- end}}
+</div>
 {{- end}}
 {{- end}}
 {{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}

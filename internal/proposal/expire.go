@@ -22,7 +22,7 @@ func (p *Proposer) Expire(ctx context.Context, through time.Time) (int, error) {
 	last := clock.DateOf(through)
 	return p.expire(ctx, func(o orders.Order) bool { return !o.Scheduled() && !o.Date.After(last) },
 		func(o orders.Order) string {
-			return "It was not approved by the end of its trading day, " + o.Date.Format(clock.DateLayout) + "."
+			return "It was still waiting at the end of its trading day, " + o.Date.Format(clock.DateLayout) + "."
 		})
 }
 
@@ -33,7 +33,7 @@ func (p *Proposer) ExpireRun(ctx context.Context, strategy string, at time.Time)
 	return p.expire(ctx, func(o orders.Order) bool {
 		return o.Scheduled() && o.Strategy == strategy && !o.SendAt.After(at)
 	}, func(o orders.Order) string {
-		return "It was not approved before the run it was to go out at, " +
+		return "It was still waiting after the run it was to go out at, " +
 			o.SendAt.In(clock.Eastern).Format("2006-01-02 15:04") + " ET."
 	})
 }

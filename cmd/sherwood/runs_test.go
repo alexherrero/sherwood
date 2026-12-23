@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
@@ -60,7 +61,7 @@ func newRuns(t *testing.T, now time.Time, catchUpDays int) *runsHarness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy,
+	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy, mode: config.ModePaper,
 		halts: h.halts, alerts: h.alerts, paper: h.paper, exec: ex,
 		primary: quoting{h.primary, h.pq}, check: quoting{h.check, h.cq}}
 	if err := a.registerRuns(h.sched); err != nil {

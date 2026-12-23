@@ -145,6 +145,7 @@ var expected = map[[2]State]string{
 	{AwaitingApproval, Blocked}:  "all",
 
 	{Approved, Submitted}: "all",
+	{Approved, Declined}:  "!stop",
 	{Approved, Blocked}:   "all",
 	{Approved, Cancelled}: "all",
 	{Approved, Expired}:   "all",
@@ -311,9 +312,10 @@ func TestEveryPairThroughTheStore(t *testing.T) {
 			}
 		}
 	}
-	// 34 pairs, less one per kind for the approval split, times five kinds,
-	// less stop_sell's three moves out of awaiting_approval.
-	if want := (34-1)*5 - 3; allowedSeen != want {
+	// 35 pairs, less one per kind for the approval split, times five kinds,
+	// less stop_sell's three moves out of awaiting_approval and its one from
+	// approved to declined.
+	if want := (35-1)*5 - 4; allowedSeen != want {
 		t.Errorf("tested %d allowed moves, want %d", allowedSeen, want)
 	}
 }

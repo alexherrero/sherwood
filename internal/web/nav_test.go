@@ -31,7 +31,7 @@ func navOf(t *testing.T, path, body string) string {
 func TestEveryPageHasTheFiveTabsInOrder(t *testing.T) {
 	f := newFixture(t)
 	want := []struct{ path, label string }{
-		{"/", "Home"}, {"/approvals", "Approve"}, {"/portfolio", "Holdings"},
+		{"/", "Home"}, {"/approvals", "Orders"}, {"/portfolio", "Holdings"},
 		{"/activity", "Activity"}, {"/settings", "Settings"},
 	}
 	for _, v := range views {
@@ -50,7 +50,7 @@ func TestEveryPageHasTheFiveTabsInOrder(t *testing.T) {
 				t.Errorf("%s: tab %s has no hidden icon", v.path, l[1])
 			}
 		}
-		// Feed and Orders are no longer tabs.
+		// The old Feed and Orders addresses are not tabs.
 		wantNotIn(t, nav, `href="/feed"`, `href="/orders"`)
 	}
 }
@@ -74,7 +74,7 @@ func TestTheFeedForwardsToAIIdeasUnderPortfolio(t *testing.T) {
 	wantIn(t, nav, `<a href="/portfolio" aria-current="page">`)
 }
 
-func TestTheApproveTabCountsWaitingOrders(t *testing.T) {
+func TestTheOrdersTabCountsWaitingOrders(t *testing.T) {
 	f := newFixture(t)
 	for _, v := range views {
 		nav := navOf(t, v.path, f.page(v.path))
@@ -86,11 +86,11 @@ func TestTheApproveTabCountsWaitingOrders(t *testing.T) {
 	f.propose(signals.KindBuy, "BBB", "5", "20.00")
 	for _, v := range views {
 		nav := navOf(t, v.path, f.page(v.path))
-		wantIn(t, nav, `aria-label="Approve, 2 waiting"`, `<span class="views-badge" aria-hidden="true">2</span>`)
+		wantIn(t, nav, `aria-label="Orders, 2 waiting"`, `<span class="views-badge" aria-hidden="true">2</span>`)
 	}
-	// On the Approve tab itself the badge stays, beside the current mark.
+	// On the Orders tab itself the badge stays, beside the current mark.
 	wantIn(t, navOf(t, "/approvals", f.page("/approvals")),
-		`<a href="/approvals" aria-current="page" aria-label="Approve, 2 waiting">`)
+		`<a href="/approvals" aria-current="page" aria-label="Orders, 2 waiting">`)
 }
 
 func TestEveryPageNamesTheModeInTheHeader(t *testing.T) {

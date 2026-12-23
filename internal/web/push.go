@@ -64,6 +64,13 @@ type settingsData struct {
 	Paper   paperRecord
 	// Gate is the live-mode gate (live.go).
 	Gate liveView
+	// Automatic is true when an order you have not declined goes out by
+	// itself in this mode.
+	Automatic bool
+	// PaperOnly names the strategies that trade on paper in live mode, which
+	// keep the paper setting, PaperAutomatic. It is empty in paper mode.
+	PaperOnly      string
+	PaperAutomatic bool
 	// Strategies is each strategy's limits and pause (strategies.go).
 	Strategies []strategyView
 }
@@ -85,6 +92,9 @@ func loadSettings(s *Server, r *http.Request) (any, error) {
 		d.Result = &res
 	}
 	if res, ok := strategyResults[r.URL.Query().Get("strategy")]; ok {
+		d.Result = &res
+	}
+	if res, ok := automaticResults[r.URL.Query().Get("automatic")]; ok {
 		d.Result = &res
 	}
 	if err := s.loadLimits(r.Context(), &d); err != nil {

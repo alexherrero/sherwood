@@ -16,8 +16,8 @@ import (
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
-// SendRun works strategy's approved orders whose send run is at: the
-// orders made at its previous run, and any protective stop due by then. It
+// SendRun works strategy's approved orders whose send run is at, and while
+// automatic orders are on those you have not declined: the orders made at its previous run, and any protective stop due by then. It
 // restops only that strategy's books. Each order passes the risk check at
 // the moment it is sent, against prices, the run's checked prices; its
 // market-open rule reads the market hours table, so a buy or sell outside
@@ -88,22 +88,23 @@ func (e *Executor) CancelLeftovers(ctx context.Context, strategy string, at time
 	return called, nil
 }
 
-// CallOffSells cancels strategy's approved sells of symbols that wait to go
-// out at its run at, because a stop rule sells the whole holding of each at
-// that same run: sending both would sell the same coins twice. Protective
-// sells are left alone. Nothing has gone to the broker yet, so no broker call
-// is made. It returns the orders it cancelled.
+// CallOffSells calls off strategy's sells of symbols that are to go out at its
+// run at: an approved one is cancelled and one still waiting is declined,
+// because a stop rule sells the whole holding of each at that same run, and
+// sending both would sell the same coins twice. Protective sells are left
+// alone. Nothing has gone to the broker yet, so no broker call is made. It
+// returns the orders it called off.
 func CallOffSells(ctx context.Context, st *store.Store, sw *halt.Switch, c clock.Clock, log *slog.Logger,
 	strategy string, at time.Time, symbols []string) ([]orders.Order, error) {
 	now := c.Now()
 	var called []orders.Order
 	err := orders.Update(ctx, st, func(tx *sql.Tx) error {
 		called = called[:0]
-		approved, err := orders.InState(ctx, tx, orders.Approved)
+		due, err := orders.InState(ctx, tx, orders.Approved, orders.AwaitingApproval)
 		if err != nil {
 			return err
 		}
-		for _, o := range approved {
+		for _, o := range due {
 			if !o.Scheduled() || o.Strategy != strategy || !o.SendAt.Equal(at) || o.Side != signals.SideSell ||
 				o.Protective() || !slices.Contains(symbols, o.Symbol) {
 				continue
@@ -112,7 +113,11 @@ func CallOffSells(ctx context.Context, st *store.Store, sw *halt.Switch, c clock
 			if when.Before(o.Updated) {
 				when = o.Updated
 			}
-			o, err = orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Cancelled, Actor: orders.Execution, At: when,
+			to := orders.Cancelled
+			if o.State == orders.AwaitingApproval {
+				to = orders.Declined
+			}
+			o, err = orders.Move(ctx, tx, o.ID, orders.Change{To: to, Actor: orders.Execution, At: when,
 				Reason: "It was not sent: at the run at " + at.In(clock.Eastern).Format("2006-01-02 15:04") +
 					" ET the price was at or below the stop, so a protective sell of the whole holding goes instead."})
 			if err != nil {
@@ -127,8 +132,7 @@ func CallOffSells(ctx context.Context, st *store.Store, sw *halt.Switch, c clock
 	}
 	for _, o := range called {
 		log.Info("sell called off for a protective sell", "strategy", o.Strategy, "symbol", o.Symbol, "signal", string(o.Kind),
-			"order_key", o.Key, "trading_date", o.Date.Format(clock.DateLayout), "from_state", string(orders.Approved),
-			"state", string(o.State))
+			"order_key", o.Key, "trading_date", o.Date.Format(clock.DateLayout), "state", string(o.State))
 	}
 	return called, nil
 }

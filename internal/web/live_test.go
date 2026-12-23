@@ -88,7 +88,7 @@ func TestTheConfirmationNeedsTheTokenAndAnApprovalDevice(t *testing.T) {
 	}
 	// The running sherwood built no adapter, so a restart is needed.
 	wantIn(t, f.page("/settings?live=confirmed"), "Live mode is confirmed.", "Restart sherwood on the NAS to start live trading",
-		"All four hold.", "Live mode confirmed", "The mode recorded as live")
+		"Ready for live: 4 of 4", "Live mode confirmed", "The mode recorded as live")
 	wantIn(t, f.page("/"), "Live mode is confirmed, but live trading is not on yet")
 	wantNotIn(t, f.page("/settings"), `action="/settings/live"`)
 
@@ -105,7 +105,7 @@ func TestTheConfirmationIsRefusedInPaperModeOrBeforeThePaperPeriodEnds(t *testin
 
 	short := newLiveFixture(t, config.ModeLive, 3, nil)
 	body := short.page("/settings")
-	wantIn(t, body, "Live mode, but live trading is off", "The paper record is 3 weeks long, and the strategy file asks for at least 4 weeks.",
+	wantIn(t, body, "Live trading is off, so nothing is sent to the broker.", "The paper record is 3 weeks long, and the strategy file asks for at least 4 weeks.",
 		"3 of at least 4 weeks")
 	wantNotIn(t, body, `action="/settings/live"`)
 	wantIn(t, short.page("/"), "Live trading is off:", "The paper record is 3 weeks long")
@@ -118,12 +118,15 @@ func TestTheConfirmationIsRefusedInPaperModeOrBeforeThePaperPeriodEnds(t *testin
 func TestSettingsShowsTheGateBesideThePaperRecord(t *testing.T) {
 	f := newLiveFixture(t, config.ModeLive, 5, nil)
 	body := f.page("/settings")
-	wantIn(t, body, "Paper record", "Weeks so far", "Live mode needs at least 4. Weeks in live mode do not count.",
+	wantIn(t, body, "Paper record", "Weeks so far", "Live mode needs at least 4",
 		`id="live"`, "Confirmed in the app", "5 of at least 4 weeks", `action="/settings/live"`, "Confirm live mode",
 		"Live mode has not been confirmed in the app for this strategy file.")
 
 	on := newLiveFixture(t, config.ModeLive, 5, func(cfg *Config) { cfg.LiveTrading = true })
-	wantIn(t, on.page("/settings"), "On: real orders", "Live trading is on: orders you approve are placed with the broker")
+	wantIn(t, on.page("/settings"), "Live trading is on: orders are placed with the broker and use real money.",
+		// Automatic orders start off with real money, and turning them on
+		// says what that means.
+		"Every order waits for your approval", "Turning this on lets sherwood buy and sell with real money without asking you.")
 }
 
 // TestSettingsShowsBookMovesInTheHistory is task 007's settings-history
@@ -150,4 +153,18 @@ func TestSettingsShowsBookMovesInTheHistory(t *testing.T) {
 		"made-up-steady&#39;s AAA shares set to 6, assigned from the unassigned book",
 		"made-up-steady&#39;s AAA shares: 6 to 10",
 		"made-up-swing&#39;s cash: $200.00 to $600.00")
+}
+
+// In live mode a paper_only strategy keeps the paper setting, so Settings
+// says how it stands and changes it on its own.
+func TestPaperOnlyStrategiesHaveTheirOwnAutomaticOrders(t *testing.T) {
+	f := newFixtureWith(t, config.ModeLive, func(_ *fixture, cfg *Config) { cfg.Strategy = coinStrategy(t) })
+	wantIn(t, f.page("/settings"), "test-coin trades on paper only, and has its own setting: its orders go out unless you decline them.")
+	c, token := f.session()
+	w := f.postSwitch(automaticPath, token, c, fromAddr(phoneAddr), automaticField, "off", automaticModeField, "paper")
+	if got := w.Header().Get("Location"); got != "/settings?automatic=paper-off#automatic" {
+		t.Fatalf("turning it off = %d to %q", w.Code, got)
+	}
+	wantIn(t, f.page("/settings?automatic=paper-off"), "Automatic orders are off for paper-only strategies.", "its orders wait for you too")
+	wantNotIn(t, newFixture(t).page("/settings"), "trades on paper only")
 }

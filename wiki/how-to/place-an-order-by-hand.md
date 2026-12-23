@@ -10,7 +10,7 @@ Neither action gets around the risk check. Every order passes it when you place 
 
 ## When the order goes out
 
-Sherwood sends approved orders once a trading day, at 09:35 ET.
+Sherwood sends orders once a trading day, at 09:35 ET.
 
 - Placed **before 09:35 on a trading day**, an order goes out at 09:35 that same day.
 - Placed **any other time**, it goes out at 09:35 on the next trading day.
@@ -19,7 +19,7 @@ The card on the strategy's page names the day before you place anything. In pape
 
 ## Buy or sell for one strategy
 
-1. Open the strategy's page: tap its row on **Home**, or its name under **Place an order by hand** on **Approve**. To buy more of a stock you hold or sell it, open the stock from **Holdings** instead and tap **Buy more** or **Sell** beside the strategy: the form opens with the stock filled in.
+1. Open the strategy's page: tap its row on **Home**, or its name under **Place an order by hand** on **Orders**. To buy more of a stock you hold or sell it, open the stock from **Holdings** instead and tap **Buy more** or **Sell** beside the strategy: the form opens with the stock filled in.
 2. Tap **Buy or sell** at the top of the strategy's page to jump to **Place an order by hand**. The card shows only on an approval device.
 3. To buy, type the stock symbol and either the dollars to spend or the shares. Then tap **Place buy**.
    - The buy is a day limit order. The limit is a small margin (`buy_limit_margin`, in the [settings and strategy file reference](../reference/settings-and-strategy-files)) above the latest checked close.
@@ -39,9 +39,9 @@ A strategy with its own `runs:` times, such as a coin strategy, takes no order b
 
 Use this when the evening run made no orders for a strategy that should have some. One case: you added a strategy after that evening's run had finished.
 
-1. Open **Approve**.
+1. Open **Orders**.
 2. The **Propose now** card names the trading day its orders would be for; **Learn more** names the day its signals are from. Tap **Propose now**.
 3. The notice says how many orders it made, how many the risk check blocked, and why any signal made no order.
-4. Approve the new orders on the same page before 09:35 on their trading day.
+4. With automatic orders on, the new orders go out at 09:35 on their trading day unless you decline them on the same page first. With them off, approve them there before then.
 
 Propose now never runs the rules again: it uses the signals the last evening run recorded. Pressing it twice makes no second set of orders. If that trading day's market has already opened, it proposes nothing.

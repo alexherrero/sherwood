@@ -82,7 +82,7 @@ const noticeParam = "n"
 // you are on the phone that asked.
 func (s *Server) newProposer() (*proposal.Proposer, error) {
 	return proposal.New(proposal.Config{Store: s.store, Clock: s.clock, Calendar: s.calendar, Strategy: s.strategy,
-		Checker: s.checker, Switch: s.stop, Notifier: notify.Nowhere, BrokerHealthy: s.brokerHealthy, Logger: s.logger})
+		Checker: s.checker, Switch: s.stop, Notifier: notify.Nowhere, BrokerHealthy: s.brokerHealthy, Mode: s.mode, Logger: s.logger})
 }
 
 // latestSignalDate is the latest trading date, up to today, with signals
