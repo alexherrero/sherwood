@@ -1,61 +1,55 @@
 # AGENTS.md
 
-Universal instructions for AI coding agents working in a project using `agentic-harness`. Antigravity and other tools that read `AGENTS.md` should use this as the entry point. Claude Code users should also read this file (it's linked from `CLAUDE.md`).
+Instructions for AI coding agents working in this repo. Claude Code reads it through [`CLAUDE.md`](CLAUDE.md).
 
-## What this harness is
+Sherwood can trade real money. A session changes the code; the operator changes the running system.
 
-A phase-gated workflow with on-disk state. You are expected to execute exactly one phase per session, not freestyle across the full development lifecycle in one go.
+## Rules
 
-## Phases (hard boundaries)
+1. **Read the plan before `/work`.** If there is none, run `/plan` first.
+2. **Run the whole plan.** `/work` runs its steps in order to the end, one at a time. It stops only when a step fails its safety check or needs a real decision.
+3. **Verification must run.** Tests, lint and build come first. A model saying it looks right does not count.
+4. **State is on disk.** Write what you did to the plan's `progress.md` as you go.
+5. **Tests: fix the code first.** Update a test only when the step changed that behavior on purpose, and say so. Never weaken, skip or delete one to get green.
+6. **Sub-agents read and review.** They don't write code.
 
-1. **Setup** — first-time scaffold, feature list, `init.sh`. Run once per project.
-2. **Plan** — turn a brief into `.harness/PLAN.md` with tasks and verification criteria. No code written.
-3. **Work** — pick one task from the plan, implement it, update `progress.md`. Stop.
-4. **Review** — adversarial critique. Assume the code has bugs. Produce a failing test or a specific line-number defect — not prose.
-5. **Release** — pre-merge gate. Clean tree, all verification passes, changelog updated.
-6. **Bugfix** — a different pipeline: Report → Analyze → Fix → Verify. Used instead of Plan+Work for bugs.
+## Always stop for the operator
 
-Each phase has a canonical spec in [`harness/phases/`](harness/phases/). Tool-specific adapters (slash commands for Claude Code, equivalent entrypoints for Antigravity) point back to those canonical specs.
+- A deploy to the live system.
+- Anything that places, changes or approves an order.
+- Funding.
+- Strategy files, risk limits and any other setting that changes how it trades.
+- Any broker sign-in or credential. No agent signs in to a broker or tests against one.
 
-## Non-negotiable rules
+## Plans
 
-1. **Read `.harness/PLAN.md` before doing anything in `/work` or `/review`.** If it doesn't exist, you're in the wrong phase — stop and run `/plan` first.
-2. **Single task per `/work` session.** Do not implement multiple tasks "while you're in there." The plan exists to sequence work; respect the sequence.
-3. **Verification must be executable.** LLM-judge "looks good to me" is not verification. Deterministic checks (typecheck, lint, tests, build) come first; LLM review augments, never replaces.
-4. **State is on disk, not in this conversation.** Write progress to `.harness/progress.md` at the end of every phase. The next session won't have your context.
-5. **Do not delete or edit tests to make them pass.** If a test is wrong, surface it and stop for human input.
-6. **Sub-agents are for read-only fan-out**, not parallel implementation. Dispatch them to gather context; never to edit code.
+A plan is a numbered task in the maintainer's notes vault, outside this repo: `tasks/NNN-<slug>/`, holding `plan.md` and `progress.md`. In a checkout without the vault, it is `.harness/PLAN.md`, which `/plan` writes, with `.harness/progress.md`. The design is [`wiki/designs/sherwood.md`](wiki/designs/sherwood.md).
 
-## Directory layout (in a project that installs this harness)
+## Commands
 
-```
-your-project/
-├── .harness/
-│   ├── PLAN.md             # current plan — goal, tasks, verification criteria
-│   ├── features.json       # structured feature list with passes: true|false
-│   ├── progress.md         # append-only log of what was done, when, what's next
-│   ├── init.sh             # one-shot script to boot the dev environment
-│   ├── known-migrations.md # per-project recipes for dependabot-fixer skill
-│   └── scripts/            # shell helpers — cross-review.sh (Gemini shell-out), etc.
-├── AGENTS.md               # this file (or a pointer to it)
-├── CLAUDE.md               # Claude Code entry point — points back here
-└── .claude/
-    ├── commands/           # slash commands (Claude Code)
-    ├── agents/             # sub-agents (Claude Code) — adversarial-reviewer, adversarial-reviewer-cross, explorer
-    └── skills/             # auto-triggered skills (Claude Code) — e.g. dependabot-fixer
-```
+They live in [`.claude/commands/`](.claude/commands/). An agent without slash commands reads the matching file. Where one disagrees with this file, this file wins.
 
-## How to invoke phases
+- `/setup`: first-time scaffold.
+- `/plan`: turn a brief into a plan. No code.
+- `/work`: run the plan.
+- `/review`: look for bugs in a change. No fixes.
+- `/release`: checks before a release. It waits for the operator before it tags or publishes.
+- `/bugfix`: report, analyze, fix, verify. Use it for a bug instead of `/plan` and `/work`.
 
-- **Claude Code:** `/plan <brief>`, `/work`, `/review`, `/release`, `/bugfix <report>`.
-- **Antigravity / tools without slash commands:** prompt the agent with "Run the plan phase per AGENTS.md" (or work / review / etc.). The agent should read [`harness/phases/`](harness/phases/) and follow the spec.
+## Checks
 
-## Core principles (why the harness looks like this)
+- `make` runs vet, lint, tests and build for the main module.
+- In `brokerhelper/`: `python -m pytest`.
+- In `v1/`: `go build ./...` and `go vet ./...`.
 
-See [harness/principles.md](harness/principles.md) for the full reasoning. Short version:
+## Pull requests
 
-- Context is ephemeral, files are durable.
-- Coherence-critical work (coding) should be single-threaded; read-only breadth can fan out.
-- Deterministic verification is cheap and truthful; LLM judgment is expensive and sycophantic.
-- Adversarial review only finds bugs if the reviewer is primed to assume bugs exist.
-- Re-audit the harness whenever the underlying model ships a new version — scaffolding decays.
+- A pull request the session opened merges on green. Turn on Auto-fix where your app has it, and arm auto-merge with `gh pr merge --auto --squash <number>`.
+- GitHub doesn't hold a merge for the Go vulnerability check. Wait until it passes before you arm. If it fails, fix what your change caused, or report what it found.
+- Rebase a stale branch (`git fetch origin && git rebase origin/main`). Never merge `main` back into it.
+- Never pass `--delete-branch` from a worktree.
+- Nothing in this repo deploys on merge.
+
+## Sessions a coordinator started
+
+Don't open a question dialog. When you need a decision, end your turn with a section headed `Needs a decision`: the question, the options, your recommendation, and what is blocked.
