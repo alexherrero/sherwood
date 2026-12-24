@@ -65,6 +65,7 @@ func TestTheFeedViewWithNoUploadShowsTheQuietNote(t *testing.T) {
 	wantIn(t, body, `<a href="/portfolio?show=ideas" aria-current="true">AI Ideas</a>`,
 		`<section class="notice" aria-label="Research feed">`,
 		"No research feed has arrived yet.",
+		"If none comes by tomorrow, the job may not be set up.",
 		"Trading does not use it.")
 	wantNotIn(t, body, "Not built yet.", "notice--warning", "notice--halt", `class="sources"`)
 	if sent := f.alerts.Sent(); len(sent) != 0 {

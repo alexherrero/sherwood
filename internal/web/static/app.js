@@ -67,6 +67,18 @@ function unfold() {
 window.addEventListener('hashchange', unfold);
 unfold();
 
+// Holdings' strategies stand on one line that slides: bring the chosen one in
+// view.
+const books = document.getElementById('books');
+if (books) {
+  const chosen = books.querySelector('[aria-current]');
+  if (chosen) {
+    const strip = books.getBoundingClientRect();
+    const link = chosen.getBoundingClientRect();
+    books.scrollLeft += link.left - strip.left - (strip.width - link.width) / 2;
+  }
+}
+
 // base64url text to bytes, for the VAPID public key.
 function fromBase64Url(text) {
   const padded = text.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((text.length + 3) % 4);

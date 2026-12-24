@@ -35,15 +35,16 @@ func portfolioFixture(t *testing.T) *fixture {
 func TestPortfolioSummaryShowsTodaysChange(t *testing.T) {
 	f := portfolioFixture(t)
 	// Holdings were 10 × 14.00 + 4 × 48.00 = 332.00 and are now
-	// 10 × 15.00 + 4 × 45.00 = 330.00: down $2.00, 0.6%.
+	// 10 × 15.00 + 4 × 45.00 = 330.00: down $2.00.
 	body := f.page("/portfolio")
 	wantIn(t, body,
 		`<p class="summary-total">$830.00<span class="row-meta">Total with cash</span></p>`,
 		"Holdings $330.00, invested $325.00 · Cash $500.00",
 		`<span class="gain-pill delta delta--up"><span aria-hidden="true">▲ </span>&#43;$5.00, up 1.5%</span>`,
-		`Today <span class="delta delta--down">−$2.00, down 0.6%</span>`)
-	// Home says the same change beside the whole account, so its share is of
-	// 332.00 + 500.00, cash and all: 0.2%.
+		// It stands beside the total, so its share is of 332.00 + 500.00, cash
+		// and all: 0.2%.
+		`Today <span class="delta delta--down">−$2.00, down 0.2%</span>`)
+	// Home says the same.
 	wantIn(t, f.page("/"), `<li>Today <span class="delta delta--down">−$2.00, down 0.2%</span></li>`)
 }
 
@@ -108,4 +109,13 @@ func TestARowChangeThatRoundsToZeroIsFlat(t *testing.T) {
 			t.Errorf("pctClass(%q) = %q, want %q", pct, got, want)
 		}
 	}
+}
+
+// The total stands beside the page's title on My Stocks, and the gain beside
+// the list it is about. AI Ideas is not about your money, so it shows neither.
+func TestHoldingsKeepsItsFiguresShort(t *testing.T) {
+	f := portfolioFixture(t)
+	inOrder(t, f.page("/portfolio"), "<h1>Holdings</h1>", `<p class="summary-total">$830.00`, "My Stocks</a>",
+		"Holdings · 2</h2>", "up 1.5%</span> vs cost</span>", `<a class="stock-row"`, "Holdings $330.00, invested $325.00")
+	wantNotIn(t, f.page(ideasPath), "summary-total", "summary-day", "vs cost")
 }
