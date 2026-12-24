@@ -5,7 +5,7 @@
 <h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
 {{if .Hand}}<a class="page-link" href="#hand-order">Buy or sell</a>{{end}}
 <div class="summary-top">
-<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Shares and cash{{if .Cash}}, {{.Cash}} of it cash{{end}}</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
+<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">{{if .At}}At {{.At}}{{else}}Shares and cash{{end}}{{if .Cash}}, {{.Cash}} of it cash{{end}}</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
 {{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="pill-when"> over {{$.Data.RangeWords}}</span></span>{{end}}
 </div>
 </div>
@@ -17,7 +17,7 @@
 {{template "chart-read"}}
 </figure>
 {{- else -}}
-<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
+<p class="field-hint chart-empty">{{.NoChart}}</p>
 {{- end}}
 <nav class="segments chart-ranges" aria-label="Chart range">
 <ul>

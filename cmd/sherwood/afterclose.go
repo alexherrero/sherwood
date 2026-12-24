@@ -107,9 +107,10 @@ func primaryName(e env, keys config.PriceKeys) string {
 // registerAfterClose registers the after-close job's attempts. Without both
 // price keys every date would be missing, so the job is left off and start-up
 // says so; once the keys are set, the next start catches up the last few
-// dates.
+// dates. It returns the cross-check source the jobs use, nil when they are
+// off.
 func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys, strategy *config.Strategy,
-	mode config.Mode, db *store.Store, halts *halt.Switch, alerts notify.Notifier, tr trading, logger *slog.Logger) error {
+	mode config.Mode, db *store.Store, halts *halt.Switch, alerts notify.Notifier, tr trading, logger *slog.Logger) (prices.Source, error) {
 	build := e.priceSources
 	if build == nil {
 		build = newPriceSources
@@ -118,17 +119,17 @@ func registerAfterClose(e env, sched *scheduler.Scheduler, keys config.PriceKeys
 	if primary == nil || check == nil {
 		logger.Warn("after-close job is off: no prices or signals will be recorded",
 			"reason", "prices.tiingo_token and prices.twelvedata_api_key must both be set in the settings file")
-		return nil
+		return nil, nil
 	}
 	a := &afterClose{store: db, clock: e.clock, calendar: clock.NYSE(), log: logger, strategy: strategy, mode: mode,
 		halts: halts, alerts: alerts, paper: tr.paper, exec: tr.exec, healthy: tr.healthy, primary: primary, check: check}
 	if err := a.register(sched); err != nil {
-		return err
+		return nil, err
 	}
 	if err := a.registerCryptoClose(sched); err != nil {
-		return err
+		return nil, err
 	}
-	return a.registerRuns(sched)
+	return check, a.registerRuns(sched)
 }
 
 func (a *afterClose) register(sched *scheduler.Scheduler) error {

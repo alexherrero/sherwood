@@ -5,7 +5,7 @@
 <h1>{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}</h1>
 {{if .HasPrice -}}
 <div class="stock-quote">
-<p class="stock-close"><span id="stock-close">{{.Close}}</span><span class="row-meta">Close of {{.CloseDate}}</span></p>
+<p class="stock-close"><span id="stock-close">{{.Close}}</span><span class="row-meta">{{if .At}}At {{.At}}, not cross-checked{{else}}Close of {{.CloseDate}}{{end}}</span></p>
 {{with .Change}}<span class="gain-pill delta {{.Class}}">{{if eq .Class "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq .Class "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{.Text}}<span class="pill-when"> on the day</span></span>{{end}}
 </div>
 {{if not .Checked}}<p class="field-hint chart-source">The latest close has not been checked against {{.CheckSource}} yet, so nothing is valued at it.</p>{{end}}
@@ -27,7 +27,7 @@
 {{- end}}
 </figure>
 {{- else -}}
-<p class="field-hint chart-empty">Not enough price history is stored yet to draw this range.</p>
+<p class="field-hint chart-empty">{{.NoChart}}</p>
 {{- end}}
 <nav class="segments chart-ranges" aria-label="Chart range">
 <ul>
@@ -39,6 +39,7 @@
 <details class="info">
 {{template "info" "these prices"}}
 <p>Daily closes from {{.Source}}.{{if .Checked}} The latest was checked against {{.CheckSource}}.{{end}} Earlier closes are {{.Source}}'s alone, the same history the rules look back on.</p>
+<p>Prices during the day come from Twelve Data alone and are only for looking at. Orders and the rules never use them.</p>
 </details>
 </div>
 {{- end}}

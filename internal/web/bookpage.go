@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -29,6 +30,8 @@ type bookPage struct {
 	// Chart is nil when the range holds fewer than two values.
 	Chart     *chartView
 	ChartText string
+	// NoChart says why there is no chart.
+	NoChart string
 	// Holdings are the book's rows, as Portfolio shows them.
 	Holdings []holdingView
 	Count    int
@@ -65,7 +68,11 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, end, err := s.strategyRows(ctx, tx)
+	shown, err := s.shownPrices(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, end, err := s.strategyRows(ctx, tx, shown)
 	if err != nil {
 		return nil, err
 	}
@@ -86,9 +93,22 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 	d.RangeWords = compareRangeWords[rg.key]
 	d.Ranges = rangeLinks(d.Href, rg)
 	if !end.IsZero() {
-		in := inRange(d.series, rg.since(end))
+		in, say := inRange(d.series, rg.since(end)), day
+		d.NoChart = "Not enough values are recorded yet to draw " + d.RangeWords + ". Each evening run adds one."
+		if rg.sessions > 0 {
+			dl, err := s.dayLinesIn(ctx, tx, rg, []string{name})
+			if err != nil {
+				return nil, err
+			}
+			in, say = inRange(dl.books[name], time.Time{}), moment
+			d.NoChart = noDayPrices
+		}
 		if len(in) > 1 && d.Valued {
 			d.Range = pillOf(in[len(in)-1].value, in[0].value)
+		}
+		move := pctOf
+		if rg.sessions > 0 {
+			move = moveWords
 		}
 		values := make([]money.Price, 0, len(in))
 		for _, p := range in {
@@ -101,13 +121,13 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		if c, ok := drawChart(values, nil); ok {
 			var when, worth, moves []string
 			for _, p := range in {
-				when, worth, moves = append(when, day(p.date)), append(worth, cents(p.value)), append(moves, pctOf(p.value, in[0].value))
+				when, worth, moves = append(when, say(p.date)), append(worth, cents(p.value)), append(moves, move(p.value, in[0].value))
 			}
 			c.read(when, worth, moves)
 			d.Chart = &c
 			first, last := in[0], in[len(in)-1]
 			d.ChartText = fmt.Sprintf("Chart of the book's value over %s: %s on %s, %s on %s, %s.", d.RangeWords,
-				cents(first.value), day(first.date), cents(last.value), day(last.date), gainOf(last.value, first.value).Text)
+				cents(first.value), say(first.date), cents(last.value), say(last.date), gainOf(last.value, first.value).Text)
 		}
 	}
 
@@ -116,7 +136,8 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	var pd portfolioData
-	if err := pd.summarize(ctx, tx, b.Holdings(name), nil); err != nil {
+	s.viewed(symbolsOf(b.Holdings(name))...)
+	if err := pd.summarize(ctx, tx, name, b.Holdings(name), nil, shown, s.clock.Now()); err != nil {
 		return nil, err
 	}
 	s.tagClasses(pd.Holdings)

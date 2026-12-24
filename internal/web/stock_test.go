@@ -77,19 +77,19 @@ func TestStockDetailChartsEachRange(t *testing.T) {
 		t.Errorf("the default range has %d points, want 4 (a month of closes)", got)
 	}
 	wantIn(t, body, `<a href="/stock/AAAA?range=1m" aria-current="true">1M</a>`,
-		`<a href="/stock/AAAA?range=1w">1W</a>`, `<a href="/stock/AAAA?range=3m">3M</a>`, `<a href="/stock/AAAA?range=1y">1Y</a>`,
+		`<a href="/stock/AAAA?range=1d">1D</a>`, `<a href="/stock/AAAA?range=3d">3D</a>`, `<a href="/stock/AAAA?range=5d">5D</a>`, `<a href="/stock/AAAA?range=3m">3M</a>`, `<a href="/stock/AAAA?range=1y">1Y</a>`,
 		`<figure class="chart chart--up" data-read=`,
 		"Price chart for the past month: $17.00 on Tue 20 Oct 2026, $21.00 on Fri 13 Nov 2026, &#43;$4.00, up 23.5%.")
 	for _, c := range []struct {
 		rng  string
 		want int
-	}{{"1w", 3}, {"3m", 5}, {"1y", 5}, {"everything", 4}, {"", 4}} {
+	}{{"3m", 5}, {"1y", 5}, {"everything", 4}, {"", 4}} {
 		body := f.page("/stock/AAAA?range=" + c.rng)
 		if got := chartPoints(t, body); got != c.want {
 			t.Errorf("range %q has %d points, want %d", c.rng, got, c.want)
 		}
 	}
-	wantIn(t, f.page("/stock/AAAA?range=1w"), `<a href="/stock/AAAA?range=1w" aria-current="true">1W</a>`)
+	wantIn(t, f.page("/stock/AAAA?range=3m"), `<a href="/stock/AAAA?range=3m" aria-current="true">3M</a>`)
 }
 
 func TestStockDetailChartIsHiddenFromScreenReadersButDescribed(t *testing.T) {

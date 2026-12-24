@@ -5,6 +5,8 @@ import (
 	"net/http"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/alexherrero/sherwood/internal/money"
 )
 
 // Touching a chart reads the point under the finger. The page carries what to
@@ -64,6 +66,16 @@ func bpWords(bp int64) string {
 		return minus + p.Abs().StringFixed(1) + "%"
 	}
 	return "0.0%"
+}
+
+// moveWords is a change in dollars, such as "+$3.20". A short range reads its
+// moves so: over a day a percentage is mostly 0.0%.
+func moveWords(value, base money.Money) string {
+	g := value.Sub(base).RoundCents()
+	if g.IsPositive() {
+		return "+" + cents(g)
+	}
+	return cents(g)
 }
 
 // rangeCookie keeps the range you last picked on any chart, so the next page

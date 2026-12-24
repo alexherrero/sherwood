@@ -176,8 +176,8 @@ type linePoint struct {
 	date time.Time
 	bp   int64
 	// value is the line's value in words, or "" for a line that shows only
-	// its change.
-	value string
+	// its change; move is the change in words, or "" for bp as a percentage.
+	value, move string
 }
 
 // lineView is one line drawn: its path and its end. Its name is on the page
@@ -258,7 +258,10 @@ func drawLines(lines []lineSeries, dates []time.Time, words func(time.Time) stri
 			rl.Value = make([]string, len(dates))
 		}
 		for j, p := range l.points {
-			rl.Y[index[p.date]], rl.Move[index[p.date]] = y(p.bp), bpWords(p.bp)
+			rl.Y[index[p.date]], rl.Move[index[p.date]] = y(p.bp), p.move
+			if p.move == "" {
+				rl.Move[index[p.date]] = bpWords(p.bp)
+			}
 			if l.Total {
 				rl.Value[index[p.date]] = p.value
 			}

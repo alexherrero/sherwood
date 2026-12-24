@@ -35,7 +35,8 @@ func portfolioFixture(t *testing.T) *fixture {
 func TestPortfolioSummaryShowsTodaysChange(t *testing.T) {
 	f := portfolioFixture(t)
 	// Holdings were 10 × 14.00 + 4 × 48.00 = 332.00 and are now
-	// 10 × 15.00 + 4 × 45.00 = 330.00: down $2.00.
+	// 10 × 15.00 + 4 × 45.00 = 330.00: down $2.00. It is Monday, with no price
+	// from today yet, so the change says it is Friday's.
 	body := f.page("/portfolio")
 	wantIn(t, body,
 		`<p class="summary-total" id="total" data-live>$830.00<span class="row-meta">Total with cash</span></p>`,
@@ -43,9 +44,9 @@ func TestPortfolioSummaryShowsTodaysChange(t *testing.T) {
 		`<span class="gain-pill delta delta--up"><span aria-hidden="true">▲ </span>&#43;$5.00, up 1.5%</span>`,
 		// It stands beside the total, so its share is of 332.00 + 500.00, cash
 		// and all: 0.2%.
-		`Today <span class="delta delta--down">−$2.00, down 0.2%</span>`)
+		`Fri 13 Nov <span class="delta delta--down">−$2.00, down 0.2%</span>`)
 	// Home says the same.
-	wantIn(t, f.page("/"), `<li>Today <span class="delta delta--down">−$2.00, down 0.2%</span></li>`)
+	wantIn(t, f.page("/"), `<li>Fri 13 Nov <span class="delta delta--down">−$2.00, down 0.2%</span></li>`)
 }
 
 func TestPortfolioSaysWhyTodaysChangeIsMissing(t *testing.T) {
@@ -54,7 +55,7 @@ func TestPortfolioSaysWhyTodaysChangeIsMissing(t *testing.T) {
 	f.recordPrices("2026-11-13", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "11.00"})
 	body := f.page("/portfolio")
 	wantIn(t, body, "Today&#39;s change is not shown until every holding has a close stored for the trading day before its latest.")
-	wantNotIn(t, body, "Today <span")
+	wantNotIn(t, body, "Today <span", "Fri 13 Nov <span")
 	wantNotIn(t, f.page("/"), "home-day")
 }
 

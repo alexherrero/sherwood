@@ -46,8 +46,14 @@ func (f *fixture) bookValueRun(run, strategy, date, value, peak, skipped string)
 // price, recording cost for a sell.
 func (f *fixture) filledAs(strategy string, k signals.Kind, symbol, price, cost string) {
 	f.t.Helper()
+	f.filledOn(session, strategy, k, symbol, price, cost)
+}
+
+// filledOn is filledAs with the trading date of the order and its fill.
+func (f *fixture) filledOn(on, strategy string, k signals.Kind, symbol, price, cost string) {
+	f.t.Helper()
 	ctx := context.Background()
-	n := orders.New{Strategy: strategy, Symbol: symbol, Date: date(f.t, session), Kind: k,
+	n := orders.New{Strategy: strategy, Symbol: symbol, Date: date(f.t, on), Kind: k,
 		Quantity: money.MustParseQuantity("1"), Reason: "Made-up rule.", StrategyHash: strings.Repeat("a", 64)}
 	if k == signals.KindBuy {
 		p := money.MustParsePrice(price)
@@ -64,7 +70,7 @@ func (f *fixture) filledAs(strategy string, k signals.Kind, symbol, price, cost 
 				return err
 			}
 		}
-		nf := orders.NewFill{Date: date(f.t, session), Quantity: money.MustParseQuantity("1"), Price: money.MustParsePrice(price),
+		nf := orders.NewFill{Date: date(f.t, on), Quantity: money.MustParseQuantity("1"), Price: money.MustParsePrice(price),
 			Reason: "Made-up fill.", Actor: orders.Broker, At: now}
 		if cost != "" {
 			c := money.MustParseMoney(cost)
@@ -143,7 +149,7 @@ func TestStrategiesShowsEachStrategysFigures(t *testing.T) {
 		`<g class="chart-series--total">`, `<g class="chart-series--1">`, `<g class="chart-series--2">`,
 		`</svg>Account</span>`, `<svg class="swatch chart-series--1"`, `<svg class="swatch chart-series--2"`,
 		"<figcaption class=\"visually-hidden\">Chart of the whole account&#39;s and each strategy&#39;s value over the past three months, as a change from the start: the whole account −14.7% to Mon 2 Nov 2026; example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
-		`<a href="/?range=3m" aria-current="true">3M</a>`, `<a href="/?range=1w">1W</a>`)
+		`<a href="/?range=3m" aria-current="true">3M</a>`, `<a href="/?range=1d">1D</a>`, `<a href="/?range=3d">3D</a>`, `<a href="/?range=5d">5D</a>`)
 	inOrder(t, body, `<g class="chart-series--total">`, `<g class="chart-series--1">`)
 	// The account's own change stands above its line.
 	wantIn(t, body, `Past 3 months <span class="delta delta--down"><span aria-hidden="true">▼ </span>−14.7%</span>`)
@@ -353,7 +359,7 @@ func TestTheAccountLineFollowsTheNewestRunOfADate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	got, _, err := f.srv.strategyRows(context.Background(), tx)
+	got, _, err := f.srv.strategyRows(context.Background(), tx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

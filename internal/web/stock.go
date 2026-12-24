@@ -36,17 +36,26 @@ var errNotFound = errors.New("web: no such page")
 type stockRange struct {
 	key, name           string
 	years, months, days int
+
+	// sessions is set on a short range, drawn from prices during the day: how
+	// many trading days it covers, with a point every step, or every coinStep
+	// when only coins are drawn.
+	sessions       int
+	step, coinStep time.Duration
 }
 
-var stockRanges = []stockRange{
-	{key: "1w", name: "1W", days: -7},
+var stockRanges = slices.Concat(dayRanges, []stockRange{
 	{key: "1m", name: "1M", months: -1},
 	{key: "3m", name: "3M", months: -3},
 	{key: "1y", name: "1Y", years: -1},
-}
+})
+
+// stockDefault is the range shown when none is asked for: a month.
+const stockDefault = "1m"
 
 // rangeWords say each range in full, for the chart's text alternative.
-var rangeWords = map[string]string{"1w": "week", "1m": "month", "3m": "three months", "1y": "year"}
+var rangeWords = map[string]string{"1d": "trading day", "3d": "three trading days",
+	"5d": "five trading days", "1m": "month", "3m": "three months", "1y": "year"}
 
 // sourceNames are the price sources as the page names them.
 var sourceNames = map[string]string{"tiingo": "Tiingo", "twelvedata": "Twelve Data", "stooq": "Stooq"}
@@ -61,12 +70,16 @@ func sourceName(s string) string {
 // rangeOf is the range asked for or last picked; anything else is one month.
 func rangeOf(r *http.Request) stockRange {
 	k := askedRange(r)
+	var def stockRange
 	for _, sr := range stockRanges {
 		if sr.key == k {
 			return sr
 		}
+		if sr.key == stockDefault {
+			def = sr
+		}
 	}
-	return stockRanges[1]
+	return def
 }
 
 // stockData is what the Stock Detail view shows.
@@ -79,6 +92,9 @@ type stockData struct {
 	HasPrice  bool
 	Close     string
 	CloseDate string
+	// At is when Close stood, such as "2:45 pm ET", while it is a price during
+	// the day; "" when it is a daily close.
+	At string
 	// Checked is true when the close is a usable one: its day was complete
 	// and the two sources agreed on it.
 	Checked     bool
@@ -93,6 +109,8 @@ type stockData struct {
 	Chart *chartView
 	// ChartText says what the chart shows, for those who cannot see it.
 	ChartText string
+	// NoChart says why there is no chart.
+	NoChart string
 
 	Held     bool
 	Position positionView
@@ -184,6 +202,7 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 		return nil, errNotFound
 	}
 
+	s.viewed(sym)
 	d := stockData{Symbol: sym, Class: s.strategy.ClassOf(sym).Label(), Held: held != nil, Watched: watched}
 	rg := rangeOf(r)
 	for _, sr := range stockRanges {
@@ -197,7 +216,15 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
+	var shown *storedBar // bar, at its price during the day when there is one
 	if bar != nil {
+		shown = new(storedBar)
+		*shown = *bar
+		c, err := s.current(ctx, tx, sym, storedClose{price: bar.close, date: bar.date, source: bar.primary})
+		if err != nil {
+			return nil, err
+		}
+		shown.close = c.price
 		d.HasPrice, d.Checked = true, checked
 		d.Close = dollars(bar.close.Money())
 		d.CloseDate = day(bar.date)
@@ -206,18 +233,39 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		if !c.at.IsZero() {
+			d.Close, d.At, prev = dollars(c.price.Money()), asOf(c.at, s.clock.Now()), nil
+			if c.prev.Valid {
+				prev = &c.prev.V
+			}
+		}
 		if prev != nil {
-			c := gainOf(bar.close.Money(), prev.Money())
-			d.Change = &c
+			g := gainOf(c.price.Money(), prev.Money())
+			d.Change = &g
 		}
-		from := bar.date.AddDate(rg.years, rg.months, rg.days)
-		hist, err := prices.History(ctx, tx, bar.primary, sym, from, bar.date)
-		if err != nil {
-			return nil, err
-		}
-		closes := make([]money.Price, len(hist))
-		for i, b := range hist {
-			closes[i] = b.Close
+		var closes []money.Price
+		var times []string
+		if rg.sessions > 0 {
+			d.NoChart = noDayPrices
+			ps, err := s.stockDay(ctx, tx, sym, rg)
+			if err != nil {
+				return nil, err
+			}
+			for _, p := range ps {
+				closes, times = append(closes, p.Price), append(times, moment(p.At))
+			}
+		} else {
+			d.NoChart = "Not enough price history is stored yet to draw this range."
+			hist, err := prices.History(ctx, tx, bar.primary, sym, bar.date.AddDate(rg.years, rg.months, rg.days), bar.date)
+			if err != nil {
+				return nil, err
+			}
+			for _, b := range hist {
+				closes, times = append(closes, b.Close), append(times, day(b.Date))
+			}
+			if !c.at.IsZero() {
+				closes, times = append(closes, c.price), append(times, moment(c.at))
+			}
 		}
 		var refs []chartRef
 		if held != nil {
@@ -230,22 +278,30 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 				refs = append(refs, chartRef{Price: stop, Label: "Stop " + dollars(stop.Money()), Class: "chart-ref--stop"})
 			}
 		}
+		if rg.sessions > 0 && len(closes) > 0 {
+			// Over a few days a level far from the prices would flatten them.
+			lo, hi := slices.MinFunc(closes, money.Price.Cmp), slices.MaxFunc(closes, money.Price.Cmp)
+			refs = slices.DeleteFunc(refs, func(r chartRef) bool { return r.Price.Cmp(lo) < 0 || r.Price.Cmp(hi) > 0 })
+		}
 		if c, ok := drawChart(closes, refs); ok {
-			var when, worth, moves []string
-			for _, b := range hist {
-				when, worth, moves = append(when, day(b.Date)), append(worth, dollars(b.Close.Money())), append(moves, pctOf(b.Close.Money(), hist[0].Close.Money()))
+			first, last := closes[0].Money(), closes[len(closes)-1].Money()
+			move := pctOf
+			if rg.sessions > 0 {
+				move = moveWords
 			}
-			c.read(when, worth, moves)
+			var worth, moves []string
+			for _, p := range closes {
+				worth, moves = append(worth, dollars(p.Money())), append(moves, move(p.Money(), first))
+			}
+			c.read(times, worth, moves)
 			d.Chart = &c
-			first, last := hist[0], hist[len(hist)-1]
-			move := gainOf(last.Close.Money(), first.Close.Money())
 			d.ChartText = fmt.Sprintf("Price chart for the past %s: %s on %s, %s on %s, %s.",
-				rangeWords[rg.key], dollars(first.Close.Money()), day(first.Date), dollars(last.Close.Money()), day(last.Date), move.Text)
+				rangeWords[rg.key], dollars(first), times[0], dollars(last), times[len(times)-1], gainOf(last, first).Text)
 		}
 	}
 
 	if held != nil {
-		if d.Position, err = positionOf(ctx, tx, *held, set, bar, checked); err != nil {
+		if d.Position, err = s.positionOf(ctx, tx, *held, set, shown, checked); err != nil {
 			return nil, err
 		}
 		if s.fromApprovalDevice(r) && !coins.IsSymbol(sym) {
@@ -412,8 +468,9 @@ func (s *Server) handLinks(line *bookLine, sym string) {
 }
 
 // positionOf is the Your position card. The share of the portfolio is shown
-// only when every holding has a usable close, as Portfolio's total is.
-func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holdings.Set, bar *storedBar, checked bool) (positionView, error) {
+// only when every holding has a usable close, as Portfolio's total is. bar
+// carries the price to show, which during the day is not the close.
+func (s *Server) positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holdings.Set, bar *storedBar, checked bool) (positionView, error) {
 	p := positionView{Shares: h.Quantity.String(), AverageCost: dollars(h.AverageCost), Opened: day(h.Opened)}
 	bs, err := holdings.BooksOf(ctx, tx, &set, nil)
 	if err != nil {
@@ -438,7 +495,7 @@ func positionOf(ctx context.Context, tx *sql.Tx, h holdings.Holding, set holding
 	p.Priced = true
 	p.Value = cents(val)
 	p.Gain = gainOf(val, h.Cost())
-	closes, err := latestCloses(ctx, tx)
+	closes, err := s.shownPrices(ctx, tx)
 	if err != nil {
 		return positionView{}, err
 	}
