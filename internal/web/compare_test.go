@@ -46,8 +46,14 @@ func (f *fixture) bookValueRun(run, strategy, date, value, peak, skipped string)
 // price, recording cost for a sell.
 func (f *fixture) filledAs(strategy string, k signals.Kind, symbol, price, cost string) {
 	f.t.Helper()
+	f.filledOn(session, strategy, k, symbol, price, cost)
+}
+
+// filledOn is filledAs with the trading date of the order and its fill.
+func (f *fixture) filledOn(on, strategy string, k signals.Kind, symbol, price, cost string) {
+	f.t.Helper()
 	ctx := context.Background()
-	n := orders.New{Strategy: strategy, Symbol: symbol, Date: date(f.t, session), Kind: k,
+	n := orders.New{Strategy: strategy, Symbol: symbol, Date: date(f.t, on), Kind: k,
 		Quantity: money.MustParseQuantity("1"), Reason: "Made-up rule.", StrategyHash: strings.Repeat("a", 64)}
 	if k == signals.KindBuy {
 		p := money.MustParsePrice(price)
@@ -64,7 +70,7 @@ func (f *fixture) filledAs(strategy string, k signals.Kind, symbol, price, cost 
 				return err
 			}
 		}
-		nf := orders.NewFill{Date: date(f.t, session), Quantity: money.MustParseQuantity("1"), Price: money.MustParsePrice(price),
+		nf := orders.NewFill{Date: date(f.t, on), Quantity: money.MustParseQuantity("1"), Price: money.MustParsePrice(price),
 			Reason: "Made-up fill.", Actor: orders.Broker, At: now}
 		if cost != "" {
 			c := money.MustParseMoney(cost)
@@ -353,7 +359,7 @@ func TestTheAccountLineFollowsTheNewestRunOfADate(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	got, _, err := f.srv.strategyRows(context.Background(), tx)
+	got, _, err := f.srv.strategyRows(context.Background(), tx, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

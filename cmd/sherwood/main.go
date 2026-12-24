@@ -311,11 +311,7 @@ func run(ctx context.Context, e env) (err error) {
 	// them, and nothing they do can stop sherwood.
 	var dayPrices web.DayPrices
 	if check != nil {
-		sampler, err := newDayPrices(ctx, e, check, strategy, db, sched, logger)
-		if err != nil {
-			return fmt.Errorf("refusing to start: %w", err)
-		}
-		if sampler != nil {
+		if sampler := newDayPrices(ctx, e, check, strategy, db, sched, logger); sampler != nil {
 			dayPrices = sampler
 			helpers.Add(1)
 			go func() {

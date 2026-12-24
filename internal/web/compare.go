@@ -185,8 +185,8 @@ func pillOf(value, base money.Money) *pill {
 
 // compareIn reads the comparison inside tx over the range rg, its range
 // links pointing at base.
-func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base string) (compareData, error) {
-	rows, end, err := s.strategyRows(ctx, tx)
+func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base string, shown map[string]storedClose) (compareData, error) {
+	rows, end, err := s.strategyRows(ctx, tx, shown)
 	if err != nil {
 		return compareData{}, err
 	}
@@ -312,7 +312,7 @@ func totalSeries(rows []strategyRow) []point {
 // then any other book with a recorded value, then the unassigned book,
 // which is always last. end is the newest date with a recorded value, or
 // zero when none is recorded.
-func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, time.Time, error) {
+func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]storedClose) ([]strategyRow, time.Time, error) {
 	values, err := books.ReadValues(ctx, tx)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -412,9 +412,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 		row.WorstDrop = dropWords(worst)
 		rows[i] = row
 	}
-	if err := s.revalue(ctx, tx, rows, held); err != nil {
-		return nil, time.Time{}, err
-	}
+	s.revalue(rows, held, shown)
 	return rows, end, nil
 }
 

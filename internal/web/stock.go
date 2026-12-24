@@ -234,7 +234,7 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 			return nil, err
 		}
 		if !c.at.IsZero() {
-			d.Close, d.At, prev = dollars(c.price.Money()), clockTime(c.at), nil
+			d.Close, d.At, prev = dollars(c.price.Money()), asOf(c.at, s.clock.Now()), nil
 			if c.prev.Valid {
 				prev = &c.prev.V
 			}

@@ -168,7 +168,7 @@ func loadHome(s *Server, r *http.Request) (any, error) {
 	if d.Portfolio, err = s.portfolioIn(ctx, tx); err != nil {
 		return nil, err
 	}
-	if d.Compare, err = s.compareIn(ctx, tx, compareRangeOf(r), "/"); err != nil {
+	if d.Compare, err = s.compareIn(ctx, tx, compareRangeOf(r), "/", d.Portfolio.shown); err != nil {
 		return nil, err
 	}
 	if d.LastClose, err = lastAfterClose(ctx, tx); err != nil {

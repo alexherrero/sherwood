@@ -68,7 +68,11 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	rows, end, err := s.strategyRows(ctx, tx)
+	shown, err := s.shownPrices(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, end, err := s.strategyRows(ctx, tx, shown)
 	if err != nil {
 		return nil, err
 	}
@@ -132,12 +136,8 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	var pd portfolioData
-	shown, err := s.shownPrices(ctx, tx)
-	if err != nil {
-		return nil, err
-	}
 	s.viewed(symbolsOf(b.Holdings(name))...)
-	if err := pd.summarize(ctx, tx, b.Holdings(name), nil, shown); err != nil {
+	if err := pd.summarize(ctx, tx, name, b.Holdings(name), nil, shown, s.clock.Now()); err != nil {
 		return nil, err
 	}
 	s.tagClasses(pd.Holdings)

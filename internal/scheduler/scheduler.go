@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -153,6 +154,9 @@ type Scheduler struct {
 	alerts  notify.Notifier
 	catchUp int
 
+	// working is true while RunDue looks for and runs what is due.
+	working atomic.Bool
+
 	mu      sync.Mutex
 	jobs    []Job
 	started bool
@@ -285,6 +289,8 @@ func (s *Scheduler) Run(ctx context.Context) error {
 // catch-up window whose time has come and that has not yet succeeded or been
 // skipped. It returns the same errors as Run.
 func (s *Scheduler) RunDue(ctx context.Context) error {
+	s.working.Store(true)
+	defer s.working.Store(false)
 	jobs := s.start()
 	if len(jobs) == 0 {
 		return nil
@@ -541,6 +547,11 @@ func (s *Scheduler) NextRun(now time.Time) (name string, at time.Time, err error
 	j, at, err := s.nextJob(jobs, now)
 	return j.Name, at, err
 }
+
+// Working reports whether a job may be running now. It is true from before a
+// job reads its inputs, which may ask the price sources, until every job due
+// has ended.
+func (s *Scheduler) Working() bool { return s.working.Load() }
 
 // nextJob returns the job that falls due first after now, and when.
 func (s *Scheduler) nextJob(jobs []Job, now time.Time) (Job, time.Time, error) {

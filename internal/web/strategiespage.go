@@ -52,7 +52,11 @@ func loadStrategiesPage(s *Server, r *http.Request) (any, error) {
 	if res, ok := strategyResults[r.URL.Query().Get(strategyField)]; ok {
 		d.Result = &res
 	}
-	rows, end, err := s.strategyRows(ctx, tx)
+	shown, err := s.shownPrices(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, end, err := s.strategyRows(ctx, tx, shown)
 	if err != nil {
 		return nil, err
 	}

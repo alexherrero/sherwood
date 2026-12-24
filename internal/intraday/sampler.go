@@ -31,7 +31,11 @@ const (
 	quietBefore = 2 * time.Minute
 	// settle is how long after the close the day's last bar is asked for.
 	settle = 2 * time.Minute
-	// backOff is how long the sampler waits after the source refuses it.
+	// quietAfter is how long after a job falls due the sampler still counts it
+	// as about to run: the scheduler may not have woken yet.
+	quietAfter = 30 * time.Second
+	// backOff is how long a stock waits after a request for it fails, and
+	// everything after two requests in a row fail.
 	backOff = 15 * time.Minute
 	// sessions is how many trading sessions a first fetch reaches back.
 	sessions = 6
@@ -56,6 +60,11 @@ type Config struct {
 	Budget int
 	// NextJob says when the next scheduled job falls due.
 	NextJob func(now time.Time) (time.Time, error)
+	// Working says whether a scheduled job may be running now.
+	Working func() bool
+	// CatchUp is how many requests fewer the UTC day sherwood starts in may
+	// take, for runs missed while it was off.
+	CatchUp int
 }
 
 // Sampler fetches the prices the app shows.
@@ -68,14 +77,18 @@ type Sampler struct {
 	viewed map[string]time.Time
 
 	// Only Run's goroutine uses these.
-	tried  map[string]time.Time
-	paused time.Time // no request before this
-	spent  string    // the UTC day whose allowance was logged as used up
+	tried   map[string]time.Time // the last request for each
+	got     map[string]time.Time // the last one answered
+	failed  map[string]time.Time // the last one, when it failed
+	paused  time.Time            // no request before this
+	spent   string               // the UTC day whose allowance was logged as used up
+	started string               // the UTC day the sampler was made in
 }
 
 // New returns a Sampler for Run.
 func New(c Config) *Sampler {
-	return &Sampler{Config: c, wake: make(chan struct{}, 1), viewed: map[string]time.Time{}, tried: map[string]time.Time{}}
+	return &Sampler{Config: c, wake: make(chan struct{}, 1), viewed: map[string]time.Time{}, tried: map[string]time.Time{},
+		got: map[string]time.Time{}, failed: map[string]time.Time{}, started: store.FormatDate(c.Clock.Now().UTC())}
 }
 
 // Viewed says that a page showing these symbols was just opened or refreshed.
@@ -102,6 +115,8 @@ func (s *Sampler) Run(ctx context.Context) {
 			s.Log.Error("prices during the day are off until the next start", "reason", fmt.Sprint(r))
 		}
 	}()
+	// The scheduler, starting beside this, goes first with what it missed.
+	s.paused = s.Clock.Now().Add(tick)
 	for {
 		if err := s.pass(ctx); err != nil && ctx.Err() == nil {
 			s.Log.Warn("prices during the day not fetched", "reason", err.Error())
@@ -117,9 +132,11 @@ func (s *Sampler) Run(ctx context.Context) {
 }
 
 // pass fetches everything due now, one symbol at a time, stopping when a job
-// is about to run or the allowance is used up.
+// is about to run or the allowance is used up. One symbol failing leaves the
+// others going; two in a row mean the source is failing, and end the pass.
 func (s *Sampler) pass(ctx context.Context) error {
 	done := map[string]bool{}
+	failing := false
 	for {
 		now := s.Clock.Now()
 		if now.Before(s.paused) {
@@ -129,7 +146,7 @@ func (s *Sampler) pass(ctx context.Context) error {
 		if err != nil || sym == "" {
 			return err
 		}
-		if quiet, err := s.quiet(ctx, now); err != nil || quiet {
+		if quiet, err := s.quiet(now); err != nil || quiet {
 			return err
 		}
 		if ok, err := s.spend(ctx, now); err != nil || !ok {
@@ -141,19 +158,35 @@ func (s *Sampler) pass(ctx context.Context) error {
 		switch {
 		case errors.Is(err, prices.ErrNoData):
 			// The source has nothing for this one yet. The others go on.
+			s.answered(sym, now)
+			failing = false
 			continue
 		case err != nil:
-			return err
+			s.failed[sym] = now
+			if failing || ctx.Err() != nil {
+				return err
+			}
+			failing = true
+			s.Log.Warn("prices during the day not fetched for one symbol", "symbol", sym, "reason", err.Error())
+			continue
 		}
+		s.answered(sym, now)
+		failing = false
 		if err := save(ctx, s.Store, sym, s.Source.Name(), got, s.Clock.Now()); err != nil {
 			return err
 		}
 	}
 }
 
+func (s *Sampler) answered(sym string, now time.Time) {
+	s.got[sym] = now
+	delete(s.failed, sym)
+}
+
 // next is the symbol to fetch first, and the time to fetch from; "" when
 // nothing is due. What you are looking at comes before what is only held, and
-// the one waiting longest comes first.
+// the one waiting longest comes first. One that failed comes last, so it
+// never keeps the others waiting.
 func (s *Sampler) next(ctx context.Context, now time.Time, done map[string]bool) (string, time.Time, error) {
 	held, err := s.held(ctx)
 	if err != nil {
@@ -171,6 +204,13 @@ func (s *Sampler) next(ctx context.Context, now time.Time, done map[string]bool)
 		}
 	}
 	slices.SortStableFunc(all, func(a, b string) int {
+		_, x := s.failed[a]
+		if _, y := s.failed[b]; x != y {
+			if y {
+				return -1
+			}
+			return 1
+		}
 		if x, y := slices.Contains(seen, a), slices.Contains(seen, b); x != y {
 			if x {
 				return -1
@@ -180,7 +220,7 @@ func (s *Sampler) next(ctx context.Context, now time.Time, done map[string]bool)
 		return s.tried[a].Compare(s.tried[b])
 	})
 	for _, sym := range all {
-		if done[sym] {
+		if at, ok := s.failed[sym]; done[sym] || ok && now.Sub(at) < backOff {
 			continue
 		}
 		wait := idleEvery
@@ -217,11 +257,10 @@ func (s *Sampler) due(ctx context.Context, sym string, now time.Time, wait time.
 	if have && !last.At.Before(end) {
 		return from, false, nil
 	}
-	tried := s.tried[sym]
 	if end.Before(now) { // the market is closed
-		return from, tried.Before(end.Add(settle)) && !now.Before(end.Add(settle)), nil
+		return from, s.got[sym].Before(end.Add(settle)) && !now.Before(end.Add(settle)), nil
 	}
-	return from, now.Sub(tried) >= wait, nil
+	return from, now.Sub(s.tried[sym]) >= wait, nil
 }
 
 // span is how far back sym's prices are wanted, and the time they should
@@ -304,7 +343,7 @@ func (s *Sampler) viewedInterval(ctx context.Context, now time.Time, seen []stri
 	if err != nil {
 		return 0, err
 	}
-	passes := (s.Budget - used) / len(seen)
+	passes := (s.budget(now) - used) / len(seen)
 	if passes <= 0 {
 		return idleEvery, nil
 	}
@@ -342,23 +381,23 @@ func (s *Sampler) held(ctx context.Context) ([]string, error) {
 }
 
 // quiet reports whether a job is running or about to: it may need the source.
-func (s *Sampler) quiet(ctx context.Context, now time.Time) (bool, error) {
-	at, err := s.NextJob(now)
+func (s *Sampler) quiet(now time.Time) (bool, error) {
+	if s.Working() {
+		return true, nil
+	}
+	at, err := s.NextJob(now.Add(-quietAfter))
 	if err != nil {
 		return true, err
 	}
-	if !at.IsZero() && at.Sub(now) <= quietBefore {
-		return true, nil
+	return !at.IsZero() && at.Sub(now) <= quietBefore, nil
+}
+
+// budget is the most requests now's UTC day may take.
+func (s *Sampler) budget(now time.Time) int {
+	if store.FormatDate(now.UTC()) == s.started {
+		return s.Budget - s.CatchUp
 	}
-	// A run cut off by a restart stays marked running, so an old one does not
-	// count.
-	var running bool
-	if err := s.Store.Reader().QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM job_runs WHERE outcome = 'running' AND started_at > ?)`,
-		store.FormatTime(now.Add(-2*time.Hour))).Scan(&running); err != nil {
-		return true, fmt.Errorf("intraday: reading the running jobs: %w", err)
-	}
-	return running, nil
+	return s.Budget
 }
 
 func (s *Sampler) used(ctx context.Context, now time.Time) (int, error) {
@@ -378,11 +417,12 @@ func (s *Sampler) spend(ctx context.Context, now time.Time) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	if used >= s.Budget {
+	budget := s.budget(now)
+	if used >= budget {
 		if s.spent != day {
 			s.spent = day
 			s.Log.Info("prices during the day pause until the source's allowance starts again",
-				"reason", fmt.Sprintf("the charts' %d requests for the day are used; the rest is kept for the scheduled jobs", s.Budget))
+				"reason", fmt.Sprintf("the charts' %d requests for the day are used; the rest is kept for the scheduled jobs", budget))
 		}
 		return false, nil
 	}

@@ -143,7 +143,7 @@
 {{- else -}}
 <p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">Account value{{with .At}} at {{.}}{{end}}, with cash</span>{{else}}{{.Value}}<span class="row-meta">Value at {{with .At}}{{.}}{{else}}the latest close{{end}}</span>{{end}}</p>
 <ul class="summary-moves">
-{{with .AccountDay}}<li>Today <span class="delta {{.Class}}">{{.Text}}</span></li>{{else}}{{with .DayChange}}<li>Today <span class="delta {{.Class}}">{{.Text}}</span></li>{{else}}{{with .DayWhy}}<li>{{.}}</li>{{end}}{{end}}{{end}}
+{{with .DayLine}}<li>{{.Day}} <span class="delta {{.Change.Class}}">{{.Change.Text}}</span></li>{{else}}{{with .DayWhy}}<li>{{.}}</li>{{end}}{{end}}
 </ul>
 <dl class="summary-well">
 <div><dt>Holdings</dt><dd>{{.Value}}<span class="summary-cost"><span class="delta {{.Gain.Class}}">{{.Gain.Text}}</span> vs cost</span></dd></div>

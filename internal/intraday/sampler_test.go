@@ -15,6 +15,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/scheduler"
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
@@ -54,6 +55,8 @@ type fixture struct {
 	clk *clock.Fake
 	src *fakeSource
 	job time.Time
+	// working stands for a job running now.
+	working bool
 }
 
 func et(t *testing.T, s string) time.Time {
@@ -75,7 +78,8 @@ func newFixture(t *testing.T, now string, budget int, held ...string) *fixture {
 	t.Cleanup(func() { _ = st.Close() })
 	f.src = &fakeSource{clk: f.clk, from: map[string]time.Time{}, fail: map[string]error{}}
 	f.Sampler = New(Config{Store: st, Clock: f.clk, Calendar: clock.NYSE(), Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
-		Source: f.src, Budget: budget, NextJob: func(time.Time) (time.Time, error) { return f.job, nil }})
+		Source: f.src, Budget: budget, NextJob: func(time.Time) (time.Time, error) { return f.job, nil },
+		Working: func() bool { return f.working }})
 	var hs []holdings.Holding
 	for _, sym := range held {
 		hs = append(hs, holdings.Holding{Symbol: sym, Quantity: money.MustParseQuantity("1"), AverageCost: money.MustParseMoney("10.00"),
@@ -197,27 +201,109 @@ func TestItStandsStillAroundAJob(t *testing.T) {
 		t.Errorf("a minute before a job it asked for %q", got)
 	}
 	f.job = et(t, "2026-11-16 16:30")
-	f.exec(`INSERT INTO job_runs (job_name, trading_date, input_hash, started_at) VALUES ('made-up', '2026-11-16', 'x', ?)`,
-		store.FormatTime(et(t, "2026-11-16 10:01")))
+	f.working = true
 	if got := f.at("2026-11-16 10:02"); got != "" {
 		t.Errorf("while a job runs it asked for %q", got)
 	}
-	f.exec(`UPDATE job_runs SET outcome = 'succeeded', finished_at = ?`, store.FormatTime(et(t, "2026-11-16 10:03")))
+	f.working = false
 	if got := f.at("2026-11-16 10:04"); got != "AAAA" {
 		t.Errorf("after the job it asked for %q", got)
 	}
 }
 
-func TestARefusalStopsThePassAndAnUnknownStockDoesNot(t *testing.T) {
+// A run asks both price sources for its prices while the scheduler reads its
+// inputs, before the run is written down.
+func TestItStandsStillWhileARunChecksItsPrices(t *testing.T) {
+	f := newFixture(t, "2026-11-16 11:00", 500, "AAAA", "BBBB")
+	sched, err := scheduler.New(scheduler.Config{Store: f.Store, Clock: f.clk, Calendar: clock.NYSE(),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)), CatchUpDays: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.NextJob = func(now time.Time) (time.Time, error) { _, at, err := sched.NextRun(now); return at, err }
+	f.Working = sched.Working
+	ran := false
+	pass := func(ctx context.Context) error { ran = true; return f.pass(ctx) }
+	if err := sched.Register(scheduler.Job{Name: "strategy-run:x@11:00", Hour: 11,
+		Inputs: func(ctx context.Context, _ scheduler.Run) ([]byte, error) {
+			f.clk.Advance(3 * time.Minute)
+			return nil, pass(ctx)
+		},
+		Run: func(ctx context.Context, _ scheduler.Run) error { return pass(ctx) }}); err != nil {
+		t.Fatal(err)
+	}
+	// The scheduler has not woken yet.
+	if err := pass(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ran = false
+	if err := sched.RunDue(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !ran || len(f.src.asked) != 0 {
+		t.Errorf("ran %v; around the 11:00 run the charts asked for %q", ran, f.src.asked)
+	}
+	if got := f.at("2026-11-16 11:04"); got != "AAAA BBBB" {
+		t.Errorf("after the run it asked for %q", got)
+	}
+}
+
+// A request that fails after the close is made again: nothing else would
+// bring the day's last bar.
+func TestTheLastBarIsAskedForAgainAfterAFailure(t *testing.T) {
+	f := newFixture(t, "2026-11-16 15:30", 500, "AAAA")
+	f.at("2026-11-16 15:30")
+	f.src.fail["AAAA"] = errors.New("timed out")
+	if got := f.at("2026-11-16 16:02"); got != "AAAA" {
+		t.Fatalf("after the close it asked for %q", got)
+	}
+	delete(f.src.fail, "AAAA")
+	for _, c := range []struct{ when, want string }{
+		{"2026-11-16 16:10", ""}, {"2026-11-16 16:20", "AAAA"}, {"2026-11-16 17:30", ""},
+	} {
+		if got := f.at(c.when); got != c.want {
+			t.Errorf("at %s it asked for %q, want %q", c.when, got, c.want)
+		}
+	}
+}
+
+func TestOneFailingStockDoesNotHoldUpTheOthers(t *testing.T) {
 	f := newFixture(t, "2026-11-16 10:00", 500, "AAAA", "BBBB")
+	f.src.fail["WWWW"] = errors.New("HTTP status 500")
+	for _, c := range []struct{ when, want string }{
+		{"2026-11-16 10:00", "WWWW AAAA BBBB"}, {"2026-11-16 10:05", ""}, {"2026-11-16 10:15", "WWWW"},
+		{"2026-11-16 11:00", "AAAA BBBB WWWW"},
+	} {
+		f.clk.Set(et(t, c.when))
+		f.Viewed("WWWW")
+		if got := f.at(c.when); got != c.want {
+			t.Errorf("at %s it asked for %q, want %q", c.when, got, c.want)
+		}
+	}
+}
+
+// Runs missed while sherwood was off take from the first day's allowance.
+func TestTheFirstDayKeepsRoomForMissedRuns(t *testing.T) {
+	f := newFixture(t, "2026-11-16 10:00", 2, "AAAA", "BBBB")
+	f.CatchUp = 1
+	if got := f.at("2026-11-16 10:00"); got != "AAAA" {
+		t.Errorf("on the first day it asked for %q", got)
+	}
+	if got := f.at("2026-11-17 10:00"); got != "BBBB AAAA" {
+		t.Errorf("the next day it asked for %q", got)
+	}
+}
+
+func TestARefusalStopsThePassAndAnUnknownStockDoesNot(t *testing.T) {
+	f := newFixture(t, "2026-11-16 10:00", 500, "AAAA", "BBBB", "CCCC")
 	f.src.fail["AAAA"] = fmt.Errorf("%w: none", prices.ErrNoData)
-	if got := f.at("2026-11-16 10:00"); got != "AAAA BBBB" {
+	if got := f.at("2026-11-16 10:00"); got != "AAAA BBBB CCCC" {
 		t.Errorf("it asked for %q", got)
 	}
-	f.src.fail["AAAA"] = prices.ErrBadResponse
+	f.src.fail["AAAA"], f.src.fail["BBBB"] = prices.ErrBadResponse, prices.ErrBadResponse
 	f.clk.Set(et(t, "2026-11-16 11:30"))
 	f.src.asked = nil
-	if err := f.pass(context.Background()); !errors.Is(err, prices.ErrBadResponse) || len(f.src.asked) != 1 {
+	if err := f.pass(context.Background()); !errors.Is(err, prices.ErrBadResponse) || len(f.src.asked) != 2 {
 		t.Errorf("a refusal gave %v after asking for %v", err, f.src.asked)
 	}
 }
@@ -248,10 +334,17 @@ func TestRunNeverTakesSherwoodDown(t *testing.T) {
 	f.Source = panicky{}
 	done := make(chan struct{})
 	go func() { f.Run(context.Background()); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatal("a panic did not end the run")
+	// It asks for nothing until one tick after the start.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(time.Millisecond) {
+		select {
+		case <-done:
+			return
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a panic did not end the run")
+		}
+		f.clk.Advance(tick)
 	}
 }
 

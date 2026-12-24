@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
@@ -103,6 +104,73 @@ func TestTheDaysValueFollowsWhatWasHeldThen(t *testing.T) {
 	f.recordHoldings("2026-11-16T14:37:00Z", "78.50", holding(t, "AAAA", "11", "18.32"))
 	c := readOf(t, f.page("/?range=1d"))
 	if got := strings.Join(c.Lines[0].Value, "|"); got != "$310.00|$315.00|$320.50" {
+		t.Errorf("the account is worth %q", got)
+	}
+}
+
+// Today's change is what the account gained: a share bought today counts from
+// its price then, one sold today up to its price then, and yesterday's trades
+// not at all.
+func TestTodaysChangeLeavesOutMovesFromBeforeABuy(t *testing.T) {
+	for _, c := range []struct {
+		name, cash, shares, want string
+		trade                    func(f *fixture)
+	}{
+		{"nothing traded", "100.00", "10", "&#43;$10.00, up 3.2%", func(*fixture) {}},
+		// 10 held gain $1.00 each, and the one bought at 21.75 gains $0.25.
+		{"one bought", "78.25", "11", "&#43;$10.25, up 3.3%", func(f *fixture) { f.filledOn("2026-11-16", "unassigned", signals.KindBuy, "AAAA", "21.75", "") }},
+		// 9 held gain $1.00 each, and the one sold at 21.50 gained $0.50.
+		{"one sold", "121.50", "9", "&#43;$9.50, up 3.1%", func(f *fixture) { f.filledOn("2026-11-16", "unassigned", signals.KindTrim, "AAAA", "21.50", "") }},
+		{"one bought on Friday", "80.00", "10", "&#43;$10.00, up 3.4%", func(f *fixture) { f.filledOn("2026-11-13", "unassigned", signals.KindBuy, "AAAA", "20.00", "") }},
+		// BBBB, all sold at 32.00, closed at 30.00 on Friday.
+		{"another sold out", "132.00", "10", "&#43;$12.00, up 3.5%", func(f *fixture) {
+			f.recordPrices("2026-11-10", priceCheck{symbol: "BBBB", held: true, outcome: "agreed", close: "30.00"})
+			f.filledOn("2026-11-16", "unassigned", signals.KindTrim, "BBBB", "32.00", "")
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f, _ := dayFixture(t)
+			c.trade(f)
+			f.recordHoldings("2026-11-16T14:37:00Z", c.cash, holding(t, "AAAA", c.shares, "18.00"))
+			for _, path := range []string{"/", "/portfolio", "/portfolio?book=unassigned"} {
+				wantIn(t, f.page(path), `Today <span class="delta delta--up">`+c.want+"</span>")
+			}
+		})
+	}
+}
+
+// A stock with no price from today yet has not moved today, whatever it did
+// on Friday.
+func TestTodaysChangeIsOfOneDay(t *testing.T) {
+	f := newFixture(t)
+	f.recordPrices("2026-11-12", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "20.00"},
+		priceCheck{symbol: "BBBB", held: true, outcome: "agreed", close: "50.00"})
+	f.recordPrices("2026-11-13", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "21.00"},
+		priceCheck{symbol: "BBBB", held: true, outcome: "agreed", close: "55.00"})
+	f.recordHoldings("2026-11-02T15:00:00Z", "100.00", holding(t, "AAAA", "10", "18.00"), holding(t, "BBBB", "10", "50.00"))
+	wantIn(t, f.page("/"), `Fri 13 Nov <span class="delta delta--up">&#43;$60.00, up 7.5%</span>`)
+	f.dayPrice("AAAA", "2026-11-16T14:30:00Z", "20.90")
+	wantIn(t, f.page("/"), `Today <span class="delta delta--down">−$1.00, down 0.1%</span>`)
+}
+
+// Friday's price check failed and nothing has come in on Monday: the figures
+// are Friday afternoon's, and say so.
+func TestAPriceFromAnotherDaySaysWhichDay(t *testing.T) {
+	f := newFixture(t)
+	f.recordPrices("2026-11-12", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "20.00"})
+	f.recordHoldings("2026-11-02T15:00:00Z", "100.00", holding(t, "AAAA", "10", "18.00"))
+	f.dayPrice("AAAA", "2026-11-13T20:55:00Z", "22.00")
+	wantIn(t, f.page("/"), "Account value at 4:00 pm ET on Fri 13 Nov, with cash", `Fri 13 Nov <span class="delta delta--up">&#43;$20.00`)
+	wantIn(t, f.page("/portfolio"), "With cash, 4:00 pm ET on Fri 13 Nov", `Fri 13 Nov <span`)
+	wantIn(t, f.page("/stock/AAAA"), "At 4:00 pm ET on Fri 13 Nov, not cross-checked")
+}
+
+// A fill written down after Friday's close, for shares held since its open,
+// is in the value Monday's line starts from.
+func TestADaysLineStartsFromWhatWasHeldOvernight(t *testing.T) {
+	f, _ := dayFixture(t)
+	f.recordHoldings("2026-11-13T21:30:00Z", "80.00", holding(t, "AAAA", "11", "18.18"))
+	if got := strings.Join(readOf(t, f.page("/?range=1d")).Lines[0].Value, "|"); got != "$311.00|$316.50|$322.00" {
 		t.Errorf("the account is worth %q", got)
 	}
 }

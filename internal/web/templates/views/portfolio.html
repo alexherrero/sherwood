@@ -7,7 +7,7 @@
 <p class="summary-total summary-total--none">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
 {{- else -}}
 <p class="summary-total" id="total" data-live>{{if .Total}}{{.Total}}<span class="row-meta">{{with .At}}With cash, {{.}}{{else}}{{if $.Data.Book}}This book, with its cash{{else}}Total with cash{{end}}{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at {{with .At}}{{.}}{{else}}the latest close{{end}}</span>{{end}}</p>
-{{with .AccountDay}}{{template "day" .}}{{else}}{{with .DayChange}}{{template "day" .}}{{else}}{{with .DayWhy}}<p class="summary-day summary-day--why">{{.}}</p>{{end}}{{end}}{{end}}
+{{with .DayLine}}{{template "day" .}}{{else}}{{with .DayWhy}}<p class="summary-day summary-day--why">{{.}}</p>{{end}}{{end}}
 {{- end}}
 {{- else if .HasCash -}}
 <p class="summary-total summary-total--none">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
@@ -218,4 +218,4 @@
 {{- end}}
 {{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}
 {{define "spark"}}<svg class="spark {{.Trend}}" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false"><path class="spark-line" d="{{.Line}}"/></svg>{{end}}
-{{define "day"}}<p class="summary-day" id="day" data-live>Today <span class="delta {{.Class}}">{{.Text}}</span></p>{{end}}
+{{define "day"}}<p class="summary-day" id="day" data-live>{{.Day}} <span class="delta {{.Change.Class}}">{{.Change.Text}}</span></p>{{end}}

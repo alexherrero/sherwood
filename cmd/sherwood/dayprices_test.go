@@ -33,12 +33,14 @@ func TestTheChartsGetWhatTheJobsLeave(t *testing.T) {
 	}
 	build := func(strategy *config.Strategy, src prices.Source) int {
 		t.Helper()
-		got, err := newDayPrices(ctx, env{clock: clk}, src, strategy, s, sched, log)
-		if err != nil {
-			t.Fatal(err)
-		}
+		got := newDayPrices(ctx, env{clock: clk}, src, strategy, s, sched, log)
 		if got == nil {
 			return 0
+		}
+		// No day has complete prices here, so each of the last five may be run
+		// again once at the start.
+		if want := 5 * (len(strategy.Watchlist) + 1 + 10); got.CatchUp != want {
+			t.Errorf("%d requests are kept for missed runs, want %d", got.CatchUp, want)
 		}
 		return got.Budget
 	}

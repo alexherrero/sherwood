@@ -37,6 +37,15 @@ const noDayPrices = "No prices from during the day are stored yet. They are fetc
 // clockTime writes an instant's time of day, such as "2:45 pm ET".
 func clockTime(t time.Time) string { return t.In(clock.Eastern).Format("3:04 pm") + " ET" }
 
+// asOf writes the time figures stand for as of now: the time of day alone only
+// when it is today's, else "4:00 pm ET on Fri 13 Nov".
+func asOf(t, now time.Time) string {
+	if clock.DateOf(t).Equal(clock.DateOf(now)) {
+		return clockTime(t)
+	}
+	return clockTime(t) + " on " + t.In(clock.Eastern).Format("Mon 2 Jan")
+}
+
 // moment writes a point of a short range, such as "Tue 17 Nov, 2:45 pm ET".
 func moment(t time.Time) string { return t.In(clock.Eastern).Format("Mon 2 Jan, 3:04 pm") + " ET" }
 
@@ -70,7 +79,7 @@ func (s *Server) current(ctx context.Context, tx *sql.Tx, sym string, c storedCl
 		return c, nil
 	}
 	checked := c.price
-	c.price, c.at = p.Price, p.At
+	c.price, c.at, c.day = p.Price, p.At, date
 	// The day's change is measured from the close before that day. When that
 	// day's close was never checked, the last price of it stands in.
 	if c.date.Equal(before) {
@@ -137,6 +146,104 @@ func oldestOf(hs []holdings.Holding, shown map[string]storedClose) time.Time {
 	return out
 }
 
+// newestDay is the day a change of hs is of: the newest date any of them has a
+// price from. A coin's date may be tomorrow's already; the change is then of
+// today.
+func newestDay(hs []holdings.Holding, shown map[string]storedClose, now time.Time) time.Time {
+	var out time.Time
+	for _, h := range hs {
+		if d := shown[h.Symbol].day; d.After(out) {
+			out = d
+		}
+	}
+	if today := clock.DateOf(now); out.After(today) {
+		return today
+	}
+	return out
+}
+
+// tradedSince is what the trades since the previous close add to what a book
+// was worth at that close: what its buys cost less what its sells brought in,
+// with the shares taken at that close out of today's count. With it a stock
+// bought today counts from the price it was bought at, and one sold today up
+// to the price it was sold at. book "" is every book.
+func tradedSince(ctx context.Context, tx *sql.Tx, book string, hs []holdings.Holding, shown map[string]storedClose, newest time.Time) (money.Money, error) {
+	var out money.Money
+	if newest.IsZero() {
+		return out, nil
+	}
+	rows, err := tx.QueryContext(ctx,
+		`SELECT o.symbol, o.side, f.trading_date, f.filled_at, f.quantity, f.value, coalesce(f.fee, '0.00')
+		 FROM fills AS f JOIN orders AS o ON o.id = f.order_id
+		 WHERE (? = '' OR o.strategy = ?) AND f.trading_date >= ?`,
+		book, book, store.FormatDate(newest.AddDate(0, 0, -14)))
+	if err != nil {
+		return out, fmt.Errorf("web: reading the day's trades: %w", err)
+	}
+	type trade struct {
+		symbol, side, date, at string
+		quantity               money.Quantity
+		value, fee             money.Money
+	}
+	var all []trade
+	for rows.Next() {
+		var t trade
+		if err := rows.Scan(&t.symbol, &t.side, &t.date, &t.at, &t.quantity, &t.value, &t.fee); err != nil {
+			_ = rows.Close()
+			return out, fmt.Errorf("web: reading the day's trades: %w", err)
+		}
+		all = append(all, t)
+	}
+	if err := rows.Close(); err != nil {
+		return out, fmt.Errorf("web: reading the day's trades: %w", err)
+	}
+	for _, t := range all {
+		c, held := shown[t.symbol]
+		held = held && slices.ContainsFunc(hs, func(h holdings.Holding) bool { return h.Symbol == t.symbol })
+		// The first day whose trades count: the price's own, or the one after
+		// when the price is still the close the change is measured from.
+		from := newest
+		if held {
+			if from = c.day; c.day.Before(newest) {
+				from = c.day.AddDate(0, 0, 1)
+			}
+		}
+		if coins.IsSymbol(t.symbol) {
+			start := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, time.UTC)
+			if t.at < store.FormatTime(start) {
+				continue
+			}
+		} else if t.date < store.FormatDate(from) {
+			continue
+		}
+		var prev money.Price
+		switch {
+		case held && c.day.Before(newest):
+			prev = c.price
+		case held && !c.at.IsZero():
+			if !c.prev.Valid {
+				continue
+			}
+			prev = c.prev.V
+		default:
+			err := tx.QueryRowContext(ctx, `SELECT close FROM usable_bars WHERE symbol = ? AND trading_date < ? ORDER BY trading_date DESC LIMIT 1`,
+				t.symbol, store.FormatDate(from)).Scan(&prev)
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return out, fmt.Errorf("web: reading closing prices: %w", err)
+			}
+		}
+		if at := prev.Mul(t.quantity); t.side == "buy" {
+			out = out.Add(t.value).Add(t.fee).Sub(at)
+		} else {
+			out = out.Add(at).Sub(t.value).Add(t.fee)
+		}
+	}
+	return out, nil
+}
+
 // valueOf is the holdings at the shown prices plus cash; false when one has
 // no price.
 func valueOf(hs []holdings.Holding, cash money.Money, price func(sym string) (money.Price, bool)) (money.Money, bool) {
@@ -152,13 +259,9 @@ func valueOf(hs []holdings.Holding, cash money.Money, price func(sym string) (mo
 
 // revalue puts each valued row's worth now on it, and at the end of its line,
 // while a holding has a price during the day.
-func (s *Server) revalue(ctx context.Context, tx *sql.Tx, rows []strategyRow, b holdings.Books) error {
-	shown, err := s.shownPrices(ctx, tx)
-	if err != nil {
-		return err
-	}
+func (s *Server) revalue(rows []strategyRow, b holdings.Books, shown map[string]storedClose) {
 	if !b.HasSet || oldestOf(b.Set.Holdings, shown).IsZero() {
-		return nil
+		return
 	}
 	var newest time.Time
 	for _, c := range shown {
@@ -187,13 +290,12 @@ func (s *Server) revalue(ctx context.Context, tx *sql.Tx, rows []strategyRow, b 
 		}
 		row.Value = cents(v)
 		if at := oldestOf(hs, shown); !at.IsZero() {
-			row.At = clockTime(at)
+			row.At = asOf(at, s.clock.Now())
 		}
 		if first := firstPositive(row.series); len(first) > 1 {
 			row.Since = pillOf(v, first[0].value)
 		}
 	}
-	return nil
 }
 
 // priced is a symbol's prices over a short range, oldest first: the prices
@@ -350,7 +452,13 @@ func (s *Server) dayLinesIn(ctx context.Context, tx *sql.Tx, rg stockRange, name
 			changed = true
 		}
 		if changed {
-			if b, err = booksAt(ctx, tx, t); err != nil {
+			// The first point is a close, valued with what was held as the next
+			// session opened: a paper fill is written down after the close.
+			as := t
+			if i == 0 && len(d.times) > 1 && d.times[1].Sub(t) > rg.coinStep {
+				as = d.times[1].Add(-rg.step)
+			}
+			if b, err = booksAt(ctx, tx, as); err != nil {
 				return d, err
 			}
 			for _, h := range b.Set.Holdings {

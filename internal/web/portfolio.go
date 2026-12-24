@@ -22,6 +22,9 @@ import (
 // portfolioData is what the Portfolio view shows. Every figure is text
 // already formatted from the money types.
 type portfolioData struct {
+	// shown is every holding's price, read once for the whole page.
+	shown map[string]storedClose
+
 	// Imported is false until holdings have been recorded at least once.
 	Imported bool
 	// AsOf and Source say when the current holdings were read and where
@@ -59,6 +62,9 @@ type portfolioData struct {
 	// says why it is missing.
 	DayChange *delta
 	DayWhy    string
+	// Day says which day DayChange is of: "Today", or a date such as
+	// "Fri 13 Nov" while nothing has a price from today.
+	Day string
 	// AccountDay is the same change measured against Total, cash and all, so
 	// it can stand beside it; nil when Total or DayChange is missing.
 	AccountDay *delta
@@ -181,11 +187,30 @@ type storedClose struct {
 	price  money.Price
 	date   time.Time
 	source string
+	// day is the date price belongs to: date, or a later one with at set.
+	day time.Time
 	// at is set when price is instead one from during the day, newer than the
 	// close of date (see Server.current): when it stood, with the close of
 	// the trading day before it in prev, if known.
 	at   time.Time
 	prev sql.Null[money.Price]
+}
+
+// dayLine is the day's change and the day it is of.
+type dayLine struct {
+	Day    string
+	Change delta
+}
+
+// DayLine is the change Holdings shows by its total, nil when there is none.
+func (d portfolioData) DayLine() *dayLine {
+	switch {
+	case d.AccountDay != nil:
+		return &dayLine{d.Day, *d.AccountDay}
+	case d.DayChange != nil:
+		return &dayLine{d.Day, *d.DayChange}
+	}
+	return nil
 }
 
 // loadPortfolio reads Portfolio's data in one read transaction, so the
@@ -294,11 +319,7 @@ func (s *Server) narrow(ctx context.Context, tx *sql.Tx, d portfolioData, name s
 		c := b.CashOf(name)
 		cash, nd.Cash = &c, cents(c)
 	}
-	shown, err := s.shownPrices(ctx, tx)
-	if err != nil {
-		return portfolioData{}, err
-	}
-	if err := nd.summarize(ctx, tx, b.Holdings(name), cash, shown); err != nil {
+	if err := nd.summarize(ctx, tx, name, b.Holdings(name), cash, d.shown, s.clock.Now()); err != nil {
 		return portfolioData{}, err
 	}
 	s.tagClasses(nd.Holdings)
@@ -396,12 +417,11 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 	if d.HasCash {
 		amount = &cash.Amount
 	}
-	shown, err := s.shownPrices(ctx, tx)
-	if err != nil {
+	if d.shown, err = s.shownPrices(ctx, tx); err != nil {
 		return portfolioData{}, err
 	}
 	s.viewed(symbolsOf(set.Holdings)...)
-	if err := d.summarize(ctx, tx, set.Holdings, amount, shown); err != nil {
+	if err := d.summarize(ctx, tx, "", set.Holdings, amount, d.shown, s.clock.Now()); err != nil {
 		return portfolioData{}, err
 	}
 	s.tagClasses(d.Holdings)
@@ -416,14 +436,24 @@ func (s *Server) tagClasses(hs []holdingView) {
 }
 
 // summarize fills d's holding rows and totals from hs at closes, the prices
-// to show (Server.shownPrices), adding cash to the total when it is known.
-func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings.Holding, cash *money.Money, closes map[string]storedClose) error {
+// to show (Server.shownPrices), adding cash to the total when it is known. hs
+// is the book's holdings, or everyone's with book "".
+func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, book string, hs []holdings.Holding, cash *money.Money,
+	closes map[string]storedClose, now time.Time) error {
 	d.Count = len(hs)
 	suggestions, err := latestSuggestions(ctx, tx)
 	if err != nil {
 		return err
 	}
-	var invested, value, before money.Money
+	newest := newestDay(hs, closes, now)
+	if d.Day = "Today"; !newest.Equal(clock.DateOf(now)) {
+		d.Day = newest.Format("Mon 2 Jan")
+	}
+	before, err := tradedSince(ctx, tx, book, hs, closes, newest)
+	if err != nil {
+		return err
+	}
+	var invested, value money.Money
 	allPrev := true
 	for _, h := range hs {
 		v := holdingView{
@@ -449,7 +479,10 @@ func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings
 			v.PctClass = pctClass(v.GainPct)
 			v.close = c
 			var prev *money.Price
-			if c.at.IsZero() {
+			if c.day.Before(newest) {
+				// No price from the day the change is of: it has not moved yet.
+				prev = &c.price
+			} else if c.at.IsZero() {
 				if prev, err = previousClose(ctx, tx, c.source, h.Symbol, c.date); err != nil {
 					return err
 				}
@@ -468,7 +501,7 @@ func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings
 		d.Holdings = append(d.Holdings, v)
 	}
 	if at := oldestOf(hs, closes); !at.IsZero() {
-		d.At = clockTime(at)
+		d.At = asOf(at, now)
 	}
 	if d.Unpriced == 0 {
 		d.Invested = cents(invested)
@@ -615,30 +648,43 @@ func latestSuggestions(ctx context.Context, tx *sql.Tx) (map[string][]suggestion
 // holdings.Current, so both see the same set.
 func latestCloses(ctx context.Context, tx *sql.Tx) (map[string]storedClose, error) {
 	out := make(map[string]storedClose)
-	rows, err := tx.QueryContext(ctx,
-		`SELECT u.symbol, u.trading_date, u.close, coalesce(k.primary_source, d.primary_source) FROM usable_bars AS u
-		 LEFT JOIN price_days AS d ON d.trading_date = u.trading_date AND u.symbol NOT GLOB 'CRYPTO:*'
-		 LEFT JOIN crypto_checks AS k ON k.utc_date = u.trading_date AND k.symbol = u.symbol
-		 WHERE u.symbol IN (SELECT symbol FROM current_holdings)
-		   AND coalesce(k.primary_source, d.primary_source) IS NOT NULL
-		   AND u.trading_date = (SELECT max(v.trading_date) FROM usable_bars AS v WHERE v.symbol = u.symbol)`)
+	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT symbol FROM current_holdings`)
 	if err != nil {
-		return nil, fmt.Errorf("web: reading closing prices: %w", err)
+		return nil, fmt.Errorf("web: reading the held symbols: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
+	var symbols []string
 	for rows.Next() {
-		var symbol, date string
+		var sym string
+		if err := rows.Scan(&sym); err != nil {
+			_ = rows.Close()
+			return nil, fmt.Errorf("web: reading the held symbols: %w", err)
+		}
+		symbols = append(symbols, sym)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, fmt.Errorf("web: reading the held symbols: %w", err)
+	}
+	// Each symbol's newest close is read back from the end of the index. One
+	// query for them all goes through every price stored, which grows daily.
+	for _, sym := range symbols {
+		var date string
 		var c storedClose
-		if err := rows.Scan(&symbol, &date, &c.price, &c.source); err != nil {
+		err := tx.QueryRowContext(ctx,
+			`SELECT u.trading_date, u.close, coalesce(
+			     (SELECT k.primary_source FROM crypto_checks AS k WHERE k.utc_date = u.trading_date AND k.symbol = u.symbol),
+			     (SELECT d.primary_source FROM price_days AS d WHERE d.trading_date = u.trading_date AND u.symbol NOT GLOB 'CRYPTO:*'))
+			 FROM usable_bars AS u WHERE u.symbol = ? ORDER BY u.trading_date DESC LIMIT 1`, sym).Scan(&date, &c.price, &c.source)
+		if errors.Is(err, sql.ErrNoRows) {
+			continue
+		}
+		if err != nil {
 			return nil, fmt.Errorf("web: reading closing prices: %w", err)
 		}
 		if c.date, err = time.ParseInLocation(clock.DateLayout, date, clock.Eastern); err != nil {
 			return nil, fmt.Errorf("web: reading closing prices: %w", err)
 		}
-		out[symbol] = c
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("web: reading closing prices: %w", err)
+		c.day = c.date
+		out[sym] = c
 	}
 	return out, nil
 }
