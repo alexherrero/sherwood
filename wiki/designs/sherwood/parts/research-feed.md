@@ -32,7 +32,7 @@ This part brings in the AI research. The Go application serves the research expo
 - A test checks that the feed code has no import path to the execution layer.
 - Feed text renders escaped; a feed item containing markup shows as plain text.
 - The research session's tool list contains no shell and no tool that can send to the NAS.
-- A stale feed shows a quiet note and changes nothing about trading.
+- A stale feed shows a quiet note, sends one notification, and changes nothing about trading.
 
 ## Parent design
 

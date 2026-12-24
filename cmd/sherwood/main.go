@@ -302,6 +302,10 @@ func run(ctx context.Context, e env) (err error) {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
 
+	if err := registerFeedWatch(sched, e.clock, db, logger); err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
+	}
+
 	var canceller web.OrderCanceller
 	if tr.exec != nil {
 		canceller = tr.exec

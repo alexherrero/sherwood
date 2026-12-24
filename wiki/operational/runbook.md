@@ -16,6 +16,7 @@ Your phone only ever gets a few fixed words, never a stock, an amount or a reaso
 | A scheduled job failed | A job's run ended in an error. You get one for each job and date, however many times it is retried, and the after-close job and its two retries count as one. | Activity's Jobs list, under the job's run, which says what went wrong |
 | Scheduled jobs ran late | Sherwood was not running when some jobs were due, so it is making them up now. You get one for each start that finds runs to make up, but not for a job that has never run: a new database's first start, or a strategy run just added to the strategy file. | Activity's Jobs list, to see the made-up runs finish |
 | The nightly backup failed | Last night's backup was not made, or the copy failed its check. You get one per night. | Activity's Jobs list, under the backup job, then [Restoring a backup](#restoring-a-backup) if you need one |
+| Stock ideas have stopped | No new research feed has arrived for more than 36 hours. You get one each time the feed stops, and none before the first feed ever arrives. Trading does not use the feed. | [Stale feed or failed upload](#stale-feed-or-failed-upload) |
 | Broker login needed | The broker session has expired or the broker refused it. You get one for each stretch of refused calls, not one per call. | [Logging in again](#logging-in-again) |
 
 In paper mode nothing calls the broker on a schedule, so the broker login notification arrives only in live mode. When live trading is on and the session lapses, expect three notifications close together: "Trading halted", "Broker login needed", and one "A scheduled job failed" for the day's checks.
@@ -310,7 +311,7 @@ The change of mode ends the live-mode confirmation. To go live again later, set 
 
 ## Stale feed or failed upload
 
-The research feed comes from a job on your Mac, set up as in [Set up the research job](../how-to/set-up-the-research-job). A feed stays fresh for 36 hours, the threshold set by `feed.StaleAfter` in the code. After that, Holdings' AI Ideas shows a quiet note saying when the latest one arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations. You get no notification, and nothing else changes: the rules still run, the risk check still applies, buys still go out or wait for you as your order settings say, and protective stops still work.
+The research feed comes from a job on your Mac, set up as in [Set up the research job](../how-to/set-up-the-research-job). A feed stays fresh for 36 hours, the threshold set by `feed.StaleAfter` in the code. After that, Holdings' AI Ideas shows a quiet note saying when the latest one arrived, and Stock Detail and the approval cards show only the rules' own reasons, without the feed's notes and explanations. You get one "Stock ideas have stopped" notification, from a check at 14:00 ET each day, and no more until feeds return and stop again. Nothing else changes: the rules still run, the risk check still applies, buys still go out or wait for you as your order settings say, and protective stops still work.
 
 To bring the feed back:
 
