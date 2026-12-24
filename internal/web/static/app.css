@@ -1058,6 +1058,12 @@ input[type="checkbox"] {
   overflow-wrap: anywhere;
 }
 
+.source a {
+  display: block;
+  padding-top: 0.75rem;
+  min-height: var(--tap);
+}
+
 .source-domain {
   font-size: 0.875rem;
   color: var(--muted);
@@ -1487,16 +1493,12 @@ input[type="checkbox"] {
 }
 
 /*
- * 14. Portfolio (.portfolio-summary, .summary-*, .stock-list, .stock-rows,
+ * 14. Portfolio (.holdings-head, .summary-*, .list-gain, .stock-list, .stock-rows,
  *     .stock-row, .stock-row-*, .spark, .add-link, .tag--*)
  *     A summary with the total as the largest number, then one tappable row
  *     per stock: symbol and tag, shares and cost, a sparkline, and the value
  *     with a signed percentage whose sign carries the direction, not colour.
  */
-.portfolio-summary {
-  margin-bottom: var(--space-4);
-}
-
 .summary-top {
   display: flex;
   flex-wrap: wrap;
@@ -1586,8 +1588,57 @@ input[type="checkbox"] {
   font-variant-numeric: tabular-nums;
 }
 
-.portfolio-summary .field-hint {
-  margin: var(--space-3) 0 0;
+/* Holdings: its title and today's change at the left, the total at the right,
+   so the first stock is on the first screen. */
+.holdings-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 var(--space-3);
+}
+
+.holdings-head > .summary-total {
+  grid-row: 1 / span 2;
+  grid-column: 2;
+  justify-content: center;
+  text-align: right;
+  font-size: 1.375rem;
+}
+
+.holdings-head > .summary-day {
+  margin: 0;
+  font-size: 0.9375rem;
+}
+
+.holdings-head > .summary-total--none,
+.holdings-head > .summary-day--why,
+.holdings-head > .segments {
+  grid-row: auto;
+  grid-column: 1 / -1;
+  text-align: left;
+}
+
+.holdings-head > .segments {
+  margin-top: var(--space-3);
+}
+
+.list-gain {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.list-gain .gain-pill {
+  font-size: inherit;
+}
+
+.book-note a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
+
+.stock-list > .info {
+  margin-top: var(--space-1);
+  padding: 0 var(--space-1);
 }
 
 /* A list's heading stands on the page and its rows are the sheet. */
@@ -1686,6 +1737,8 @@ input[type="checkbox"] {
 .add-link {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  min-width: var(--tap);
   min-height: var(--tap);
   color: var(--accent);
   font-weight: 700;
@@ -1706,19 +1759,28 @@ input[type="checkbox"] {
   color: var(--muted);
 }
 
+/* What the rules say of a holding, or that a stock is watched: a quiet word,
+   coloured when there is something to do. */
+.stock-row .tag:not(.tag--class, .tag--waiting) {
+  padding: 0;
+  border: 0;
+  font-weight: 600;
+}
+
 .stock-row .tag--Trim,
-.stock-row .tag--Sell,
+.stock-row .tag--Sell {
+  color: var(--warn);
+}
+
+.stock-row .tag--Add {
+  color: var(--gain);
+}
+
 .stock-row .tag--waiting {
   border-color: var(--badge);
   color: var(--warn);
   background: var(--warn-bg);
 }
-
-.stock-row .tag--Add {
-  border-color: var(--gain);
-  color: var(--gain);
-}
-
 
 /*
  * 15. Strategies (.compare-chart, .chart--lines, .chart-series--*, .swatch,
@@ -1828,17 +1890,65 @@ input[type="checkbox"] {
   font-variant-numeric: tabular-nums;
 }
 
+/* The strategies stay on one line, however many there are, and slide sideways.
+   The last one is cut at the screen's edge, so it shows there is more. */
+.book-filter {
+  margin: 0 calc(-1 * var(--edge-right)) var(--space-3) calc(-1 * var(--edge-left));
+}
+
 .book-filter ul {
-  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0.25rem var(--edge-right) 0.25rem var(--edge-left);
+  overflow-x: auto;
+  scrollbar-width: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
 
 .book-filter li {
-  flex: 1 1 auto;
+  flex: none;
 }
 
 .book-filter a {
-  padding: 0 var(--space-3);
+  padding: 0 var(--space-4);
+  border: 1px solid var(--line-subtle);
+  border-radius: 999px;
+  background: var(--surface-card);
+  font-size: 0.9375rem;
   white-space: nowrap;
+}
+
+.book-filter a[aria-current="true"] {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: none;
+}
+
+/* An idea shows its first lines; the rest and its sources open under them. */
+.idea:not(:has(.idea-more[open])) > .feed-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
+.idea-more > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 0.3em;
+  min-height: var(--tap);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.idea-more[open] .idea-open,
+.idea-more:not([open]) .idea-close {
+  display: none;
 }
 
 /*
@@ -2342,6 +2452,10 @@ details[open] > summary .chevron {
   .columns--orders > .col-main,
   .columns--stock > .col-side {
     grid-row: 1 / span 2;
+  }
+
+  .columns:not(:has(> .col-side)) {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* With nothing beside it, a side part is the page. */

@@ -1,7 +1,24 @@
 {{define "content" -}}
 {{with .Data -}}
-<header class="page-head">
+<header class="page-head holdings-head">
 <h1>Holdings</h1>
+{{if .Ideas}}{{else if .Imported -}}
+{{if .Unpriced -}}
+<p class="summary-total summary-total--none">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
+{{- else -}}
+<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">{{if .Book}}This book, with its cash{{else}}Total with cash{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+{{with .AccountDay}}{{template "day" .}}{{else}}{{with .DayChange}}{{template "day" .}}{{else}}{{with .DayWhy}}<p class="summary-day summary-day--why">{{.}}</p>{{end}}{{end}}{{end}}
+{{- end}}
+{{- else if .HasCash -}}
+<p class="summary-total summary-total--none">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
+{{- end}}
+<nav class="segments" aria-label="Show">
+<ul>
+{{- range .Segments}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
 </header>
 {{if .Imported}}{{if .OverLimit -}}
 <section class="notice notice--warning" aria-label="Over the limit">
@@ -10,38 +27,7 @@
 </section>
 {{- end}}{{end}}
 <div class="columns columns--holdings">
-<div class="col-side">
-{{if .Imported -}}
-<section class="card portfolio-summary" aria-label="Summary">
-{{if .Unpriced -}}
-<p class="summary-total">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
-{{- else -}}
-<div class="summary-top">
-<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">{{if .Book}}This book, with its cash{{else}}Total with cash{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
-<span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span>
-</div>
-<p class="summary-split">Holdings {{.Value}}, invested {{.Invested}} · Cash {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}</p>
-<p class="summary-day">{{with .DayChange}}Today <span class="delta {{.Class}}">{{.Text}}</span>{{else}}{{.DayWhy}}{{end}}</p>
-{{- end}}
-<details class="info">
-{{template "info" "these figures"}}
-<p>Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
-</details>
-</section>
-{{- else if .HasCash -}}
-<section class="card portfolio-summary" aria-label="Summary">
-<p class="summary-total">{{.Cash}}<span class="row-meta">Cash, as of {{.CashAsOf}}, {{.CashSource}}</span></p>
-</section>
-{{- end}}
-</div>
 <div class="col-main">
-<nav class="segments" aria-label="Show">
-<ul>
-{{- range .Segments}}
-<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
-{{- end}}
-</ul>
-</nav>
 {{if .Ideas -}}
 {{with .Ideas -}}
 {{with .Result -}}
@@ -53,13 +39,13 @@
 {{if not .HasUpload -}}
 <section class="notice" aria-label="Research feed">
 <p class="notice-title"><strong>No research feed has arrived yet.</strong></p>
-<p>The research job on the Mac uploads one each night. Trading does not use it.</p>
+<p>The research job on the Mac uploads one each night. If none comes by tomorrow, the job may not be set up. Trading does not use it.</p>
 </section>
 {{- else -}}
 {{if .Stale -}}
 <section class="notice" aria-label="Research feed">
 <p class="notice-title"><strong>The research feed is out of date.</strong></p>
-<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may have been asleep. Trading does not use the feed.</p>
+<p>The latest one arrived {{.Arrived}}, more than {{.StaleAfter}} ago. The Mac may be off or asleep, or the job may have failed. Its log says which. Trading does not use the feed.</p>
 </section>
 {{- end}}
 <p class="field-hint">Written by an AI from public web pages. It can be wrong, so check the sources.{{if .OptedIn}} A stock you add may be bought automatically.{{end}}</p>
@@ -71,13 +57,15 @@
 {{if .Candidates -}}
 <div class="stack ideas">
 {{- range $i, $c := .Candidates}}
-<section class="card" aria-labelledby="candidate-{{$i}}">
+<section class="card idea" aria-labelledby="candidate-{{$i}}">
 <div class="card-head">
 <h2 class="card-title" id="candidate-{{$i}}">{{$c.Symbol}}</h2>
-<span class="badge">Candidate</span>
 </div>
 <p class="card-body feed-text">{{$c.Text}}</p>
+<details class="idea-more">
+<summary><span class="idea-open">Read the whole case</span><span class="idea-close">Show less</span>{{with $c.Sources}} · {{len .}} {{if eq (len .) 1}}source{{else}}sources{{end}}{{end}}<span class="visually-hidden"> for {{$c.Symbol}}</span></summary>
 {{template "sources" $c.Sources}}
+</details>
 {{if $c.Watched -}}
 <p class="card-foot field-hint">{{$c.Symbol}} is on the watchlist.</p>
 {{- else if $c.NeedsSector -}}
@@ -117,16 +105,20 @@
 {{- end}}
 {{if .Books -}}
 <nav class="segments book-filter" aria-label="Strategy">
-<ul>
+<ul id="books">
 {{- range .Books}}
 <li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
 {{- end}}
 </ul>
 </nav>
 {{- end}}
+{{if .Book -}}
+<p class="field-hint book-note">Showing {{if eq .Book "unassigned"}}the unassigned shares and cash{{else}}{{.Book}}{{end}} only. <a href="/strategies/{{.Book}}">Open its page</a></p>
+{{- end}}
 <section class="card stock-list" aria-labelledby="holdings">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}}</h2>
+{{if and .Holdings (not .Unpriced)}}<span class="list-gain"><span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span> vs cost</span>{{end}}
 </div>
 {{if .Holdings -}}
 <ul class="stock-rows">
@@ -145,15 +137,17 @@
 {{- else -}}
 <p class="card-body">No stocks held.</p>
 {{- end}}
+<details class="info">
+{{template "info" "these figures"}}
+<p>{{if .Unpriced}}Cash{{else}}Holdings {{.Value}}, invested {{.Invested}} · Cash{{end}} {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}. A share's second figure is what you paid for it, on average.</p>
+<p>Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
+</details>
 </section>
 {{- end}}
 {{- end}}
 </div>
-{{if not .Ideas -}}
-<div class="col-side col-side--second">
-{{if .Book -}}
-<p class="field-hint">Showing {{if eq .Book "unassigned"}}the unassigned shares and cash{{else}}{{.Book}}{{end}} only. <a href="/strategies/{{.Book}}">Open its page</a></p>
-{{- else -}}
+{{if not (or .Ideas .Book) -}}
+<div class="col-side">
 <section class="card stock-list" aria-labelledby="watchlist">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="watchlist">Watchlist · {{len .Watchlist}}</h2>
@@ -175,7 +169,6 @@
 <p class="field-hint">No stocks are watched beyond your holdings. Add one from AI Ideas, or in the strategy file on the NAS.</p>
 {{- end}}
 </section>
-{{- end}}
 </div>
 {{- end}}
 </div>
@@ -183,3 +176,4 @@
 {{- end}}
 {{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}
 {{define "spark"}}<svg class="spark {{.Trend}}" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false"><path class="spark-line" d="{{.Line}}"/></svg>{{end}}
+{{define "day"}}<p class="summary-day">Today <span class="delta {{.Class}}">{{.Text}}</span></p>{{end}}
