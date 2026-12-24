@@ -12,6 +12,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
@@ -73,7 +74,9 @@ func TestHomeListsWaitingOrdersWithTheirDeadline(t *testing.T) {
 		`<a class="card home-waiting" href="/approvals">`,
 		"<strong>2 orders go out</strong>",
 		"9:35 am ET on Tue 17 Nov, unless you decline")
-	inOrder(t, body, `class="card home-waiting"`, `aria-label="Account value"`)
+	// The money opens the page, and the orders follow its chart.
+	inOrder(t, body, `<header class="page-head home-head home-head--money">`, `aria-label="Account value"`,
+		`class="card home-waiting"`, `id="home-strategies">Strategies</h2>`)
 
 	f = newFixture(t)
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
@@ -104,8 +107,41 @@ func TestHomeShowsTheAccountValue(t *testing.T) {
 	wantIn(t, body,
 		`<p class="summary-total">$2,650.00<span class="row-meta">Account value, with cash</span></p>`,
 		`&#43;$25.00, up 20.0%</span>`,
-		"Holdings $150.00 · Cash $2,500.00",
+		`<dt>Holdings</dt><dd>$150.00<span class="summary-cost"><span class="delta delta--up">&#43;$25.00, up 20.0%</span> vs cost</span></dd>`,
+		`<dt>Cash</dt><dd>$2,500.00</dd>`,
 		"Prices checked for Fri 13 Nov 2026")
+}
+
+// Whatever needs you comes before the money: orders that wait for your
+// approval, orders on hold, a failed run, live mode and a halt.
+func TestHomePutsWhatNeedsYouBeforeTheMoney(t *testing.T) {
+	money := `aria-label="Account value"`
+	asks := newFixture(t)
+	asks.setAuto("off")
+	asks.propose(signals.KindBuy, "AAA", "10", "12.00")
+	inOrder(t, asks.page("/"), "<strong>1 order needs your approval</strong>", `<div class="panel">`, money)
+
+	failed := newFixture(t)
+	failed.recordJob("after-close", "2026-11-13", "failed", "2026-11-13T21:30:00Z", "2026-11-13T21:31:00Z", "made-up fault")
+	inOrder(t, failed.page("/"), "The last after-close run, for Fri 13 Nov 2026, failed.", `<div class="panel">`, money)
+
+	inOrder(t, newFixtureMode(t, config.ModeLive).page("/"), `aria-label="Trading mode"`, `<div class="panel">`, money)
+	wantNotIn(t, newFixture(t).page("/"), `<div class="panel">`)
+}
+
+// The badge never says the stops are in place beside words saying none is.
+func TestHomeSaysWhenNoProtectiveStopRests(t *testing.T) {
+	f := newFixture(t)
+	if _, _, err := f.stop.Throw(context.Background(), halt.PriceDisagreement, "made-up evidence"); err != nil {
+		t.Fatal(err)
+	}
+	body := f.page("/")
+	wantIn(t, body, `<span class="badge badge--waiting">None right now</span>`,
+		"No protective stop is resting at the broker. The next send still places them while the switch is on.")
+	wantNotIn(t, body, "In place", "They stay in place")
+
+	f.propose(signals.KindStopSell, "CCC", "5", "9.00", orders.Submitted, orders.Accepted)
+	wantIn(t, f.page("/"), `<span class="badge badge--passed">In place</span>`, "1 protective stop is resting at the broker. They stay in place")
 }
 
 func TestHomeShowsCashBeforeAnImport(t *testing.T) {
