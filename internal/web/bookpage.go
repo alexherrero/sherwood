@@ -11,9 +11,9 @@ import (
 	"github.com/alexherrero/sherwood/internal/orders"
 )
 
-// bookPageView is one strategy's page, under Home, which lists the
-// strategies.
-var bookPageView = view{path: strategiesPath + "/{name}", name: "Strategy", content: "strategy", tab: "/", load: loadBookPage}
+// bookPageView is one strategy's page, under Holdings' Strategies.
+var bookPageView = view{path: strategiesPath + "/{name}", name: "Strategy", content: "strategy", tab: "/portfolio",
+	up: &backLink{Path: strategiesPath, Name: "Strategies"}, load: loadBookPage}
 
 // recentOrders is how many of a strategy's orders its page lists.
 const recentOrders = 10

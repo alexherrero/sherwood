@@ -64,6 +64,9 @@ type view struct {
 	name string
 	// content names the template in templates/views that fills the layout.
 	content string
+	// up is where the bar's back link goes until the page script knows where
+	// you came from: the page this one sits under. A tab's own view has none.
+	up *backLink
 	// tab is the path of the tab this view sits under, when it is not a tab
 	// itself: that tab is marked current while the view is open.
 	tab string
@@ -81,17 +84,14 @@ var views = []view{
 
 // stockView is Stock Detail, one page per stock under Portfolio. It is not
 // in views, which lists pages with one fixed address each.
-var stockView = view{path: stockPrefix + "{symbol}", name: "Stock", content: "stock", tab: "/portfolio", load: loadStock}
+var stockView = view{path: stockPrefix + "{symbol}", name: "Stock", content: "stock", tab: "/portfolio",
+	up: &backLink{Path: "/portfolio", Name: "Holdings"}, load: loadStock}
 
-// redirectStrategies sends the old Strategies page on to Home, which now
-// compares the strategies, keeping the chart's range.
-func redirectStrategies(w http.ResponseWriter, r *http.Request) {
-	to := "/"
-	if rg := r.URL.Query().Get("range"); rg != "" {
-		to += "?range=" + url.QueryEscape(rg)
-	}
-	http.Redirect(w, r, to, http.StatusSeeOther)
-}
+// strategiesView lists the strategies, as the middle segment of Holdings.
+var strategiesView = view{path: strategiesPath, name: "Strategies", content: "strategies", tab: "/portfolio", load: loadStrategiesPage}
+
+// backLink is the back link in the bar at the top of a page.
+type backLink struct{ Path, Name string }
 
 // feedPath was the Feed view's address; it now forwards to Portfolio's AI
 // Ideas, which shows the same candidates.
@@ -165,6 +165,8 @@ type navItem struct {
 type page struct {
 	// Title is the view's name.
 	Title string
+	// Back is the bar's back link, or nil on a tab's own page.
+	Back *backLink
 	// Nav lists the five tabs, with the current one marked.
 	Nav []navItem
 	// Live is true in live mode; the header names the mode in words.
@@ -287,12 +289,12 @@ func (s *Server) mountShell() {
 		s.HandleRead(v.pattern(), s.viewHandler(v))
 	}
 	s.HandleRead(stockView.pattern(), s.viewHandler(stockView))
+	s.HandleRead(strategiesView.pattern(), s.viewHandler(strategiesView))
 	s.HandleRead(bookPageView.pattern(), s.viewHandler(bookPageView))
 	// The old Orders address is a redirect, not a page, so it is not listed
 	// with the read routes; the guards still wrap it.
 	s.mux.Handle(http.MethodGet+" "+ordersPath, http.HandlerFunc(redirectOrders))
 	s.mux.Handle(http.MethodGet+" "+feedPath, http.HandlerFunc(redirectFeed))
-	s.mux.Handle(http.MethodGet+" "+strategiesPath, http.HandlerFunc(redirectStrategies))
 	s.HandleRead(staticPattern, http.HandlerFunc(serveStatic))
 	s.HandleRead(workerPath, http.HandlerFunc(serveWorker))
 }
@@ -333,7 +335,7 @@ func (s *Server) viewHandler(v view) http.Handler {
 		if t, ok := data.(titled); ok {
 			title = t.PageTitle()
 		}
-		err = t.ExecuteTemplate(&buf, "layout", page{Title: title, Nav: nav, Live: s.mode == config.ModeLive, Token: Token(r), Data: data})
+		err = t.ExecuteTemplate(&buf, "layout", page{Title: title, Back: v.up, Nav: nav, Live: s.mode == config.ModeLive, Token: Token(r), Data: data})
 		if err != nil {
 			refuse(w, r, "the view failed", http.StatusInternalServerError,
 				"This page could not be loaded. Try again.")

@@ -1,4 +1,4 @@
-// Sherwood's only page script. It registers the service worker, which keeps
+// Sherwood's only page script. It keeps the way back. It registers the service worker, which keeps
 // the app's shell (styles, script, manifest and icons) so the installed app
 // opens quickly; the worker never stores a page or any data. It goes to a
 // notification's view when the worker asks. On Settings it also turns on
@@ -28,6 +28,7 @@ if ('serviceWorker' in navigator) {
     if (event.ports[0]) {
       event.ports[0].postMessage('going');
     }
+    leaveNext({ trail: [] });
     const main = document.getElementById('main');
     if (main) {
       const note = document.createElement('p');
@@ -48,6 +49,90 @@ if ('serviceWorker' in navigator) {
 
 // An iPhone shows a tap's :active style only on a page that listens for touches.
 document.addEventListener('touchstart', function () {}, { passive: true });
+
+// The bar's back link goes to the page you came from. Each page in the
+// browser's history keeps its own trail, the pages that led to it, so the
+// phone's own back gesture never puts it out of step. The tabs start afresh;
+// a page's own switches (its segments, ranges and buttons) stay in place.
+const BACK_NEXT = 'sherwood-next';
+const LONGEST_TRAIL = 20;
+
+function pageName() {
+  return document.title.replace(/ · Sherwood$/, '');
+}
+
+function readNext() {
+  try {
+    const next = JSON.parse(sessionStorage.getItem(BACK_NEXT));
+    sessionStorage.removeItem(BACK_NEXT);
+    return next;
+  } catch (e) {
+    return null;
+  }
+}
+
+function leaveNext(next) {
+  try {
+    sessionStorage.setItem(BACK_NEXT, JSON.stringify(next));
+  } catch (e) {
+    // Without storage the bar keeps the server's back link.
+  }
+}
+
+(function setUpBack() {
+  const back = document.getElementById('back');
+  if (!back) {
+    return;
+  }
+  const next = readNext();
+  if (!history.state || !history.state.trail) {
+    history.replaceState({ trail: (next && next.trail) || [], direct: Boolean(next && next.direct) }, '');
+    if (next && next.y && !window.location.hash) {
+      window.scrollTo(0, next.y);
+    }
+  }
+  const here = function () { return history.state || { trail: [], direct: false }; };
+  const last = here().trail[here().trail.length - 1];
+  if (last) {
+    back.href = last.href;
+    back.querySelector('.back-name').textContent = last.name;
+    back.hidden = false;
+  }
+
+  document.addEventListener('click', function (event) {
+    const link = event.target.closest('a[href]');
+    if (!link || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey ||
+        event.shiftKey || event.altKey || link.target || link.origin !== window.location.origin) {
+      return;
+    }
+    const trail = here().trail;
+    if (link === back) {
+      if (here().direct) {
+        // The page before this one in the history is that page, as you left it.
+        event.preventDefault();
+        history.back();
+      } else if (last) {
+        leaveNext({ trail: trail.slice(0, -1), y: last.y });
+      }
+      return;
+    }
+    if (link.pathname === window.location.pathname && link.search === window.location.search && link.hash) {
+      return; // a place on this page
+    }
+    if (link.closest('.views')) {
+      leaveNext({ trail: [] });
+    } else if (link.pathname === window.location.pathname || link.closest('.segments')) {
+      leaveNext({ trail: trail });
+    } else {
+      const from = { href: window.location.pathname + window.location.search, name: pageName(), y: Math.round(window.scrollY) };
+      leaveNext({ trail: trail.concat(from).slice(-LONGEST_TRAIL), direct: true });
+    }
+  });
+  // A button comes back to the page it is on.
+  document.addEventListener('submit', function () {
+    leaveNext({ trail: here().trail });
+  });
+})();
 
 // A link to a folded part of a page opens it.
 function unfold() {

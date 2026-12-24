@@ -147,6 +147,8 @@
 }
 
 html {
+  /* A place on a page stops clear of the bar. */
+  scroll-padding-top: calc(3.5rem + env(safe-area-inset-top));
   -webkit-text-size-adjust: 100%;
   text-size-adjust: 100%;
 }
@@ -179,15 +181,29 @@ body::before {
 /* Top application bar. The page's green panel (.page-head) carries on from it
    in the same color, so the two read as one. */
 .bar {
+  position: sticky;
+  top: 0;
+  z-index: 11;
   background: var(--brand);
   color: var(--on-brand);
-  padding: calc(var(--space-3) + env(safe-area-inset-top)) var(--edge-right) var(--space-2) var(--edge-left);
+  padding: env(safe-area-inset-top) var(--edge-right) 0 var(--edge-left);
 }
 
 .bar-inner {
   display: flex;
   align-items: center;
   gap: var(--space-3);
+  min-height: var(--tap);
+}
+
+/* Where you came from stands in the brand's place. */
+.bar-inner:has(.back-link:not([hidden])) .brand-lockup {
+  display: none;
+}
+
+.bar .mode-pill {
+  flex: none;
+  margin-left: auto;
 }
 
 .brand-lockup {
@@ -1275,6 +1291,10 @@ input[type="checkbox"] {
  *     colours from classes (the CSP allows no inline style), the position as
  *     a two-column grid, and the AI's note in a dashed card of its own.
  */
+.nowrap {
+  white-space: nowrap;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -1318,18 +1338,82 @@ input[type="checkbox"] {
 }
 
 .back-link {
-  flex: 0 0 100%;
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
+  gap: var(--space-2);
+  min-width: 0;
   min-height: var(--tap);
-  margin-top: calc(-1 * var(--space-2));
-  color: var(--accent);
+  margin-left: calc(-1 * var(--space-2));
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border-radius: var(--radius-sm);
+  color: var(--on-brand);
   font-weight: 600;
   text-decoration: none;
 }
 
+.back-link[hidden] {
+  display: none;
+}
+
+.back-arrow {
+  margin-top: -0.1875rem;
+  font-size: 1.75rem;
+  line-height: 1;
+}
+
+.back-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.bar .back-link:active {
+  background: rgb(255 255 255 / 0.16);
+}
+
 .back-link:focus-visible {
+  outline: 3px solid var(--on-brand);
+  outline-offset: -3px;
+}
+
+/* The ways on from Orders: what is not finished, and what is. */
+.ways {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+
+.way {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--tap);
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  background: var(--surface-card);
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+}
+
+.way > :last-child {
+  margin-left: auto;
+  color: var(--accent);
+}
+
+.way-count {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.way:active {
+  background: var(--press);
+}
+
+.way:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
 }
@@ -2426,9 +2510,35 @@ details[open] > summary .chevron {
     padding: 0 var(--space-4);
   }
 
+  .bar-inner,
+  .bar-inner:has(.back-link:not([hidden])) .brand-lockup {
+    display: inline-flex;
+  }
+
   .bar-inner {
+    flex-wrap: wrap;
     width: 100%;
     margin: 0;
+  }
+
+  /* The way back stands between the brand and the tabs. */
+  .bar .back-link:not([hidden]) {
+    order: 1;
+    flex: 1 0 100%;
+    max-width: 100%;
+    margin: 0;
+  }
+
+  .bar:has(.back-link:not([hidden])) {
+    height: 8rem;
+  }
+
+  .bar:has(.back-link:not([hidden])) ~ .views {
+    padding-top: 8.5rem;
+  }
+
+  html {
+    scroll-padding-top: var(--space-4);
   }
 
   .views {

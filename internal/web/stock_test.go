@@ -164,7 +164,7 @@ func TestStockDetailShowsTheAINoteApart(t *testing.T) {
 
 func TestStockDetailSitsUnderPortfolio(t *testing.T) {
 	body := stockFixture(t).page("/stock/AAAA")
-	wantIn(t, body, `<a class="back-link" href="/portfolio">`, `<span class="mode-pill mode-pill--paper">PAPER</span>`)
+	wantIn(t, body, `<a class="back-link" id="back" href="/portfolio">`, `<span class="mode-pill mode-pill--paper">PAPER</span>`)
 	nav := navOf(t, "/stock/AAAA", body)
 	cur := currentRE.FindAllStringSubmatch(nav, -1)
 	if len(cur) != 1 || cur[0][1] != "/portfolio" {

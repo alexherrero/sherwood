@@ -56,6 +56,10 @@
 <p>{{.Held}}</p>
 </section>
 {{- end}}
+<nav class="ways" aria-label="More orders">
+<a class="way" href="/activity?show=pending"><span>Pending</span><span class="way-count">{{.Pending}}</span><span aria-hidden="true">›</span></a>
+<a class="way" href="/activity?show=orders"><span>Order history</span><span aria-hidden="true">›</span></a>
+</nav>
 <div class="columns columns--orders">
 <div class="col-main">
 {{if not .Groups -}}

@@ -89,6 +89,9 @@
 {{if eq .Show "orders" -}}
 <p class="empty-title">No orders yet.</p>
 <p class="empty-body">Each order the rules propose shows here by trading day, with its full history and its fills.</p>
+{{- else if eq .Show "pending" -}}
+<p class="empty-title">No pending orders.</p>
+<p class="empty-body">Orders waiting for you, for their time or for the broker show here until they finish.</p>
 {{- else if eq .Show "jobs" -}}
 <p class="empty-title">No job has run yet.</p>
 <p class="empty-body">Each scheduled job's runs show here by trading day, newest first.</p>

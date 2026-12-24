@@ -17,7 +17,7 @@ import (
 )
 
 // Each strategy's page shows its own limits in force and whether it is
-// paused, and Settings lists them all. A strategy pauses when its book falls
+// paused, and Strategies lists them all (strategiespage.go). A strategy pauses when its book falls
 // its max_loss_from_peak below its highest value; only you resume it, from
 // its page, on an approval device, with a reason. Its limits are tightened
 // there too.
@@ -31,7 +31,7 @@ const (
 	strategyField = "strategy"
 )
 
-// strategyResults are the words Settings shows after a strategy action,
+// strategyResults are the words the page shows after a strategy action,
 // picked by the ?strategy= value.
 var strategyResults = map[string]pushResult{
 	"resumed": {Class: "notice--info", Title: "The strategy is resumed.",
@@ -145,8 +145,8 @@ func (s *Server) mountStrategies() {
 	s.HandleChange(tightenStrategyPath, http.HandlerFunc(s.tightenStrategy), ApprovalDevicesOnly)
 }
 
-// backToStrategies goes back to the strategy's page, at its result; to
-// Settings for a name the strategy file lacks.
+// backToStrategies goes back to the strategy's page, at its result; to the
+// list of strategies for a name the strategy file lacks.
 func (s *Server) backToStrategies(w http.ResponseWriter, r *http.Request, name, result string) {
 	for _, def := range s.strategy.Strategies {
 		if def.Name == name {
@@ -154,7 +154,7 @@ func (s *Server) backToStrategies(w http.ResponseWriter, r *http.Request, name, 
 			return
 		}
 	}
-	http.Redirect(w, r, settingsPath+"?strategy="+result+"#strategies", http.StatusSeeOther)
+	http.Redirect(w, r, strategiesPath+"?"+strategyField+"="+result, http.StatusSeeOther)
 }
 
 // resume ends a strategy's pause with your reason.

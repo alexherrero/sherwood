@@ -1,0 +1,58 @@
+{{define "content" -}}
+{{with .Data -}}
+<header class="page-head">
+<h1>Strategies</h1>
+<nav class="segments" aria-label="Show">
+<ul>
+{{- range .Segments}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+</header>
+{{with .Result -}}
+<section class="notice {{.Class}}" id="result" role="status" aria-label="Strategy result">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
+{{- end}}
+{{with .Waiting -}}
+<section class="notice notice--warning" aria-label="Waiting for capital">
+<p class="notice-title"><strong>A strategy is waiting for its capital.</strong></p>
+<p>{{.}}.</p>
+</section>
+{{- end}}
+<section class="stock-list" aria-label="Strategies">
+{{if .Rows -}}
+<ul class="stock-rows">
+{{- range .Rows}}
+<li><a class="stock-row strategy-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol">{{.Name}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}{{if not .InFile}} <span class="tag">Not in the file</span>{{end}}</span>
+<span class="row-meta">{{.Holdings}}{{if .MaxHoldings}} of {{.MaxHoldings}}{{end}} {{if eq .Holdings 1}}holding{{else}}holdings{{end}}{{with .Cash}} · <span class="nowrap">Cash {{.}}</span>{{end}}</span>
+{{if .Capital}}<span class="row-meta">Capital {{.Capital}}{{if .Given}}; given {{.Given}} so far{{end}}</span>{{end}}
+{{if .Paused}}<span class="row-meta">{{if .PausedAt}}Paused {{.PausedAt}}. {{end}}{{.PausedWhy}}</span>{{end}}{{if not .Valued}}<span class="row-meta">{{.Why}}</span>{{end}}</span>
+{{if .Valued -}}
+<span class="stock-row-value">{{.Value}}{{with .Since}}<span class="stock-row-pct delta {{.Class}}">{{if eq .Class "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq .Class "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{.Text}}<span class="visually-hidden"> since its start</span></span>{{end}}</span>
+{{- end}}
+</a></li>
+{{- end}}
+{{with .Unassigned -}}
+<li><a class="stock-row strategy-row" href="{{.Href}}">
+<span class="stock-row-name"><span class="stock-row-symbol">Unassigned</span><span class="row-meta">{{if .Holdings}}{{.Holdings}} {{if eq .Holdings 1}}stock{{else}}stocks{{end}}{{if .Cash}} · {{end}}{{end}}{{if .Cash}}Cash {{.Cash}}{{else}}Not in any strategy{{end}}</span></span>
+{{if .Valued}}<span class="stock-row-value">{{.Value}}</span>{{end}}
+</a></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p>No strategies in the strategy file.</p>
+{{- end}}
+<p class="field-hint">{{if .Recorded}}Values are from the {{.AsOf}} evening run; each percentage is since the strategy's start.{{else}}After each evening run, sherwood records what every strategy's book is worth.{{end}}</p>
+<details class="info">
+{{template "info" "strategies"}}
+<p>Each strategy trades only its own money, starting with its capital. It stops for the day when it reaches its daily loss limit.</p>
+<p>It pauses when its value falls too far below its highest: its buys are refused, its stops keep working, and only you resume it, from its page. When its capital in the strategy file changes, <code>sherwood fund-books</code> on the NAS moves the difference.</p>
+<p>The limits every strategy starts from are in <a href="/settings#limits">Settings</a>.</p>
+</details>
+</section>
+{{- end}}
+{{- end}}
