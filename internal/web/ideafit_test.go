@@ -12,8 +12,10 @@ import (
 
 func rule(name string, settings ...string) config.Rule {
 	r := config.Rule{Type: name, Settings: map[string]config.Scalar{}}
-	for i := 0; i < len(settings); i += 2 {
-		r.Settings[settings[i]] = config.NewScalar(settings[i+1])
+	for i, value := range settings {
+		if i%2 == 1 {
+			r.Settings[settings[i-1]] = config.NewScalar(value)
+		}
 	}
 	return r
 }
