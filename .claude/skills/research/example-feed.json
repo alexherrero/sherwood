@@ -5,6 +5,43 @@
       "kind": "candidate",
       "symbol": "WTCH1",
       "text": "Made-up example. The company behind WTCH1 reported quarterly sales above what analysts expected, and two news outlets say it is widening its product line. Risks the sources mention: a single large customer and a pending lawsuit.",
+      "case": {
+        "why": "Made-up example. WTCH1 reported its quarter this week, and its sales grew faster than in any quarter for two years.",
+        "strengths": [
+          "Sales rose 14% on the year, its fastest growth in eight quarters.",
+          "It has paid a dividend for 14 years and has not lowered it in nine."
+        ],
+        "weaknesses": [
+          "One customer brings in about a third of its sales.",
+          "A pending lawsuit could cost it more than a year's profit, its filing says."
+        ],
+        "figures": {
+          "price": "52.10",
+          "price_date": "2026-11-13",
+          "period_end": "2026-09-30",
+          "eps": "2.35",
+          "net_income": "410000000",
+          "equity": "2300000000",
+          "long_term_debt": "900000000",
+          "dividend_ttm": "0.88",
+          "dividend_years": 14,
+          "dividend_years_uncut": 9,
+          "free_cash_flow": [
+            {
+              "end": "2023-12-31",
+              "amount": "310000000"
+            },
+            {
+              "end": "2024-12-31",
+              "amount": "350000000"
+            },
+            {
+              "end": "2025-12-31",
+              "amount": "390000000"
+            }
+          ]
+        }
+      },
       "sources": [
         {
           "url": "https://news.example.com/wtch1-quarterly-results",
@@ -20,6 +57,29 @@
       "kind": "candidate",
       "symbol": "CAND1",
       "text": "Made-up example. CAND1 is not held or watched. An example trade paper reports it won a long contract, and its latest filing shows debt falling for a third quarter.",
+      "case": {
+        "why": "Made-up example. CAND1 won the largest contract in its history.",
+        "strengths": [
+          "The contract runs for ten years.",
+          "Its debt fell for a third quarter."
+        ],
+        "weaknesses": [
+          "It lost money in two of its last four quarters.",
+          "The contract can be ended with 90 days' notice."
+        ],
+        "figures": {
+          "price": "18.40",
+          "price_date": "2026-11-13",
+          "period_end": "2026-09-30",
+          "eps": "-0.22",
+          "net_income": "-31000000",
+          "equity": "640000000",
+          "long_term_debt": "210000000",
+          "dividend_ttm": "0",
+          "dividend_years": 0,
+          "dividend_years_uncut": 0
+        }
+      },
       "sources": [
         {
           "url": "https://trade.example.net/cand1-contract",

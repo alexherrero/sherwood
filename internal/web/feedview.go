@@ -54,6 +54,8 @@ type feedItemView struct {
 	// Text is the AI's words, shown as escaped plain text.
 	Text    string
 	Sources []sourceView
+	// Case is a candidate's whole case, or nil when it came without one.
+	Case *caseView
 	// Arrived is when the upload holding the item arrived.
 	Arrived string
 	// Watched is true when a candidate is already on the watchlist in
@@ -63,6 +65,18 @@ type feedItemView struct {
 	// file gives the candidate no sector, so the tap would be refused; the
 	// view says how to add it instead.
 	NeedsSector bool
+}
+
+// caseView is a candidate's whole case. Its words are the AI's; Fits is
+// sherwood's own work on the figures the AI found (see ideafit.go).
+type caseView struct {
+	Why        string
+	Strengths  []string
+	Weaknesses []string
+	Fits       []fitView
+	// FiguresTo is the end of the period the figures cover, or "" without
+	// figures.
+	FiguresTo string
 }
 
 // sourceView is one source link as a page shows it.
@@ -116,6 +130,15 @@ func (s *Server) feedIn(ctx context.Context, tx *sql.Tx, r *http.Request) (feedD
 	}
 	for _, c := range candidates {
 		v := itemView(c)
+		if c.Case != nil {
+			v.Case = &caseView{Why: c.Case.Why, Strengths: c.Case.Strengths, Weaknesses: c.Case.Weaknesses,
+				Fits: fits(s.strategy.Strategies, c.Symbol, c.Case.Figures)}
+			if c.Case.Figures != nil {
+				if end, err := time.Parse(time.DateOnly, c.Case.Figures.PeriodEnd); err == nil {
+					v.Case.FiguresTo = end.Format("2 Jan 2006")
+				}
+			}
+		}
 		v.Watched = slices.Contains(watched, c.Symbol)
 		v.NeedsSector = !v.Watched && needs && s.strategy.Sectors[c.Symbol] == ""
 		d.Candidates = append(d.Candidates, v)

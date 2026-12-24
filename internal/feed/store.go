@@ -64,10 +64,18 @@ func Save(ctx context.Context, w *sql.DB, at time.Time, f Feed) (Upload, error) 
 		if it.Kind == SignalExplanation {
 			key = it.SignalKey
 		}
+		var whole any
+		if it.Case != nil {
+			b, err := json.Marshal(it.Case)
+			if err != nil {
+				return Upload{}, fmt.Errorf("feed: saving an item: %w", err)
+			}
+			whole = string(b)
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO feed_items (upload_id, kind, symbol, signal_key, text, sources)
-			 VALUES (?, ?, ?, ?, ?, ?)`,
-			up.ID, string(it.Kind), it.Symbol, key, it.Text, string(sources)); err != nil {
+			`INSERT INTO feed_items (upload_id, kind, symbol, signal_key, text, sources, whole_case)
+			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			up.ID, string(it.Kind), it.Symbol, key, it.Text, string(sources), whole); err != nil {
 			return Upload{}, fmt.Errorf("feed: saving a %s for %s: %w", it.Kind, it.Symbol, err)
 		}
 	}
@@ -98,7 +106,7 @@ func LatestUpload(ctx context.Context, q Querier) (*Upload, error) {
 
 // itemColumns are the columns readItems scans, from feed_items i joined to
 // feed_uploads u.
-const itemColumns = `i.id, i.upload_id, u.at, i.kind, i.symbol, coalesce(i.signal_key, ''), i.text, i.sources`
+const itemColumns = `i.id, i.upload_id, u.at, i.kind, i.symbol, coalesce(i.signal_key, ''), i.text, i.sources, coalesce(i.whole_case, '')`
 
 // LatestCandidates reads the candidates of the newest upload, in the file's
 // order. It is empty when there has been no upload, or the newest had none.
@@ -157,8 +165,8 @@ func readItems(ctx context.Context, q Querier, query string, args ...any) ([]Sto
 	out := []Stored{}
 	for rows.Next() {
 		var s Stored
-		var at, kind, sources string
-		if err := rows.Scan(&s.ID, &s.UploadID, &at, &kind, &s.Symbol, &s.SignalKey, &s.Text, &sources); err != nil {
+		var at, kind, sources, whole string
+		if err := rows.Scan(&s.ID, &s.UploadID, &at, &kind, &s.Symbol, &s.SignalKey, &s.Text, &sources, &whole); err != nil {
 			return nil, fmt.Errorf("feed: reading items: %w", err)
 		}
 		s.Kind = Kind(kind)
@@ -167,6 +175,11 @@ func readItems(ctx context.Context, q Querier, query string, args ...any) ([]Sto
 		}
 		if err := json.Unmarshal([]byte(sources), &s.Sources); err != nil {
 			return nil, fmt.Errorf("feed: reading item %d's sources: %w", s.ID, err)
+		}
+		if whole != "" {
+			if err := json.Unmarshal([]byte(whole), &s.Case); err != nil {
+				return nil, fmt.Errorf("feed: reading item %d's case: %w", s.ID, err)
+			}
 		}
 		out = append(out, s)
 	}
