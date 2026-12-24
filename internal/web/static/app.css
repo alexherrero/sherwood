@@ -2006,6 +2006,28 @@ input[type="checkbox"] {
   font-weight: 600;
 }
 
+.points {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-left: 1.25em;
+}
+
+/* One strategy under an idea, with its tests as rows. */
+.fit + .fit {
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--line-subtle);
+}
+
+.fit-head {
+  margin: 0;
+}
+
+.fit-head .row-meta {
+  display: block;
+}
+
 .idea-more[open] .idea-open,
 .idea-more:not([open]) .idea-close {
   display: none;

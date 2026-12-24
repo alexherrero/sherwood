@@ -64,6 +64,9 @@ type Item struct {
 	SignalKey string `json:"signal_key,omitempty"`
 	// Text is the item's words, shown as escaped plain text.
 	Text string `json:"text"`
+	// Case is a candidate's whole case, and only a candidate's. It is nil on
+	// one that came without it.
+	Case *Case `json:"case,omitempty"`
 	// Sources are the links the item rests on: at least one.
 	Sources []Source `json:"sources"`
 }
@@ -193,6 +196,14 @@ func checkItem(it Item, known Known) string {
 	}
 	if n := utf8.RuneCountInString(it.Text); n > MaxText {
 		return fmt.Sprintf("text is %d characters, more than %d", n, MaxText)
+	}
+	if it.Case != nil {
+		if it.Kind != Candidate {
+			return "only a candidate has a case"
+		}
+		if reason := checkCase(*it.Case); reason != "" {
+			return reason
+		}
 	}
 	if len(it.Sources) == 0 {
 		return "no source"

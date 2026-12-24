@@ -64,6 +64,47 @@
 <p class="card-body feed-text">{{$c.Text}}</p>
 <details class="idea-more">
 <summary><span class="idea-open">Read the whole case</span><span class="idea-close">Show less</span>{{with $c.Sources}} · {{len .}} {{if eq (len .) 1}}source{{else}}sources{{end}}{{end}}<span class="visually-hidden"> for {{$c.Symbol}}</span></summary>
+{{with $c.Case -}}
+<h3 class="field-label">Why it came up</h3>
+<p class="feed-text">{{.Why}}</p>
+<h3 class="field-label">What's strong</h3>
+<ul class="points">
+{{- range .Strengths}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+<h3 class="field-label">What's not</h3>
+<ul class="points">
+{{- range .Weaknesses}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+<h3 class="field-label">How it fits your strategies</h3>
+{{if .Fits -}}
+<p class="field-hint">Sherwood's own check of figures the AI found, for results to {{.FiguresTo}}. A strategy buys only on prices and filings sherwood fetches itself.</p>
+{{- range .Fits}}
+<div class="fit">
+<p class="fit-head"><strong>{{.Strategy}}</strong> <span class="row-meta">{{.Words}}</span></p>
+{{- if .Tests}}
+<ul class="rows">
+{{- range .Tests}}
+<li class="row order-check"><span class="row-label">{{.Words}}</span><span class="badge{{with .Badge}} {{.}}{{end}}">{{.Outcome}}</span></li>
+{{- end}}
+</ul>
+{{- end}}
+{{- with .Signal}}
+<p class="field-hint">{{.}} That needs price history, which sherwood fetches once a stock is watched.</p>
+{{- end}}
+<p class="field-hint">{{.Reach}}</p>
+</div>
+{{- end}}
+{{- else -}}
+<p class="field-hint">This idea came without company figures, as a fund's does, so there is nothing to hold against your strategies' tests.</p>
+{{- end}}
+{{- else -}}
+<p class="field-hint">This idea came with its summary only.</p>
+{{- end}}
+<h3 class="field-label">Sources</h3>
 {{template "sources" $c.Sources}}
 </details>
 {{if $c.Watched -}}

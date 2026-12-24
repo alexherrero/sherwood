@@ -10,7 +10,7 @@ Sherwood must already be running on the NAS, as in [Install sherwood on the NAS]
 
 The job is one script, `deploy/mac/research-job.sh`, and it runs three steps in order. It stops at the first one that fails.
 
-1. **Fetch the export.** `sherwood research-export` asks the NAS for the research export with the feed token. The export lists the stocks you hold and watch, their last 30 closing prices, each one's dividends and company figures from its SEC filings, and the latest signals with the rules' own reasons. It holds no share counts, costs, cash, balances or account details.
+1. **Fetch the export.** `sherwood research-export` asks the NAS for the research export with the feed token. The export lists the stocks you hold and watch, their last 30 closing prices, each one's dividends and company figures from its SEC filings, and the latest signals with the rules' own reasons. It holds no share counts, costs, cash, balances or account details, and not your strategies: the app compares an idea with them itself.
 2. **Research.** Claude runs headless under your own Claude login, with the research skill from the repo. It can read its inputs, search the web, fetch public web pages, and write files in its own output folder, and nothing else. It has no shell, never sees the feed token, and has no way to send anything to the NAS. It writes one file, `out/feed.json`. The feed covers stocks and funds only: a coin you hold is in the export, but gets no note.
 3. **Check and upload.** `sherwood research-upload` checks the file with the same code the NAS runs, then uploads it with the feed token. The NAS checks it again as it arrives, keeps the items that pass, and answers with what it kept and dropped.
 
@@ -119,7 +119,7 @@ The script prints a dated line as each step starts. The research step takes a fe
 }
 ```
 
-The script ends with `done`. Open Holdings on your phone and tap AI Ideas: it should say when the feed arrived and how many items were kept, and show the new candidates with their sources. Portfolio should show a note under each holding, and an approval card for a signal should show the feed's explanation beside the rule's reason.
+The script ends with `done`. Open Holdings on your phone and tap AI Ideas: it should say when the feed arrived and how many items were kept, and show the new candidates. **Read the whole case** opens each one: why it came up, what's strong, what's not, how it does on each strategy's tests, and its sources. Portfolio should show a note under each holding, and an approval card for a signal should show the feed's explanation beside the rule's reason.
 
 Read a few items against their sources. If anything tells you what to do, such as "buy", "sell" or a target price, the session broke the skill's one rule. Note it and look into it before you leave the job running.
 
