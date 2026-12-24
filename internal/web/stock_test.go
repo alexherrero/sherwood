@@ -76,9 +76,9 @@ func TestStockDetailChartsEachRange(t *testing.T) {
 	if got := chartPoints(t, body); got != 4 {
 		t.Errorf("the default range has %d points, want 4 (a month of closes)", got)
 	}
-	wantIn(t, body, `<a href="/stock/AAAA" aria-current="true">1M</a>`,
+	wantIn(t, body, `<a href="/stock/AAAA?range=1m" aria-current="true">1M</a>`,
 		`<a href="/stock/AAAA?range=1w">1W</a>`, `<a href="/stock/AAAA?range=3m">3M</a>`, `<a href="/stock/AAAA?range=1y">1Y</a>`,
-		`<figure class="chart chart--up">`,
+		`<figure class="chart chart--up" data-read=`,
 		"Price chart for the past month: $17.00 on Tue 20 Oct 2026, $21.00 on Fri 13 Nov 2026, &#43;$4.00, up 23.5%.")
 	for _, c := range []struct {
 		rng  string

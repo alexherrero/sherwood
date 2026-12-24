@@ -683,7 +683,7 @@ func TestHomeLinksToTheOrders(t *testing.T) {
 	f.assignTo("steady", "BBB", "5")
 	f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	// Home's bar is one link to Orders.
-	wantIn(t, f.page("/"), "1 order goes out", `<a class="card home-waiting" href="/approvals">`)
+	wantIn(t, f.page("/"), "1 order goes out", `<a class="card home-waiting" id="orders-bar" data-live href="/approvals">`)
 	f.propose(signals.KindTrim, "BBB", "4", "")
 	wantIn(t, f.page("/"), "2 orders go out")
 }

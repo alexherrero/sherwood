@@ -81,3 +81,20 @@
 </ul>
 {{- end}}
 {{- end}}
+
+{{/* chart draws one line with its shading. */}}
+{{define "chart" -}}
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<path class="chart-area" d="{{.Area}}"/>
+{{- range .Marks}}
+<line class="chart-ref {{.Class}}" x1="0" y1="{{.Y}}" x2="{{.X2}}" y2="{{.Y}}"/>
+{{- end}}
+<path class="chart-line" d="{{.Line}}"/>
+<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+</svg>
+{{- end}}
+
+{{/* chart-read is the line under a chart that says the point under your
+     finger. Without the script it stays hidden. */}}
+{{define "chart-read"}}<p class="chart-read" hidden>Touch the chart to read any point.</p>{{end}}

@@ -69,6 +69,11 @@ type chartView struct {
 	// first.
 	Trend string
 	Marks []chartMark
+	// Read is the points for the script to read out under a finger (see
+	// chartRead), or "" for a sparkline.
+	Read string
+
+	points []chartPoint
 }
 
 // ViewBox is the SVG viewBox attribute's value.
@@ -128,6 +133,7 @@ func draw(closes []money.Price, refs []chartRef, width, height, pad int) (chartV
 		b.WriteString(strconv.Itoa(x(i)))
 		b.WriteByte(',')
 		b.WriteString(strconv.Itoa(y(cents)))
+		v.points = append(v.points, chartPoint{X: x(i), Y: y(cents)})
 	}
 	v.Line = b.String()
 	v.Area = v.Line + "L" + strconv.Itoa(width) + "," + strconv.Itoa(height) + "L0," + strconv.Itoa(height) + "Z"
@@ -169,6 +175,9 @@ type lineSeries struct {
 type linePoint struct {
 	date time.Time
 	bp   int64
+	// value is the line's value in words, or "" for a line that shows only
+	// its change.
+	value string
 }
 
 // lineView is one line drawn: its path and its end. Its name is on the page
@@ -187,6 +196,8 @@ type linesView struct {
 	// Zero is the height of the 0% line.
 	Zero  int
 	Lines []lineView
+	// Read is the points for the script to read out under a finger.
+	Read string
 }
 
 // ViewBox is the SVG viewBox attribute's value.
@@ -201,9 +212,10 @@ var chartSeries = []string{"chart-series--1", "chart-series--2", "chart-series--
 const chartTotal = "chart-series--total"
 
 // drawLines draws the lines against dates, the chart's x axis in order. A
-// line missing a date is drawn straight across it. It reports false when
-// there are fewer than two dates or no line.
-func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
+// line missing a date is drawn straight across it. words says each date when
+// the chart is read under a finger. It reports false when there are fewer than
+// two dates or no line.
+func drawLines(lines []lineSeries, dates []time.Time, words func(time.Time) string) (linesView, bool) {
 	if len(dates) < 2 || len(lines) == 0 {
 		return linesView{}, false
 	}
@@ -230,10 +242,26 @@ func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
 	x := func(d time.Time) int { return int(int64(index[d]) * plot / last) }
 
 	v := linesView{Width: width, Height: height, Zero: y(0)}
+	var read chartRead
+	for _, d := range dates {
+		read.X = append(read.X, x(d))
+		read.When = append(read.When, words(d))
+	}
 	n := 0
 	for _, l := range lines {
 		var b strings.Builder
+		rl := readLine{Name: l.Name, Y: make([]int, len(dates)), Move: make([]string, len(dates))}
+		for j := range rl.Y {
+			rl.Y[j] = noPoint
+		}
+		if l.Total {
+			rl.Value = make([]string, len(dates))
+		}
 		for j, p := range l.points {
+			rl.Y[index[p.date]], rl.Move[index[p.date]] = y(p.bp), bpWords(p.bp)
+			if l.Total {
+				rl.Value[index[p.date]] = p.value
+			}
 			if j == 0 {
 				b.WriteByte('M')
 			} else {
@@ -249,8 +277,11 @@ func drawLines(lines []lineSeries, dates []time.Time) (linesView, bool) {
 			class = chartSeries[n%len(chartSeries)]
 			n++
 		}
+		rl.Class = class
+		read.Lines = append(read.Lines, rl)
 		v.Lines = append(v.Lines, lineView{Name: l.Name, Path: b.String(), Class: class,
 			Last: chartPoint{X: x(end.date), Y: y(end.bp)}})
 	}
+	v.Read = read.String()
 	return v, true
 }

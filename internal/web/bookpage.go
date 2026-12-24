@@ -99,6 +99,11 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 			values = append(values, pr)
 		}
 		if c, ok := drawChart(values, nil); ok {
+			var when, worth, moves []string
+			for _, p := range in {
+				when, worth, moves = append(when, day(p.date)), append(worth, cents(p.value)), append(moves, pctOf(p.value, in[0].value))
+			}
+			c.read(when, worth, moves)
 			d.Chart = &c
 			first, last := in[0], in[len(in)-1]
 			d.ChartText = fmt.Sprintf("Chart of the book's value over %s: %s on %s, %s on %s, %s.", d.RangeWords,

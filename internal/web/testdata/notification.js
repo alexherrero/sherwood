@@ -50,6 +50,8 @@ function appPage() {
     },
     document: {
       addEventListener() {},
+      querySelector: () => null,
+      querySelectorAll: () => [],
       getElementById: (id) => (id === 'main' ? main : null),
       createElement: () => ({ setAttribute() {} }),
     },

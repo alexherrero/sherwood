@@ -6,7 +6,7 @@
 {{if .Unpriced -}}
 <p class="summary-total summary-total--none">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
 {{- else -}}
-<p class="summary-total">{{if .Total}}{{.Total}}<span class="row-meta">{{if .Book}}This book, with its cash{{else}}Total with cash{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+<p class="summary-total" id="total" data-live>{{if .Total}}{{.Total}}<span class="row-meta">{{if .Book}}This book, with its cash{{else}}Total with cash{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
 {{with .AccountDay}}{{template "day" .}}{{else}}{{with .DayChange}}{{template "day" .}}{{else}}{{with .DayWhy}}<p class="summary-day summary-day--why">{{.}}</p>{{end}}{{end}}{{end}}
 {{- end}}
 {{- else if .HasCash -}}
@@ -156,7 +156,7 @@
 {{if .Book -}}
 <p class="field-hint book-note">Showing {{if eq .Book "unassigned"}}the unassigned shares and cash{{else}}{{.Book}}{{end}} only. <a href="/strategies/{{.Book}}">Open its page</a></p>
 {{- end}}
-<section class="card stock-list" aria-labelledby="holdings">
+<section class="card stock-list" id="holdings-list" data-live aria-labelledby="holdings">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="holdings">Holdings · {{.Count}}</h2>
 {{if and .Holdings (not .Unpriced)}}<span class="list-gain"><span class="gain-pill delta {{.Gain.Class}}">{{template "arrow" .Gain.Class}}{{.Gain.Text}}</span> vs cost</span>{{end}}
@@ -189,7 +189,7 @@
 </div>
 {{if not (or .Ideas .Book) -}}
 <div class="col-side">
-<section class="card stock-list" aria-labelledby="watchlist">
+<section class="card stock-list" id="watch-list" data-live aria-labelledby="watchlist">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="watchlist">Watchlist · {{len .Watchlist}}</h2>
 <a class="add-link" href="/portfolio?show=ideas"><span aria-hidden="true">+ </span>Add</a>
@@ -217,4 +217,4 @@
 {{- end}}
 {{define "arrow"}}{{if eq . "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq . "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{end}}
 {{define "spark"}}<svg class="spark {{.Trend}}" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false"><path class="spark-line" d="{{.Line}}"/></svg>{{end}}
-{{define "day"}}<p class="summary-day">Today <span class="delta {{.Class}}">{{.Text}}</span></p>{{end}}
+{{define "day"}}<p class="summary-day" id="day" data-live>Today <span class="delta {{.Class}}">{{.Text}}</span></p>{{end}}

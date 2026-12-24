@@ -1,7 +1,7 @@
 {{define "content" -}}
 {{with .Data -}}
 <header class="page-head stock-head chart-head">
-<div class="head-figures">
+<div class="head-figures" id="figures" data-live>
 <h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
 {{if .Hand}}<a class="page-link" href="#hand-order">Buy or sell</a>{{end}}
 <div class="summary-top">
@@ -9,16 +9,12 @@
 {{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="pill-when"> over {{$.Data.RangeWords}}</span></span>{{end}}
 </div>
 </div>
-<div class="head-chart">
+<div class="head-chart" id="chart" data-live>
 {{with .Chart -}}
-<figure class="chart {{.Trend}}">
-<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
-<path class="chart-area" d="{{.Area}}"/>
-<path class="chart-line" d="{{.Line}}"/>
-<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
-<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
-</svg>
+<figure class="chart {{.Trend}}" data-read="{{.Read}}">
+{{template "chart" .}}
 <figcaption class="visually-hidden">{{$.Data.ChartText}}</figcaption>
+{{template "chart-read"}}
 </figure>
 {{- else -}}
 <p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>

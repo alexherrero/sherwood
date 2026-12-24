@@ -55,6 +55,12 @@ func (d homeData) NeedsYou() bool {
 	return d.Live || d.Switch.On || d.Result != nil || d.CloseFailed() || d.Orders.Held != "" || d.Orders.Asking > 0
 }
 
+// State changes when the page's own shape does, such as a halt or a failed run,
+// so an open page knows to load itself again rather than refresh its figures.
+func (d homeData) State() string {
+	return fmt.Sprintf("%t %t %d %t %s", d.NeedsYou(), d.Switch.On, len(d.Switch.Halts), d.CloseFailed(), d.Orders.Held)
+}
+
 // CloseFailed is true when the latest after-close run failed.
 func (d homeData) CloseFailed() bool { return d.LastClose != nil && d.LastClose.Outcome == "Failed" }
 

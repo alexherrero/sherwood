@@ -1,7 +1,7 @@
 {{define "content" -}}
 {{with .Data -}}
 <header class="page-head stock-head{{if .HasPrice}} chart-head{{end}}">
-<div class="head-figures">
+<div class="head-figures" id="figures" data-live>
 <h1>{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}</h1>
 {{if .HasPrice -}}
 <div class="stock-quote">
@@ -12,19 +12,12 @@
 {{- end}}
 </div>
 {{if .HasPrice -}}
-<div class="head-chart">
+<div class="head-chart" id="chart" data-live>
 {{with .Chart -}}
-<figure class="chart {{.Trend}}">
-<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
-<path class="chart-area" d="{{.Area}}"/>
-{{- range .Marks}}
-<line class="chart-ref {{.Class}}" x1="0" y1="{{.Y}}" x2="{{.X2}}" y2="{{.Y}}"/>
-{{- end}}
-<path class="chart-line" d="{{.Line}}"/>
-<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
-<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
-</svg>
+<figure class="chart {{.Trend}}" data-read="{{.Read}}">
+{{template "chart" .}}
 <figcaption class="visually-hidden">{{$.Data.ChartText}}</figcaption>
+{{template "chart-read"}}
 {{with .Marks -}}
 <ul class="chart-key" aria-hidden="true">
 {{- range .}}

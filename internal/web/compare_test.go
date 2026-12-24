@@ -143,7 +143,7 @@ func TestStrategiesShowsEachStrategysFigures(t *testing.T) {
 		`<g class="chart-series--total">`, `<g class="chart-series--1">`, `<g class="chart-series--2">`,
 		`</svg>Account</span>`, `<svg class="swatch chart-series--1"`, `<svg class="swatch chart-series--2"`,
 		"<figcaption class=\"visually-hidden\">Chart of the whole account&#39;s and each strategy&#39;s value over the past three months, as a change from the start: the whole account −14.7% to Mon 2 Nov 2026; example-trend −8.3% to Mon 16 Nov 2026; example-pullback &#43;10.0% to Mon 2 Nov 2026.</figcaption>",
-		`<a href="/"`+` aria-current="true">3M</a>`, `<a href="/?range=1w">1W</a>`)
+		`<a href="/?range=3m" aria-current="true">3M</a>`, `<a href="/?range=1w">1W</a>`)
 	inOrder(t, body, `<g class="chart-series--total">`, `<g class="chart-series--1">`)
 	// The account's own change stands above its line.
 	wantIn(t, body, `Past 3 months <span class="delta delta--down"><span aria-hidden="true">▼ </span>−14.7%</span>`)
@@ -184,14 +184,14 @@ func TestTheAccountLineAddsEveryBook(t *testing.T) {
 
 func TestTheLinesChartNeedsTwoDates(t *testing.T) {
 	d0 := date(t, "2026-11-16")
-	if _, ok := drawLines([]lineSeries{{Name: "a", points: []linePoint{{date: d0, bp: 0}}}}, nil); ok {
+	if _, ok := drawLines([]lineSeries{{Name: "a", points: []linePoint{{date: d0, bp: 0}}}}, nil, day); ok {
 		t.Error("drew a chart with no dates")
 	}
 	d1 := date(t, "2026-11-17")
 	c, ok := drawLines([]lineSeries{
 		{Name: "a", points: []linePoint{{date: d0, bp: 0}, {date: d1, bp: 500}}},
 		{Name: "b", points: []linePoint{{date: d0, bp: 0}, {date: d1, bp: 480}}},
-	}, []time.Time{d0, d1})
+	}, []time.Time{d0, d1}, day)
 	if !ok || len(c.Lines) != 2 {
 		t.Fatalf("chart %+v, %v", c, ok)
 	}

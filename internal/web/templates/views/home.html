@@ -1,6 +1,6 @@
 {{define "content" -}}
 {{with .Data -}}
-<header class="page-head home-head{{if not .NeedsYou}} home-head--money{{end}}">
+<header class="page-head home-head{{if not .NeedsYou}} home-head--money{{end}}" data-state="{{.State}}">
 <h1>Home</h1>
 {{if not .Switch.On}}<a class="stop-link" href="#stop">Stop</a>{{end}}
 {{if not .NeedsYou}}{{template "home-money" .}}{{end}}
@@ -72,7 +72,7 @@
 <div class="col-main">
 {{if not .NeedsYou}}{{template "home-orders" .}}{{end}}
 {{with .Compare -}}
-<section class="card stock-list" aria-labelledby="home-strategies">
+<section class="card stock-list" id="strategy-list" data-live aria-labelledby="home-strategies">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="home-strategies">Strategies</h2>
 {{if .Recorded}}<span class="card-subtitle">Over {{.RangeWords}}</span>{{end}}
@@ -107,7 +107,7 @@
 {{- end}}
 </div>
 <div class="col-side">
-<p class="home-status"><a href="/activity?show=jobs">{{if .PricesChecked}}Prices checked for {{.PricesChecked}}{{else}}Prices not checked yet{{end}} · {{if .Next.Known}}Next: {{.Next.Name}}, {{.Next.At}}{{else}}The schedule is not known{{end}}<span aria-hidden="true"> ›</span></a></p>
+<p class="home-status" id="status" data-live><a href="/activity?show=jobs">{{if .PricesChecked}}Prices checked for {{.PricesChecked}}{{else}}Prices not checked yet{{end}} · {{if .Next.Known}}Next: {{.Next.Name}}, {{.Next.At}}{{else}}The schedule is not known{{end}}<span aria-hidden="true"> ›</span></a></p>
 {{if not .Switch.On}}{{template "stop-card" $}}{{end}}
 </div>
 </div>
@@ -117,7 +117,7 @@
 {{/* home-orders is the bar for the orders going out or waiting. */}}
 {{define "home-orders" -}}
 {{with .Orders}}{{if .Total -}}
-<a class="card home-waiting" href="/approvals">
+<a class="card home-waiting" id="orders-bar" data-live href="/approvals">
 <span class="home-waiting-count" aria-hidden="true">{{.Total}}</span>
 <span class="home-waiting-text"><strong>{{if .Held}}{{.Total}} {{if eq .Total 1}}order{{else}}orders{{end}} on hold{{else if .Asking}}{{.Asking}} {{if eq .Asking 1}}order needs{{else}}orders need{{end}} your approval{{else}}{{.Going}} {{if eq .Going 1}}order goes{{else}}orders go{{end}} out{{end}}</strong><span class="row-meta">{{if .Held}}{{.Held}}{{else}}{{with .When}}{{if $.Orders.Asking}}By {{end}}{{.}}{{else}}At different times{{end}}{{if not .Asking}}, unless you decline{{end}}{{end}}</span></span>
 <span class="home-waiting-go">Review<span aria-hidden="true"> ›</span></span>
@@ -129,7 +129,7 @@
      green: in the page's head, or in a panel of its own below anything that
      needs you. */}}
 {{define "home-money" -}}
-<section class="card portfolio-summary" aria-label="Account value">
+<section class="card portfolio-summary" id="account" data-live aria-label="Account value">
 {{with .Portfolio -}}
 {{if not .Imported -}}
 {{if .HasCash -}}
@@ -152,11 +152,11 @@
 {{- end}}
 </section>
 {{with .Compare}}{{if .Recorded -}}
-<section class="card compare-chart" aria-labelledby="compare-title">
+<section class="card compare-chart" id="compare" data-live aria-labelledby="compare-title">
 <h2 class="visually-hidden" id="compare-title">Change in value</h2>
 {{with .Account}}<p class="compare-account"><span class="series"><svg class="swatch chart-series--total" viewBox="0 0 60 12" aria-hidden="true" focusable="false"><path class="chart-line" d="M0,6L60,6"/></svg>Account</span> <span class="compare-range">{{$.Compare.RangeShort}} <span class="delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}</span></span></p>{{end}}
 {{with .Chart -}}
-<figure class="chart chart--lines">
+<figure class="chart chart--lines" data-read="{{.Read}}">
 <svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
 <line class="chart-ref" x1="0" y1="{{.Zero}}" x2="{{.Width}}" y2="{{.Zero}}"/>
 {{- range .Lines}}
@@ -167,6 +167,7 @@
 {{- end}}
 </svg>
 <figcaption class="visually-hidden">{{$.Compare.ChartText}}</figcaption>
+{{template "chart-read"}}
 </figure>
 {{- else -}}
 <p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
