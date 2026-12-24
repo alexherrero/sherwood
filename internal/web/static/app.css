@@ -1482,6 +1482,75 @@ input[type="checkbox"] {
   fill-opacity: 0.25;
 }
 
+/* Reading a chart: a finger slides along it while the page still scrolls. */
+figure[data-read] .chart-svg {
+  touch-action: pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+  cursor: crosshair;
+}
+
+figure[role="slider"]:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: var(--radius-sm);
+}
+
+.chart-cross {
+  stroke: var(--text);
+  stroke-width: 3;
+  stroke-opacity: 0.55;
+}
+
+.chart-read {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 0 var(--space-3);
+  min-height: 1.5rem;
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart-read[hidden] {
+  display: none;
+}
+
+/* Home's chart reads two lines: the account, and the strategy you touched. */
+.chart--lines .chart-read {
+  min-height: 4.5rem;
+}
+
+.chart--lines .chart-read-when,
+.chart--lines .chart-read-line {
+  flex: 1 0 100%;
+}
+
+.chart-read-line {
+  display: inline-flex;
+  gap: var(--space-2);
+  color: var(--text);
+}
+
+.chart-read-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chart-read-value {
+  font-weight: 700;
+}
+
+.chart-read-line .delta {
+  font-weight: 600;
+}
+
 .chart-ref {
   stroke: var(--muted);
   stroke-width: 2.5;

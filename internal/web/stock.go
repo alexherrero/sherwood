@@ -58,9 +58,9 @@ func sourceName(s string) string {
 	return s
 }
 
-// rangeOf reads the range parameter; anything else is one month.
+// rangeOf is the range asked for or last picked; anything else is one month.
 func rangeOf(r *http.Request) stockRange {
-	k := r.URL.Query().Get("range")
+	k := askedRange(r)
 	for _, sr := range stockRanges {
 		if sr.key == k {
 			return sr
@@ -231,6 +231,11 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 			}
 		}
 		if c, ok := drawChart(closes, refs); ok {
+			var when, worth, moves []string
+			for _, b := range hist {
+				when, worth, moves = append(when, day(b.Date)), append(worth, dollars(b.Close.Money())), append(moves, pctOf(b.Close.Money(), hist[0].Close.Money()))
+			}
+			c.read(when, worth, moves)
 			d.Chart = &c
 			first, last := hist[0], hist[len(hist)-1]
 			move := gainOf(last.Close.Money(), first.Close.Money())
@@ -305,10 +310,10 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 // PageTitle names the page after the stock.
 func (d stockData) PageTitle() string { return d.Symbol }
 
-// stockHref is a stock's page with a chart range; the default range, or "",
-// has no parameter.
+// stockHref is a stock's page with a chart range; "" names none, and the page
+// opens on the range last picked.
 func stockHref(sym, rangeKey string) string {
-	if rangeKey == "" || rangeKey == stockRanges[1].key {
+	if rangeKey == "" {
 		return stockPrefix + sym
 	}
 	return stockPrefix + sym + "?range=" + rangeKey

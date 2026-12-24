@@ -273,7 +273,7 @@ func TestPortfolioValuesHoldingsFromStoredCloses(t *testing.T) {
 		"Holdings $1,110,850.01,",
 		`<span class="gain-pill delta delta--down"><span aria-hidden="true">▼ </span>−$123,381.17, down 10.0%</span>`,
 		"Cash $2,500.00",
-		`<p class="summary-total">$1,113,350.01<span class="row-meta">Total with cash</span></p>`,
+		`<p class="summary-total" id="total" data-live>$1,113,350.01<span class="row-meta">Total with cash</span></p>`,
 		// The rows: AAAA's value at its newest close, the fractional BBBB
 		// valued exactly (0.333333 × 300.03), and CCCC's average cost as stored.
 		`$150.00<span class="stock-row-pct delta--up">&#43;20.0%</span>`,
@@ -353,7 +353,7 @@ func TestPortfolioWithoutACashReading(t *testing.T) {
 		"Holdings · 1</h2>",
 		"worked out from sherwood&#39;s own fills",
 		"No cash reading has been recorded yet.",
-		`<p class="summary-total">$11.00<span class="row-meta">Value at the latest close</span></p>`)
+		`<p class="summary-total" id="total" data-live>$11.00<span class="row-meta">Value at the latest close</span></p>`)
 	wantNotIn(t, body, "Total with cash")
 }
 

@@ -38,7 +38,7 @@ func TestPortfolioSummaryShowsTodaysChange(t *testing.T) {
 	// 10 × 15.00 + 4 × 45.00 = 330.00: down $2.00.
 	body := f.page("/portfolio")
 	wantIn(t, body,
-		`<p class="summary-total">$830.00<span class="row-meta">Total with cash</span></p>`,
+		`<p class="summary-total" id="total" data-live>$830.00<span class="row-meta">Total with cash</span></p>`,
 		"Holdings $330.00, invested $325.00 · Cash $500.00",
 		`<span class="gain-pill delta delta--up"><span aria-hidden="true">▲ </span>&#43;$5.00, up 1.5%</span>`,
 		// It stands beside the total, so its share is of 332.00 + 500.00, cash
@@ -115,7 +115,7 @@ func TestARowChangeThatRoundsToZeroIsFlat(t *testing.T) {
 // the list it is about. AI Ideas is not about your money, so it shows neither.
 func TestHoldingsKeepsItsFiguresShort(t *testing.T) {
 	f := portfolioFixture(t)
-	inOrder(t, f.page("/portfolio"), "<h1>Holdings</h1>", `<p class="summary-total">$830.00`, "My Stocks</a>",
+	inOrder(t, f.page("/portfolio"), "<h1>Holdings</h1>", `<p class="summary-total" id="total" data-live>$830.00`, "My Stocks</a>",
 		"Holdings · 2</h2>", "up 1.5%</span> vs cost</span>", `<a class="stock-row"`, "Holdings $330.00, invested $325.00")
 	wantNotIn(t, f.page(ideasPath), "summary-total", "summary-day", "vs cost")
 }

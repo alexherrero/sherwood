@@ -46,9 +46,10 @@ var compareRangeWords = map[string]string{"1w": "the past week", "1m": "the past
 var compareRangeShort = map[string]string{"1w": "Past week", "1m": "Past month",
 	"3m": "Past 3 months", "1y": "Past year", "all": "Since the start"}
 
-// compareRangeOf reads the range parameter; anything else is the default.
+// compareRangeOf is the range asked for or last picked; anything else is the
+// default.
 func compareRangeOf(r *http.Request) stockRange {
-	k := r.URL.Query().Get("range")
+	k := askedRange(r)
 	var def stockRange
 	for _, cr := range compareRanges {
 		if cr.key == k {
@@ -61,16 +62,13 @@ func compareRangeOf(r *http.Request) stockRange {
 	return def
 }
 
-// rangeLinks are the range segments for the page at base, the default
-// range's link carrying no parameter.
+// rangeLinks are the range segments for the page at base. Each names its
+// range, the default's too, because an address without one opens on the range
+// last picked.
 func rangeLinks(base string, rg stockRange) []activityFilter {
 	var out []activityFilter
 	for _, cr := range compareRanges {
-		href := base
-		if cr.key != compareDefault {
-			href += "?range=" + cr.key
-		}
-		out = append(out, activityFilter{Name: cr.name, Href: href, Current: cr.key == rg.key})
+		out = append(out, activityFilter{Name: cr.name, Href: base + "?range=" + cr.key, Current: cr.key == rg.key})
 	}
 	return out
 }
@@ -221,7 +219,7 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 		}
 	}
 	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
-	if c, ok := drawLines(lines, datesOf(rows, from)); ok {
+	if c, ok := drawLines(lines, datesOf(rows, from), day); ok {
 		d.Chart = &c
 		for _, l := range c.Lines {
 			for i := range d.Strategies {
@@ -523,7 +521,7 @@ func lineOf(name string, ps []point) (lineSeries, bool) {
 	l := lineSeries{Name: name}
 	for _, p := range ps {
 		bp := p.value.Decimal().Sub(base).Mul(decimal.NewFromInt(10000)).Div(base).Round(0).IntPart()
-		l.points = append(l.points, linePoint{date: p.date, bp: bp})
+		l.points = append(l.points, linePoint{date: p.date, bp: bp, value: cents(p.value)})
 	}
 	return l, true
 }

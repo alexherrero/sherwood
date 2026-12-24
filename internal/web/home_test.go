@@ -52,9 +52,9 @@ func TestHomeShowsItsSectionsInOrder(t *testing.T) {
 	body := newFixture(t).page("/")
 	inOrder(t, body,
 		`<a class="stop-link" href="#stop">Stop</a>`,
-		`<section class="card portfolio-summary" aria-label="Account value">`,
+		`<section class="card portfolio-summary" id="account" data-live aria-label="Account value">`,
 		`id="home-strategies">Strategies</h2>`,
-		`<p class="home-status">`,
+		`<p class="home-status" id="status" data-live>`,
 		`id="stop-switch">Stop switch</h2>`)
 	wantIn(t, body, "Holdings not imported yet.", "Prices not checked yet",
 		`<section class="card stop-card" id="stop" aria-labelledby="stop-switch">`)
@@ -71,11 +71,11 @@ func TestHomeListsWaitingOrdersWithTheirDeadline(t *testing.T) {
 	f.propose(signals.KindTrim, "BBB", "4", "")
 	body := f.page("/")
 	wantIn(t, body,
-		`<a class="card home-waiting" href="/approvals">`,
+		`<a class="card home-waiting" id="orders-bar" data-live href="/approvals">`,
 		"<strong>2 orders go out</strong>",
 		"9:35 am ET on Tue 17 Nov, unless you decline")
 	// The money opens the page, and the orders follow its chart.
-	inOrder(t, body, `<header class="page-head home-head home-head--money">`, `aria-label="Account value"`,
+	inOrder(t, body, `<header class="page-head home-head home-head--money"`, `aria-label="Account value"`,
 		`class="card home-waiting"`, `id="home-strategies">Strategies</h2>`)
 
 	f = newFixture(t)
