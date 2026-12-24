@@ -2020,8 +2020,28 @@ input[type="checkbox"] {
   border-top: 1px solid var(--line-subtle);
 }
 
+.fit {
+  margin-top: var(--space-3);
+}
+
 .fit-head {
   margin: 0;
+}
+
+/* A test is a line to scan, so it is lighter and closer than other rows. */
+.fit .row {
+  min-height: 0;
+  padding-top: var(--space-2);
+  padding-bottom: var(--space-2);
+}
+
+.fit .row-label {
+  font-size: 0.9375rem;
+  font-weight: 400;
+}
+
+.fit .field-hint {
+  margin-top: var(--space-2);
 }
 
 .fit-head .row-meta {

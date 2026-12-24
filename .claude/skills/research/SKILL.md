@@ -136,9 +136,9 @@ So: one `holding_note` per held stock, one `signal_explanation` per signal on a 
 
 The app shows a candidate's `text` first, and its `case` when the reader opens it. Give every candidate a case, in short plain sentences, with no markup and no links:
 
-- `why`: one or two sentences on why it came up now, and what makes it worth a look.
-- `strengths`: two to four points, each one sentence with its figure or fact.
-- `weaknesses`: two to four points the same way, the most serious first: what could go wrong, what is getting worse, and what the price already expects.
+- `why`: one or two sentences on why it came up now, and what makes it worth a look. Don't repeat `text`.
+- `strengths`: two or three points, each one short sentence with its figure or fact.
+- `weaknesses`: two or three points the same way, the most serious first: what could go wrong, what is getting worse, and what the price already expects.
 - `figures`: the company's figures, or leave `figures` out for a fund. Write each amount as a string of plain digits in US dollars, with no comma, unit, sign other than a minus, or exponent: `"410000000"`, never `"$410 million"`. Write dates as `YYYY-MM-DD`. **Leave a figure out when you cannot find it. Never estimate one.**
   - `price` and `price_date` (needed): a recent closing price above zero, and its date.
   - `period_end` (needed): the last day of the latest quarter or year the results below cover.
