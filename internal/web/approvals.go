@@ -52,6 +52,9 @@ const (
 	// overField names a limit Send anyway goes over, by its check's name: one
 	// for each the page showed.
 	overField = "limit"
+	// atParam names the order the page goes back to after a button on it, and
+	// shows the outcome beside.
+	atParam = "at"
 )
 
 // The send window. The send-orders job in cmd/sherwood sends each session's
@@ -170,7 +173,23 @@ func goesOut(at, now time.Time) string {
 }
 
 func backToApprovals(w http.ResponseWriter, r *http.Request, result string) {
-	http.Redirect(w, r, approvalsPath+"?result="+result, http.StatusSeeOther) //nolint:gosec // a fixed path and one of approvalResults' keys
+	http.Redirect(w, r, approvalsPath+"?result="+result+atOrder(r), http.StatusSeeOther) //nolint:gosec // a fixed path, one of approvalResults' keys and an order's number
+}
+
+// atOrder is the end of the address that brings Orders back to the one order
+// an action was about, so a tap far down the list leaves you there and not at
+// the top. It is "" for an action on many orders or none.
+func atOrder(r *http.Request) string {
+	ids := r.PostForm[orderField]
+	if len(ids) != 1 {
+		return ""
+	}
+	id, err := strconv.ParseInt(ids[0], 10, 64)
+	if err != nil || id <= 0 {
+		return ""
+	}
+	n := strconv.FormatInt(id, 10)
+	return "&" + atParam + "=" + n + "#order-" + n
 }
 
 // errStop ends an action's transaction without a change; the outcome says
@@ -629,7 +648,7 @@ func (s *Server) setAutomatic(w http.ResponseWriter, r *http.Request) {
 
 // tell goes back to Orders with an outcome of its own words.
 func (s *Server) tell(w http.ResponseWriter, r *http.Request, n notice) {
-	http.Redirect(w, r, approvalsPath+"?"+noticeParam+"="+s.proposals.set(n), http.StatusSeeOther)
+	http.Redirect(w, r, approvalsPath+"?"+noticeParam+"="+s.proposals.set(n)+atOrder(r), http.StatusSeeOther) //nolint:gosec // a fixed path, a key of the page's own and an order's number
 }
 
 func (s *Server) failed(w http.ResponseWriter, r *http.Request) {

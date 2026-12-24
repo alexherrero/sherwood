@@ -173,10 +173,15 @@ func (f *fixture) act(path string, id int64, headers map[string][]string) *httpt
 	return f.postSwitch(path, token, c, headers, orderField, strconv.FormatInt(id, 10))
 }
 
-// wantApprovals checks for a 303 back to Approvals with the given result.
+// wantApprovals checks for a 303 back to Approvals with the given result, at
+// the order the action named, if it named one.
 func wantApprovals(t *testing.T, w *httptest.ResponseRecorder, result string) {
 	t.Helper()
-	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/approvals?result="+result {
+	to, at, one := strings.Cut(w.Header().Get("Location"), "&at=")
+	if id, anchor, _ := strings.Cut(at, "#order-"); one && (id == "" || id != anchor) {
+		t.Fatalf("Location %q goes back to one order and shows another", w.Header().Get("Location"))
+	}
+	if w.Code != http.StatusSeeOther || to != "/approvals?result="+result {
 		t.Fatalf("status %d, Location %q; want 303 to /approvals?result=%s\n%s",
 			w.Code, w.Header().Get("Location"), result, w.Body)
 	}
@@ -202,7 +207,7 @@ func TestOrdersShowsEachOrderStillToGo(t *testing.T) {
 	body := f.phonePage("/approvals")
 	id := strconv.FormatInt(buy.ID, 10)
 	wantIn(t, body,
-		"<h1>Orders</h1>", "2 orders go out</h2>", "9:35 am ET on Tue 17 Nov · $1,234.50 of buys",
+		"<h1>Orders</h1>", "2 orders go out</h2>", "9:35 am ET on Tue 17 Nov, unless you decline.", "$1,234.50 of buys",
 		`id="order-`+id+`"`, "AAA", "BBB", "Buy · $1,234.50", "At most $123.45 a share", "Whatever it opens at",
 		"<p>Made-up rule: AAA crossed its made-up line.</p>",
 		`<span class="row-label">Goes out</span><span class="row-value">9:35 am ET on Tue 17 Nov</span>`,
@@ -366,7 +371,7 @@ func TestApproveAllLeavesWhatALimitRefuses(t *testing.T) {
 	f.checker.setPerDay(1)
 	a := f.propose(signals.KindBuy, "AAA", "10", "12.00")
 	b := f.propose(signals.KindBuy, "BBB", "10", "12.00")
-	wantIn(t, f.phonePage("/approvals"), "1 order goes out", "1 of 2 fit", "Approve all 1")
+	wantIn(t, f.phonePage("/approvals"), "1 order goes out", "1 of 2 can go", "Approve all 1")
 
 	wantIn(t, f.all(a.ID, b.ID), "Approved 1 order.", "Not approved: BBB: The day&#39;s orders are at the limit")
 	if f.order(a.ID).State != orders.Approved || f.order(b.ID).State != orders.AwaitingApproval {
@@ -740,7 +745,7 @@ func TestAWaitingOrderCanGoForAWhileAfterItsTime(t *testing.T) {
 	f.setNow(t, "2026-11-17 09:45")
 	page := f.phonePage("/approvals")
 	wantIn(t, page, "1 order is due now", fmt.Sprintf(`order--due" id="order-%d"`, o.ID), `action="/approvals/decline"`)
-	wantNotIn(t, page, "Approve all", "goes out unless", " fit")
+	wantNotIn(t, page, "Approve all", "goes out unless", " can go")
 	f.setNow(t, "2026-11-17 09:51")
 	wantIn(t, f.phonePage("/approvals"), fmt.Sprintf(`order--late" id="order-%d"`, o.ID))
 }
@@ -871,4 +876,54 @@ func TestAPageChecksEachOrderOnce(t *testing.T) {
 			t.Errorf("%s ran the risk check %d times for 3 orders", path, n)
 		}
 	}
+}
+
+// A tap far down the list comes back to its order, which shows the outcome;
+// an action on no order the page still shows says it at the top.
+func TestATapComesBackToItsOrder(t *testing.T) {
+	f := newFixture(t)
+	first := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	second := f.propose(signals.KindBuy, "BBB", "5", "20.00")
+	n := strconv.FormatInt(second.ID, 10)
+	row := func(body string, id int64) string {
+		body = body[strings.Index(body, `id="order-`+strconv.FormatInt(id, 10)+`"`):]
+		body, _, _ = strings.Cut(body, `<li class="order `) // the last row runs to the page's end
+		return body
+	}
+	for _, c := range []struct{ path, result, title string }{
+		{declinePath, "declined", "Declined."}, {undoPath, "undone", "Decline undone."}, {approvePath, "approved", "Approved."},
+	} {
+		w := f.act(c.path, second.ID, fromAddr(phoneAddr))
+		if want := "/approvals?result=" + c.result + "&at=" + n + "#order-" + n; w.Header().Get("Location") != want {
+			t.Fatalf("%s goes back to %q, want %q", c.path, w.Header().Get("Location"), want)
+		}
+		body := f.phonePage(w.Header().Get("Location"))
+		inOrder(t, body, `id="order-`+n+`"`, "<strong>"+c.title+"</strong>")
+		wantNotIn(t, row(body, first.ID), c.title)
+		if got := strings.Count(body, "<strong>"+c.title+"</strong>"); got != 1 {
+			t.Errorf("%q shows %d times, want once", c.title, got)
+		}
+	}
+
+	// An order the page does not show, or a made-up one, leaves it at the top.
+	for _, at := range []string{"", "&at=999", "&at=made-up"} {
+		inOrder(t, f.phonePage("/approvals?result=gone"+at), "That order is no longer waiting.", `id="orders-`)
+	}
+}
+
+// The rule that decides an order's fate is on the page, not behind a tap, and
+// Approve all is the main button only when nothing goes without it.
+func TestOrdersSaysItsRuleAndWhetherApprovingIsNeeded(t *testing.T) {
+	f := newFixture(t)
+	f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	body := f.phonePage("/approvals")
+	wantIn(t, body, `<p class="batch-meta">9:35 am ET on Tue 17 Nov, unless you decline.</p>`,
+		`<button type="submit" class="batch-optional">Approve all 1 (optional)</button>`)
+	wantNotIn(t, body, "won't go")
+
+	f.setAuto("off")
+	body = f.phonePage("/approvals")
+	wantIn(t, body, `<p class="batch-meta">By 9:35 am ET on Tue 17 Nov, or it expires.</p>`,
+		`<button type="submit" class="button button--primary button--full">Approve all 1</button>`)
+	wantNotIn(t, body, "optional)")
 }
