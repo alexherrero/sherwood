@@ -1,22 +1,19 @@
 {{define "content" -}}
 {{with .Data -}}
-<header class="page-head stock-head">
+<header class="page-head stock-head{{if .HasPrice}} chart-head{{end}}">
+<div class="head-figures">
 <a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Holdings</a>
 <h1>{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}</h1>
-</header>
-<div class="columns columns--stock">
-<div class="col-main">
-{{if not .HasPrice -}}
-<section class="card empty-state" aria-label="Price">
-<p class="empty-title">No prices yet.</p>
-<p class="empty-body">They come with the next evening run.</p>
-</section>
-{{- else -}}
-<section class="card stock-price" aria-labelledby="stock-close">
+{{if .HasPrice -}}
 <div class="stock-quote">
 <p class="stock-close"><span id="stock-close">{{.Close}}</span><span class="row-meta">Close of {{.CloseDate}}</span></p>
-{{with .Change}}<span class="gain-pill delta {{.Class}}">{{if eq .Class "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq .Class "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{.Text}}<span class="visually-hidden"> on the day</span></span>{{end}}
+{{with .Change}}<span class="gain-pill delta {{.Class}}">{{if eq .Class "delta--up"}}<span aria-hidden="true">▲ </span>{{else if eq .Class "delta--down"}}<span aria-hidden="true">▼ </span>{{end}}{{.Text}}<span class="pill-when"> on the day</span></span>{{end}}
 </div>
+{{if not .Checked}}<p class="field-hint chart-source">The latest close has not been checked against {{.CheckSource}} yet, so nothing is valued at it.</p>{{end}}
+{{- end}}
+</div>
+{{if .HasPrice -}}
+<div class="head-chart">
 {{with .Chart -}}
 <figure class="chart {{.Trend}}">
 <svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
@@ -47,11 +44,19 @@
 {{- end}}
 </ul>
 </nav>
-{{if not .Checked}}<p class="field-hint chart-source">The latest close has not been checked against {{.CheckSource}} yet, so nothing is valued at it.</p>{{end}}
 <details class="info">
 {{template "info" "these prices"}}
 <p>Daily closes from {{.Source}}.{{if .Checked}} The latest was checked against {{.CheckSource}}.{{end}} Earlier closes are {{.Source}}'s alone, the same history the rules look back on.</p>
 </details>
+</div>
+{{- end}}
+</header>
+<div class="columns columns--stock">
+<div class="col-main">
+{{if not .HasPrice -}}
+<section class="card empty-state" aria-label="Price">
+<p class="empty-title">No prices yet.</p>
+<p class="empty-body">They come with the next evening run.</p>
 </section>
 {{- end}}
 </div>
@@ -97,6 +102,21 @@
 </div>
 {{- else -}}
 <p class="card-body field-hint">{{if .Held}}The rules have not run for {{.Symbol}} yet.{{else}}Hold, add and trim are suggested only for stocks you hold. A buy the rules propose for {{.Symbol}} shows on Orders.{{end}}</p>
+{{- end}}
+</section>
+<section class="card stock-list" aria-labelledby="orders">
+<div class="card-head">
+<h2 class="card-title card-title--caps" id="orders">Recent orders</h2>
+<a class="add-link" href="/activity?show=orders">All orders</a>
+</div>
+{{if .Orders -}}
+<ul class="stock-rows recent-orders">
+{{- range .Orders}}
+<li class="recent-order"><span class="row-label"><strong>{{.Action}} · {{.Strategy}}</strong><span class="row-meta">{{.Gist}} · {{.Date}}</span></span><span class="badge {{.Badge}}">{{.State}}</span></li>
+{{- end}}
+</ul>
+{{- else -}}
+<p class="card-body">No orders yet.</p>
 {{- end}}
 </section>
 <section class="card ai-card" aria-labelledby="ai-note">

@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"database/sql"
+	"slices"
 
+	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/orders"
 )
 
@@ -18,10 +20,18 @@ type orderView struct {
 	StateBox string
 	Shares   string
 	Price    string
-	Reason   string
-	Verdict  []verdictLine
-	History  []eventView
-	Fills    []fillView
+	// Gist is the order's size in a few words, for its row: what it filled
+	// for, what it comes to at its limit, or its shares.
+	Gist string
+	// Why is one plain sentence on why the rule proposed it, and Reason the
+	// rule's own reason, a step to a line.
+	Why    string
+	Reason []string
+	// Ended is what stopped an order that did not trade, or nil.
+	Ended   *eventView
+	Verdict []verdictLine
+	History []eventView
+	Fills   []fillView
 	// Filled is the shares filled so far and their value, when any filled.
 	Filled string
 }
@@ -85,12 +95,64 @@ func actorOf(a orders.Actor) string {
 	return string(a)
 }
 
+// stopped are the states of an order that something kept from trading, or that
+// needs looking into. Its row says what, without another tap.
+var stopped = []orders.State{orders.Declined, orders.Blocked, orders.Cancelled, orders.Rejected, orders.Expired, orders.Unknown}
+
+// orderGist is an order's size in a few words, given its fills.
+func orderGist(o orders.Order, fills []orders.Fill) string {
+	if len(fills) > 0 {
+		qty, value := filled(fills)
+		if qty.Cmp(o.Quantity) < 0 {
+			return qty.String() + " of " + o.Quantity.String() + " shares, " + cents(value)
+		}
+		return cents(value)
+	}
+	if o.Type == orders.DayLimitBuy && o.Price != nil {
+		return cents(o.Price.Mul(o.Quantity))
+	}
+	if o.Quantity.String() == "1" {
+		return "1 share"
+	}
+	return o.Quantity.String() + " shares"
+}
+
+// filled adds up fills: the shares and what they came to.
+func filled(fills []orders.Fill) (money.Quantity, money.Money) {
+	qty, value := fills[0].Quantity, fills[0].Value
+	for _, f := range fills[1:] {
+		qty, value = qty.Add(f.Quantity), value.Add(f.Value)
+	}
+	return qty, value
+}
+
+// recentRows are orders as a stock's or a strategy's page lists them.
+func recentRows(ctx context.Context, tx *sql.Tx, list []orders.Order) ([]recentOrder, error) {
+	var out []recentOrder
+	for _, o := range list {
+		fills, err := orders.Fills(ctx, tx, o.ID)
+		if err != nil {
+			return nil, err
+		}
+		action, _ := actionOf(o.Kind)
+		state, badge := stateOf(o.State)
+		out = append(out, recentOrder{Date: day(o.Date), Action: action, Symbol: o.Symbol, Strategy: o.Strategy,
+			Gist: orderGist(o, fills), State: state, Badge: badge})
+	}
+	return out, nil
+}
+
+// recentOrder is one line of a page's recent orders.
+type recentOrder struct {
+	Date, Action, Symbol, Strategy, Gist, State, Badge string
+}
+
 func orderRow(ctx context.Context, tx *sql.Tx, o orders.Order) (orderView, error) {
 	action, badge := actionOf(o.Kind)
 	state, box := stateOf(o.State)
 	v := orderView{
 		Symbol: o.Symbol, Strategy: o.Strategy, Action: action, Badge: badge, State: state, StateBox: box,
-		Shares: o.Quantity.String(), Reason: o.Reason, Verdict: storedVerdict(o.Verdict),
+		Shares: o.Quantity.String(), Why: plainWhy(o.Kind, o.Reason), Reason: reasonParts(o.Reason), Verdict: storedVerdict(o.Verdict),
 	}
 	switch {
 	case o.Type == orders.DayLimitBuy && o.Price != nil:
@@ -113,10 +175,14 @@ func orderRow(ctx context.Context, tx *sql.Tx, o orders.Order) (orderView, error
 		}
 		v.History = append(v.History, eventView{At: when(e.At), Change: change, Reason: e.Reason})
 	}
+	if n := len(v.History); n > 0 && slices.Contains(stopped, o.State) {
+		v.Ended = &v.History[n-1]
+	}
 	fills, err := orders.Fills(ctx, tx, o.ID)
 	if err != nil {
 		return orderView{}, err
 	}
+	v.Gist = orderGist(o, fills)
 	for _, f := range fills {
 		v.Fills = append(v.Fills, fillView{
 			Date: day(f.Date), At: when(f.At), Shares: f.Quantity.String(),
@@ -124,10 +190,7 @@ func orderRow(ctx context.Context, tx *sql.Tx, o orders.Order) (orderView, error
 		})
 	}
 	if len(fills) > 0 {
-		qty, value := fills[0].Quantity, fills[0].Value
-		for _, f := range fills[1:] {
-			qty, value = qty.Add(f.Quantity), value.Add(f.Value)
-		}
+		qty, value := filled(fills)
 		v.Filled = qty.String() + " of " + o.Quantity.String() + " shares, " + cents(value)
 	}
 	return v, nil

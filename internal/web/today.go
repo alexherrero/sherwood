@@ -80,6 +80,19 @@ var jobWords = map[string]string{
 	"research-feed":       "Check that AI Ideas still arrive",
 }
 
+// jobName words a scheduled job's name.
+func jobName(name string) string {
+	if rest, ok := strings.CutPrefix(name, "strategy-run:"); ok {
+		// A strategy's own run: "strategy-run:<strategy>@HH:MM".
+		strategy, _, _ := strings.Cut(rest, "@")
+		return "Run " + strategy + ": check prices, send its orders and run its rules"
+	}
+	if words, ok := jobWords[name]; ok {
+		return words
+	}
+	return name
+}
+
 // jobView is one job's last run.
 type jobView struct {
 	Name string
@@ -169,16 +182,7 @@ func (s *Server) nextRun(now time.Time) nextView {
 	if err != nil || name == "" {
 		return nextView{}
 	}
-	words, ok := jobWords[name]
-	if !ok {
-		words = name
-	}
-	if rest, ok := strings.CutPrefix(name, "strategy-run:"); ok {
-		// A strategy's own run: "strategy-run:<strategy>@HH:MM".
-		strategy, _, _ := strings.Cut(rest, "@")
-		words = "Run " + strategy + ": check prices, send its orders and run its rules"
-	}
-	return nextView{Known: true, Name: words, At: whenOn(at, clock.DateOf(now))}
+	return nextView{Known: true, Name: jobName(name), At: whenOn(at, clock.DateOf(now))}
 }
 
 // lastAfterClose reads the newest run of the after-close job or its retries.
@@ -236,7 +240,7 @@ func jobRow(name, date, outcome, started string, finished sql.NullString, detail
 	if err != nil {
 		return jobView{}, fmt.Errorf("web: job %s start: %w", name, err)
 	}
-	v := jobView{Name: name, Date: day(on), Outcome: o.words, Badge: o.badge, Started: when(st), At: whenOn(st, on), Detail: detail}
+	v := jobView{Name: jobName(name), Date: day(on), Outcome: o.words, Badge: o.badge, Started: when(st), At: whenOn(st, on), Detail: detail}
 	if finished.Valid {
 		ft, err := store.ParseTime(finished.String)
 		if err != nil {
