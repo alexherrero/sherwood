@@ -132,3 +132,29 @@ func TestPortfolioSwitchesBetweenMyStocksAndAIIdeas(t *testing.T) {
 	wantNotIn(t, ideas, "Holdings not imported yet.", "Watchlist ·")
 	wantNotIn(t, f.page("/portfolio"), "A made-up case.")
 }
+
+// A page under a tab has a back link in the bar without any script, to the
+// page it sits under; a tab's own page has the link hidden, for the script to
+// show when you came from another page.
+func TestAPageUnderATabHasABackLink(t *testing.T) {
+	f, _ := newTradingFixture(t)
+	f.holdRouteSymbol()
+	for path, to := range map[string]backLink{
+		"/stock/" + routeSymbol:          {Path: "/portfolio", Name: "Holdings"},
+		strategiesPath + "/" + routeBook: {Path: strategiesPath, Name: "Strategies"},
+	} {
+		wantIn(t, f.page(path), `<a class="back-link" id="back" href="`+to.Path+`">`, `<span class="back-name">`+to.Name+`</span>`)
+	}
+	for _, v := range append([]view{strategiesView}, views...) {
+		wantIn(t, f.page(v.path), `<a class="back-link" id="back" hidden>`)
+	}
+}
+
+func TestHoldingsHasStrategiesAsItsMiddleSegment(t *testing.T) {
+	f, _ := newTradingFixture(t)
+	for path, current := range map[string]string{"/portfolio": "/portfolio", strategiesPath: strategiesPath, ideasPath: ideasPath} {
+		body := f.page(path)
+		inOrder(t, body, ">My Stocks</a>", ">Strategies</a>", ">AI Ideas</a>")
+		wantIn(t, body, `<a href="`+current+`" aria-current="true">`)
+	}
+}

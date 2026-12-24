@@ -2,7 +2,6 @@
 {{with .Data -}}
 <header class="page-head stock-head{{if .HasPrice}} chart-head{{end}}">
 <div class="head-figures">
-<a class="back-link" href="/portfolio"><span aria-hidden="true">‹ </span>Holdings</a>
 <h1>{{.Symbol}}{{if .Class}} <span class="tag tag--class">{{.Class}}</span>{{end}}</h1>
 {{if .HasPrice -}}
 <div class="stock-quote">

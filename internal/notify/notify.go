@@ -172,8 +172,10 @@ func (a Alert) Path() string {
 	switch a.kind {
 	case kindBuysWaiting, kindOrdersGoing:
 		return "/approvals"
-	case kindTest, kindPaused:
+	case kindTest:
 		return "/settings"
+	case kindPaused:
+		return "/strategies"
 	case kindIdeasStopped:
 		// Forwards to AI Ideas. The service worker opens only a path of one
 		// word, so the full address, with its query, would open Home.

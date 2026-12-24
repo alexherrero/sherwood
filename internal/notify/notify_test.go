@@ -26,7 +26,7 @@ func TestEveryAlertCarriesOnlyShortFixedWords(t *testing.T) {
 		{notify.JobMissed(), "Scheduled jobs ran late", "/"},
 		{notify.BackupFailed(), "The nightly backup failed", "/"},
 		{notify.BrokerLoginNeeded(), "Broker login needed", "/"},
-		{notify.StrategyPaused(), "A strategy paused", "/settings"},
+		{notify.StrategyPaused(), "A strategy paused", "/strategies"},
 		{notify.IdeasStopped(), "Stock ideas have stopped", "/feed"},
 		{notify.BuysWaiting(1), "1 buy waiting", "/approvals"},
 		{notify.BuysWaiting(2), "2 buys waiting", "/approvals"},

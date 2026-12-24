@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
+	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
@@ -154,4 +155,28 @@ func TestActivitySaysInPlainWordsWhyAndWhatStoppedAnOrder(t *testing.T) {
 
 	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "declined")
 	inOrder(t, f.page("/activity?show=orders"), "<strong>Waiting to Declined, by you.</strong> You declined it on the approval device", "<summary>History")
+}
+
+// Every order state is either pending or finished, and Pending lists the first
+// kind alone, wherever the order is.
+func TestActivityListsPendingOrders(t *testing.T) {
+	done := map[orders.State]bool{orders.Declined: true, orders.Blocked: true, orders.Filled: true, orders.Cancelled: true,
+		orders.Rejected: true, orders.Expired: true}
+	for _, st := range orders.States {
+		if pending(st) == done[st] {
+			t.Errorf("pending(%s) = %v", st, pending(st))
+		}
+	}
+	f := activityFixture(t)
+	f.propose(signals.KindBuy, "BBB", "5", "20.00", orders.Declined)
+	body := f.page("/activity?show=pending")
+	wantIn(t, body, "AAA · Buy", `<a href="/activity?show=pending" aria-current="true">Pending</a>`)
+	wantNotIn(t, body, "BBB · Buy", "Nightly backup")
+
+	// Orders leads to both.
+	wantIn(t, f.page("/approvals"), `<a class="way" href="/activity?show=pending"><span>Pending</span><span class="way-count">1</span>`,
+		`<a class="way" href="/activity?show=orders"><span>Order history</span>`)
+	empty := newFixture(t)
+	wantIn(t, empty.page("/activity?show=pending"), "No pending orders.")
+	wantIn(t, empty.page("/approvals"), `<span class="way-count">0</span>`)
 }

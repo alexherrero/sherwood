@@ -8,12 +8,10 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
-	"github.com/alexherrero/sherwood/internal/feed"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -198,17 +196,8 @@ func loadPortfolio(s *Server, r *http.Request) (any, error) {
 	if r.URL.Query().Get("show") == showIdeas {
 		d.Show = showIdeas
 	}
-	candidates, err := feed.LatestCandidates(ctx, tx)
-	if err != nil {
+	if d.Segments, err = holdingsSegments(ctx, tx, d.Show); err != nil {
 		return nil, err
-	}
-	ideas := "AI Ideas"
-	if len(candidates) > 0 {
-		ideas += " (" + strconv.Itoa(len(candidates)) + ")"
-	}
-	d.Segments = []activityFilter{
-		{Name: "My Stocks", Href: "/portfolio", Current: d.Show == ""},
-		{Name: ideas, Href: "/portfolio?show=" + showIdeas, Current: d.Show == showIdeas},
 	}
 	if d.Show == showIdeas {
 		f, err := s.feedIn(ctx, tx, r)

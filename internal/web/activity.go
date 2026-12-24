@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -26,9 +27,11 @@ const activityDays = 30
 // Activity's filters, as the show query parameter names them. Anything else
 // is all.
 const (
-	showAll    = ""
-	showOrders = "orders"
-	showJobs   = "jobs"
+	showAll = ""
+	// showPending lists only the orders not finished yet.
+	showPending = "pending"
+	showOrders  = "orders"
+	showJobs    = "jobs"
 )
 
 // activityData is what the Activity view shows.
@@ -57,7 +60,7 @@ type activityDay struct {
 // showOf reads the show parameter; an unknown value is all.
 func showOf(r *http.Request) string {
 	switch s := r.URL.Query().Get("show"); s {
-	case showOrders, showJobs:
+	case showPending, showOrders, showJobs:
 		return s
 	}
 	return showAll
@@ -102,7 +105,7 @@ func loadActivity(s *Server, r *http.Request) (any, error) {
 		return nil, err
 	}
 	d := activityData{Show: show}
-	for _, f := range []struct{ name, show string }{{"All", showAll}, {"Orders", showOrders}, {"Jobs", showJobs}} {
+	for _, f := range []struct{ name, show string }{{"All", showAll}, {"Pending", showPending}, {"Orders", showOrders}, {"Jobs", showJobs}} {
 		d.Filters = append(d.Filters, activityFilter{Name: f.name, Href: activityHref(f.show, time.Time{}), Current: f.show == show})
 	}
 	for _, date := range dates {
@@ -113,6 +116,9 @@ func loadActivity(s *Server, r *http.Request) (any, error) {
 				return nil, err
 			}
 			for _, o := range list {
+				if show == showPending && !pending(o.State) {
+					continue
+				}
 				v, err := orderRow(ctx, tx, o)
 				if err != nil {
 					return nil, err
@@ -120,7 +126,7 @@ func loadActivity(s *Server, r *http.Request) (any, error) {
 				ad.Orders = append(ad.Orders, v)
 			}
 		}
-		if show != showOrders {
+		if show != showOrders && show != showPending {
 			if ad.Jobs, err = runsOn(ctx, tx, date); err != nil {
 				return nil, err
 			}
@@ -133,6 +139,24 @@ func loadActivity(s *Server, r *http.Request) (any, error) {
 	return d, nil
 }
 
+// pendingStates are the states of an order that is not finished, as SQL.
+const pendingStates = `'proposed', 'awaiting_approval', 'approved', 'submitted', 'accepted', 'partially_filled', 'unknown'`
+
+// pending reports whether an order in state st is not finished: it waits for
+// you, for its send or for the broker, or its true state is unclear.
+func pending(st orders.State) bool {
+	return strings.Contains(pendingStates, "'"+string(st)+"'")
+}
+
+// pendingOrders counts the orders not finished.
+func pendingOrders(ctx context.Context, tx *sql.Tx) (int, error) {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM orders WHERE state IN (`+pendingStates+`)`).Scan(&n); err != nil {
+		return 0, fmt.Errorf("web: counting pending orders: %w", err)
+	}
+	return n, nil
+}
+
 // The trading dates each filter lists, newest first: one query per filter, so
 // no SQL is built from parts.
 const (
@@ -141,6 +165,8 @@ const (
 		WHERE trading_date < ? ORDER BY trading_date DESC LIMIT ?`
 	activityDatesOrders = `SELECT DISTINCT trading_date FROM orders
 		WHERE trading_date < ? ORDER BY trading_date DESC LIMIT ?`
+	activityDatesPending = `SELECT DISTINCT trading_date FROM orders
+		WHERE trading_date < ? AND state IN (` + pendingStates + `) ORDER BY trading_date DESC LIMIT ?`
 	activityDatesJobs = `SELECT DISTINCT trading_date FROM job_runs
 		WHERE trading_date < ? ORDER BY trading_date DESC LIMIT ?`
 )
@@ -151,6 +177,8 @@ const (
 func activityDates(ctx context.Context, tx *sql.Tx, show string, before time.Time) ([]time.Time, bool, error) {
 	query := activityDatesAll
 	switch show {
+	case showPending:
+		query = activityDatesPending
 	case showOrders:
 		query = activityDatesOrders
 	case showJobs:

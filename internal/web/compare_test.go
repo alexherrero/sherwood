@@ -212,16 +212,10 @@ func TestTheWinRateRoundsToTheNearestPercent(t *testing.T) {
 	}
 }
 
-func TestTheOldStrategiesPageForwardsToHome(t *testing.T) {
-	f := newFixture(t)
-	for path, to := range map[string]string{strategiesPath: "/", strategiesPath + "?range=1y": "/?range=1y"} {
-		if w := f.do(req{method: http.MethodGet, path: path}); w.Code != http.StatusSeeOther || w.Header().Get("Location") != to {
-			t.Errorf("GET %s = %d to %q, want 303 to %q", path, w.Code, w.Header().Get("Location"), to)
-		}
-	}
-	// A strategy's own page sits under Home and leads back to it.
+func TestAStrategysPageSitsUnderStrategiesInHoldings(t *testing.T) {
 	tf, _ := newTradingFixture(t)
-	wantIn(t, tf.page(strategiesPath+"/example-trend"), `<a class="back-link" href="/"><span aria-hidden="true">‹ </span>Home</a>`)
+	wantIn(t, navOf(t, strategiesPath+"/example-trend", tf.page(strategiesPath+"/example-trend")), `<a href="/portfolio" aria-current="page">`)
+	wantIn(t, tf.page(strategiesPath+"/example-trend"), `<a class="back-link" id="back" href="/strategies">`, `<span class="back-name">Strategies</span>`)
 }
 
 // One recorded value measures no time, so no return is shown; a sell
@@ -385,7 +379,7 @@ func TestAStrategysLinksEscapeItsName(t *testing.T) {
 		t.Fatal(err)
 	}
 	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, cfg *Config) { cfg.Strategy = sf })
-	for _, page := range []string{"/settings", "/"} {
+	for _, page := range []string{"/strategies", "/"} {
 		m := regexp.MustCompile(`href="(/strategies/50[^"]*)"`).FindStringSubmatch(f.page(page))
 		if m == nil {
 			t.Fatalf("%s: no link to the strategy page", page)

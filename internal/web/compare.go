@@ -22,8 +22,7 @@ import (
 
 // Home compares the strategies by the values their books were recorded at
 // after each run (books.RecordValues), and each strategy has a page of its
-// own under strategiesPath. The old Strategies page at strategiesPath itself
-// forwards to Home.
+// own under strategiesPath, which lists them all.
 const strategiesPath = "/strategies"
 
 // compareRanges are the comparison chart's ranges; the last, All, has no

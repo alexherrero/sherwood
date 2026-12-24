@@ -28,6 +28,9 @@ import (
 
 // ordersData is what the Orders view shows.
 type ordersData struct {
+	// Pending counts every order not finished, those at the broker included;
+	// Activity lists them.
+	Pending int
 	// Result is the outcome of the last action, if any, and At the order it was
 	// about, which shows it; 0 shows it at the top.
 	Result *notice
@@ -209,6 +212,9 @@ func loadOrders(s *Server, r *http.Request) (any, error) {
 		if _, ok := d.find(at); ok {
 			d.At = at
 		}
+	}
+	if d.Pending, err = pendingOrders(ctx, tx); err != nil {
+		return nil, err
 	}
 	return d, nil
 }

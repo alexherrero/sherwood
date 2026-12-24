@@ -141,23 +141,10 @@
 </section>
 </div>
 <div class="col-side">
-<section class="card" aria-labelledby="strategies">
-<div class="card-head">
-<h2 class="card-title" id="strategies">Strategies</h2>
-</div>
-{{$waiting := "" -}}
+<section class="card" aria-label="Strategies">
 <ul class="rows">
-{{- range .Strategies}}
-{{- with .Waiting}}{{$waiting = .}}{{end}}
-<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}{{if .Paused}} <span class="badge badge--blocked">Paused</span>{{end}}{{if .Waiting}} <span class="badge badge--blocked">Waiting for its capital</span>{{end}}<span class="row-meta">Capital {{.Capital}}{{if .Given}}; given {{.Given}} so far{{end}}</span>{{if .Paused}}<span class="row-meta">Paused {{.PausedAt}}. {{.Paused}}</span>{{end}}</span><span class="row-value"><span class="visually-hidden">Open</span><span aria-hidden="true">›</span></span></a></li>
-{{- end}}
+<li><a class="row row-link" href="/strategies"><span class="row-label">Strategies<span class="row-meta">Their money, limits and pauses are under Holdings</span></span><span class="row-value"><span class="visually-hidden">Open</span><span aria-hidden="true">›</span></span></a></li>
 </ul>
-{{with $waiting}}<p class="card-foot field-hint">{{.}}.</p>{{end}}
-<details class="info">
-{{template "info" "strategies"}}
-<p>Each strategy trades only its own money, starting with its capital. It stops for the day when it reaches its daily loss limit.</p>
-<p>It pauses when its value falls too far below its highest: its buys are refused, its stops keep working, and only you resume it, from its page. When its capital in the strategy file changes, <code>sherwood fund-books</code> on the NAS moves the difference.</p>
-</details>
 </section>
 <section class="card" aria-labelledby="limits">
 <div class="card-head">

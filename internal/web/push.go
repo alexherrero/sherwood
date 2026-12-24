@@ -71,8 +71,6 @@ type settingsData struct {
 	// keep the paper setting, PaperAutomatic. It is empty in paper mode.
 	PaperOnly      string
 	PaperAutomatic bool
-	// Strategies is each strategy's limits and pause (strategies.go).
-	Strategies []strategyView
 }
 
 type pushView struct {
@@ -89,9 +87,6 @@ func loadSettings(s *Server, r *http.Request) (any, error) {
 		d.Result = &res
 	}
 	if res, ok := liveResults[r.URL.Query().Get("live")]; ok {
-		d.Result = &res
-	}
-	if res, ok := strategyResults[r.URL.Query().Get("strategy")]; ok {
 		d.Result = &res
 	}
 	if res, ok := automaticResults[r.URL.Query().Get("automatic")]; ok {

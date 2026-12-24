@@ -2,7 +2,6 @@
 {{with .Data -}}
 <header class="page-head stock-head chart-head">
 <div class="head-figures">
-<a class="back-link" href="/"><span aria-hidden="true">‹ </span>Home</a>
 <h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
 {{if .Hand}}<a class="page-link" href="#hand-order">Buy or sell</a>{{end}}
 <div class="summary-top">

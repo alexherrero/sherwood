@@ -20,10 +20,14 @@ func (f *fixture) resume(strategy, reason, from string) *httptest.ResponseRecord
 	return f.postSwitch(resumePath, token, c, fromAddr(from), strategyField, strategy, reasonField, reason)
 }
 
-func TestSettingsListsEachStrategyAndItsPageItsLimits(t *testing.T) {
+func TestStrategiesListsEachStrategyAndItsPageItsLimits(t *testing.T) {
 	f, _ := newTradingFixture(t)
-	wantIn(t, f.page("/settings"), `<h2 class="card-title" id="strategies">Strategies</h2>`,
-		`<a class="row row-link" href="/strategies/example-trend">`, `<a class="row row-link" href="/strategies/example-pullback">`)
+	wantIn(t, f.page("/strategies"), `<a href="/strategies" aria-current="true">Strategies</a>`, `<a href="/portfolio" aria-current="page">`,
+		`<a class="stock-row strategy-row" href="/strategies/example-trend">`, `<a class="stock-row strategy-row" href="/strategies/example-pullback">`)
+	// Settings keeps the limits, and says where the strategies are.
+	settings := f.page("/settings")
+	wantIn(t, settings, `<a class="row row-link" href="/strategies">`)
+	wantNotIn(t, settings, `href="/strategies/example-trend"`)
 	body := f.page("/strategies/example-pullback")
 	wantIn(t, body, `<form class="card-body stack" method="post" action="/settings/strategies/limits">`,
 		`<input type="hidden" name="strategy" value="example-pullback">`,
@@ -41,7 +45,7 @@ func TestAPausedStrategyIsShownAndResumedOnlyFromAnApprovalDeviceWithAReason(t *
 		store.FormatTime(f.clock.Now()), "The book fell 12.0% from its peak."); err != nil {
 		t.Fatal(err)
 	}
-	wantIn(t, f.page("/settings"), `<span class="badge badge--blocked">Paused</span>`, "The book fell 12.0% from its peak.")
+	wantIn(t, f.page("/strategies"), `<span class="badge badge--blocked">Paused</span>`, "The book fell 12.0% from its peak.")
 	wantIn(t, f.page("/strategies/example-pullback"), "Paused Mon 16 Nov 2026", "The book fell 12.0% from its peak.",
 		`<form class="stack" method="post" action="/settings/strategies/resume">`, "Resume example-pullback")
 
@@ -100,7 +104,7 @@ func TestOneStrategysLimitIsTightenedFromItsPage(t *testing.T) {
 	wantResult(f.tightenStrategy("example-pullback", "max_order_value", "lots", phoneAddr), "invalid")
 	wantResult(f.tightenStrategy("example-pullback", "max_order_book", "0.10", phoneAddr), "unknown")
 	// A name the strategy file lacks has no page: Settings says so.
-	if w := f.tightenStrategy("no-such-strategy", "max_order_value", "10.00", phoneAddr); w.Header().Get("Location") != "/settings?strategy=unknown#strategies" {
+	if w := f.tightenStrategy("no-such-strategy", "max_order_value", "10.00", phoneAddr); w.Header().Get("Location") != "/strategies?strategy=unknown" {
 		t.Errorf("an unknown strategy goes back to %q", w.Header().Get("Location"))
 	}
 	if w := f.tightenStrategy("example-pullback", "max_order_value", "40.00", laptopAddr); w.Code != http.StatusForbidden {
@@ -162,10 +166,10 @@ func TestOneStrategysLimitIsTightenedFromItsPage(t *testing.T) {
 	}
 }
 
-// TestSettingsShowsEachStrategysCapital is task 013's Settings check: each
+// TestStrategiesShowsEachStrategysCapital is task 013's check: each
 // strategy's capital, a strategy still waiting for it with the unassigned
 // cash, and one given less than its capital now.
-func TestSettingsShowsEachStrategysCapital(t *testing.T) {
+func TestStrategiesShowsEachStrategysCapital(t *testing.T) {
 	f, _ := newTradingFixture(t)
 	f.recordHoldings("2026-11-16T14:00:00Z", "700.00")
 	tx, err := f.store.Writer().Begin()
@@ -178,7 +182,7 @@ func TestSettingsShowsEachStrategysCapital(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	body := f.page("/settings")
+	body := f.page("/strategies")
 	wantIn(t, body, "Capital $1,000.00; given $900.00 so far",
 		"Capital $500.00", "Unassigned cash is $700.00, less than the capital a waiting strategy needs",
 		`<span class="badge badge--blocked">Waiting for its capital</span>`)
