@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -27,8 +28,10 @@ import (
 
 // ordersData is what the Orders view shows.
 type ordersData struct {
-	// Result is the outcome of the last action, if any.
+	// Result is the outcome of the last action, if any, and At the order it was
+	// about, which shows it; 0 shows it at the top.
 	Result *notice
+	At     int64
 	orderPlan
 	// CanApprove is true on an approval device.
 	CanApprove bool
@@ -202,7 +205,34 @@ func loadOrders(s *Server, r *http.Request) (any, error) {
 	if d.orderPlan, err = s.planOrders(ctx, tx, now); err != nil {
 		return nil, err
 	}
+	if at, err := strconv.ParseInt(r.URL.Query().Get(atParam), 10, 64); err == nil && d.Result != nil {
+		if _, ok := d.find(at); ok {
+			d.At = at
+		}
+	}
 	return d, nil
+}
+
+// ResultAt is the last action's outcome when it was about the order with this
+// id, and nil otherwise.
+func (d ordersData) ResultAt(id int64) *notice {
+	if d.At != id {
+		return nil
+	}
+	return d.Result
+}
+
+// Refused lists the orders that will not go out as things stand.
+func (p orderPlan) Refused() []orderCard {
+	var out []orderCard
+	for _, g := range p.Groups {
+		for _, c := range g.Cards {
+			if c.State == cardRefused {
+				out = append(out, c)
+			}
+		}
+	}
+	return out
 }
 
 // upcoming lists the orders Orders shows: every one waiting for approval, and

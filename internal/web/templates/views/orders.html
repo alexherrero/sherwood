@@ -1,22 +1,7 @@
 {{define "content" -}}
 {{with .Data -}}
-<header class="page-head">
+<header class="page-head{{if .Groups}} orders-head{{end}}">
 <h1>Orders</h1>
-</header>
-{{with .Result -}}
-<section class="notice {{.Class}}" role="status" aria-label="Result">
-<p class="notice-title"><strong>{{.Title}}</strong></p>
-<p>{{.Body}}</p>
-</section>
-{{- end}}
-{{if .Held -}}
-<section class="notice notice--warning" aria-label="On hold">
-<p class="notice-title"><strong>No order goes out for now.</strong></p>
-<p>{{.Held}}</p>
-</section>
-{{- end}}
-<div class="columns columns--orders">
-<div class="col-side">
 {{if .Groups -}}
 <section class="card batch" aria-labelledby="batch">
 {{if and .Held .Total -}}
@@ -32,9 +17,13 @@
 <h2 class="batch-title" id="batch">No orders are going out</h2>
 {{- end}}
 {{if .Total -}}
-<p class="batch-meta">{{with .When}}{{if $.Data.Asking}}By {{end}}{{.}}{{end}}{{if and .When .Buys}} · {{end}}{{with .Buys}}{{.}} of buys{{end}}</p>
+{{if not .Held}}<p class="batch-meta">{{if .Asking}}{{with .When}}By {{.}}{{else}}Each by its own time{{end}}, or {{if eq .Asking 1}}it expires{{else}}they expire{{end}}.{{else}}{{with .When}}{{.}}{{else}}At different times{{end}}, unless you decline.{{end}}</p>{{end}}
 {{if and .Asking .Going}}<p class="batch-meta">{{.Going}} more {{if eq .Going 1}}goes{{else}}go{{end}} out without it.</p>{{end}}
 {{- end}}
+<div class="batch-facts">
+{{if .Total}}{{with .Buys}}<p class="batch-sum">{{.}} of buys</p>{{end}}{{end}}
+{{with .Refused}}<p class="batch-refused"><a href="#order-{{(index . 0).ID}}">{{len .}} won't go<span class="visually-hidden">: see {{if eq (len .) 1}}it{{else}}the first{{end}}</span></a></p>{{end}}
+</div>
 {{if .CanApprove -}}
 {{if and .Approve (not .Held) -}}
 <form method="post" action="/approvals/approve-all">
@@ -42,7 +31,7 @@
 {{- range .Approve}}
 <input type="hidden" name="order" value="{{.}}">
 {{- end}}
-<button type="submit" class="button button--primary button--full">Approve all {{len .Approve}}</button>
+<button type="submit" class="{{if .Automatic}}batch-optional{{else}}button button--primary button--full{{end}}">Approve all {{len .Approve}}{{if .Automatic}} (optional){{end}}</button>
 </form>
 {{- end}}
 {{- else -}}
@@ -58,51 +47,35 @@
 <p>Every order passes the risk check again just before it goes. You can send one anyway over a limit you set, such as orders in a day. The cash, the shares held, market hours, the stop switch and buying and selling one stock in a day always hold. <a href="/settings#automatic">Change automatic orders</a></p>
 </details>
 </section>
-{{- else -}}
+{{- end}}
+</header>
+{{if not .At}}{{with .Result}}{{template "order-result" .}}{{end}}{{end}}
+{{if .Held -}}
+<section class="notice notice--warning" aria-label="On hold">
+<p class="notice-title"><strong>No order goes out for now.</strong></p>
+<p>{{.Held}}</p>
+</section>
+{{- end}}
+<div class="columns columns--orders">
+<div class="col-main">
+{{if not .Groups -}}
 <section class="card empty-state" aria-label="Orders">
 <p class="empty-title">No orders right now.</p>
 <p class="empty-body">New ones show here after the evening run.</p>
 </section>
 {{- end}}
-{{if or .Propose .Hand -}}
-<section class="card folds" aria-label="More actions">
-{{with .Hand -}}
-<details class="fold">
-<summary>Place an order by hand{{template "chevron"}}</summary>
-<ul class="rows">
-{{- range .}}
-<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}</span><span class="row-value">Buy or sell<span aria-hidden="true"> ›</span></span></a></li>
-{{- end}}
-</ul>
-</details>
-{{- end}}
-{{with .Propose -}}
-<details class="fold">
-<summary>Propose now{{template "chevron"}}</summary>
-<p>Makes the orders for {{.Session}} from the signals of {{.SignalDate}}, if the evening run made none. Orders already proposed stay as they are.{{if not $.Data.CanApprove}} Only an approval device can propose.{{end}}</p>
-<form method="post" action="/approvals/propose">
-<input type="hidden" name="csrf_token" value="{{$.Token}}">
-<button type="submit" class="button button--secondary button--full">Propose now</button>
-</form>
-</details>
-{{- end}}
-</section>
-{{- end}}
-</div>
-{{if .Groups -}}
-<div class="col-main">
 {{- range .Groups}}
 <section class="card orders" aria-labelledby="orders-{{.Strategy}}">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="orders-{{.Strategy}}"><a href="{{.Href}}">{{.Strategy}}</a></h2>
-{{if .Left}}<span class="card-subtitle">{{if lt .Going .Left}}{{.Going}} of {{.Left}} fit{{else}}{{.Left}} {{if eq .Left 1}}order{{else}}orders{{end}}{{end}}{{if and (not $.Data.When) .When}} · {{.When}}{{end}}</span>{{end}}
+{{if .Left}}<span class="card-subtitle">{{if lt .Going .Left}}{{.Going}} of {{.Left}} can go{{else}}{{.Left}} {{if eq .Left 1}}order{{else}}orders{{end}}{{end}}{{if and (not $.Data.When) .When}} · {{.When}}{{end}}</span>{{end}}
 </div>
 <ul class="order-list">
 {{- range .Cards}}
 <li class="order order--{{.State}}" id="order-{{.ID}}">
 <details>
 <summary>
-<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{template "chevron"}}{{if eq .State "approved"}}<span class="badge badge--passed">{{if .Over}}Sending anyway{{else}}Approved{{end}}</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
+{{template "chevron"}}<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{if eq .State "approved"}}<span class="badge badge--passed">{{if .Over}}Sending anyway{{else}}Approved{{end}}</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
 </summary>
 <div class="order-body">
 <p>{{.Why}}</p>
@@ -141,6 +114,7 @@
 </details>
 </div>
 </details>
+{{with $.Data.ResultAt .ID}}{{template "order-result" .}}{{end}}
 {{if eq .State "refused"}}<p class="order-warning">{{range $i, $why := .Refused}}{{if $i}} {{end}}{{$why}}{{end}}</p>{{end}}
 {{if and $.Data.CanApprove (not $.Data.Held) .CanOverride (eq .State "refused") -}}
 <details class="order-over">
@@ -177,7 +151,41 @@
 </section>
 {{- end}}
 </div>
+{{if or .Propose .Hand -}}
+<div class="col-side">
+<section class="card folds" aria-label="More actions">
+{{with .Hand -}}
+<details class="fold">
+<summary>Place an order by hand{{template "chevron"}}</summary>
+<ul class="rows">
+{{- range .}}
+<li><a class="row row-link" href="{{.Href}}"><span class="row-label">{{.Name}}</span><span class="row-value">Buy or sell<span aria-hidden="true"> ›</span></span></a></li>
+{{- end}}
+</ul>
+</details>
+{{- end}}
+{{with .Propose -}}
+<details class="fold">
+<summary>Propose now{{template "chevron"}}</summary>
+<p>Makes the orders for {{.Session}} from the signals of {{.SignalDate}}, if the evening run made none. Orders already proposed stay as they are.{{if not $.Data.CanApprove}} Only an approval device can propose.{{end}}</p>
+<form method="post" action="/approvals/propose">
+<input type="hidden" name="csrf_token" value="{{$.Token}}">
+<button type="submit" class="button button--secondary button--full">Propose now</button>
+</form>
+</details>
+{{- end}}
+</section>
+</div>
 {{- end}}
 </div>
 {{- end}}
+{{- end}}
+
+{{/* order-result is what the last tap did. It stands by the order it was
+     about, where the page comes back to, or at the top. */}}
+{{define "order-result" -}}
+<section class="notice {{.Class}}" role="status" aria-label="Result">
+<p class="notice-title"><strong>{{.Title}}</strong></p>
+<p>{{.Body}}</p>
+</section>
 {{- end}}

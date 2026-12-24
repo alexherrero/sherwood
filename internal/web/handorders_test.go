@@ -91,6 +91,7 @@ func (f *fixture) ordersFor(day string) []orders.Order {
 // phonePage reads a page from the approval device.
 func (f *fixture) phonePage(path string) string {
 	f.t.Helper()
+	path, _, _ = strings.Cut(path, "#") // a browser keeps the fragment to itself
 	w := f.do(req{method: http.MethodGet, path: path, headers: fromAddr(phoneAddr)})
 	if w.Code != http.StatusOK {
 		f.t.Fatalf("GET %s = %d: %s", path, w.Code, w.Body.String())

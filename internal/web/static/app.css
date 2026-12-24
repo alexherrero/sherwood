@@ -1851,20 +1851,70 @@ input[type="checkbox"] {
  *     .info is a quiet "More info" line that opens an explanation. .fold is a
  *     whole row with a chevron that opens a form or a list.
  */
-.batch-title {
-  margin: 0;
-  font-size: 1.375rem;
+.orders-head {
+  display: block;
 }
 
-.batch-meta {
-  margin: var(--space-1) 0 0;
+/* The page's name is small here: how many orders go out is the headline. */
+.orders-head > h1 {
+  color: var(--muted);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  letter-spacing: 0;
+}
+
+.batch-title {
+  margin: 0;
+  font-size: 1.625rem;
+  letter-spacing: -0.01em;
+}
+
+.batch-meta,
+.batch-sum,
+.batch-refused {
+  margin: 0;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 
+.batch-meta {
+  text-wrap: pretty;
+}
+
+.batch-facts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+.batch-sum {
+  color: var(--accent);
+  font-weight: 600;
+}
+
+/* How many stay behind, and the way to the first. */
+.batch-refused a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+  color: var(--warn);
+  font-weight: 700;
+}
+
 .batch form,
 .batch-note {
-  margin: var(--space-4) 0 0;
+  margin: var(--space-3) 0 0;
+}
+
+/* Approve all when the orders go out anyway: there, and quiet. */
+.batch-optional {
+  padding: 0 var(--space-4);
+  border: 1px solid var(--muted);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 0.9375rem;
 }
 
 .order-list {
@@ -1873,16 +1923,37 @@ input[type="checkbox"] {
   list-style: none;
 }
 
+/* A strategy's name stands on the page and its orders are the sheet. */
 .orders {
-  padding-bottom: var(--space-1);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
 }
 
-.orders .card-head {
+.orders > .card-head {
+  align-items: center;
   margin-bottom: 0;
+  padding: 0 var(--space-1);
 }
 
+.orders > .card-head a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap);
+}
+
+.order-list {
+  overflow: hidden;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-card);
+}
+
+/* After a tap the page comes back to the order, a third of the way down. */
 .order {
   position: relative;
+  scroll-margin-top: 30vh;
 }
 
 .order + .order {
@@ -1896,17 +1967,37 @@ input[type="checkbox"] {
   align-items: center;
   gap: var(--space-2);
   min-height: 4rem;
-  padding: var(--space-2) 0;
+  padding: var(--space-2) var(--space-3);
 }
 
 .order:has(.order-act) > details > summary {
-  padding-right: 6rem;
+  padding-right: 6.5rem;
+}
+
+.order summary > .chevron {
+  transform: rotate(-90deg);
+}
+
+.order details[open] > summary > .chevron {
+  transform: none;
+}
+
+.order > :not(details, form),
+.order > .order-over,
+.order-body {
+  margin-left: 2.5rem;
+  margin-right: var(--space-4);
+}
+
+.order > .notice {
+  margin-left: var(--space-3);
+  margin-right: var(--space-3);
 }
 
 .order-act {
   position: absolute;
   top: 0.5rem;
-  right: 0;
+  right: var(--space-1);
 }
 
 .button-quiet {
@@ -1917,6 +2008,11 @@ input[type="checkbox"] {
   background: var(--surface-card);
   color: var(--accent);
   font-size: 0.9375rem;
+}
+
+.order-act .button-quiet {
+  border-color: transparent;
+  background: none;
 }
 
 .button-quiet--decline {
@@ -1967,6 +2063,7 @@ input[type="checkbox"] {
 
 .order-over > summary {
   width: fit-content;
+  padding: 0;
 }
 
 .order-over > summary .button-quiet {
@@ -2252,7 +2349,7 @@ details[open] > summary .chevron {
     grid-column: 1;
   }
 
-  .columns--orders > .col-side:not(:only-child) {
+  .columns--orders > .col-side {
     grid-row: 1 / span 2;
     position: sticky;
     top: var(--space-5);
