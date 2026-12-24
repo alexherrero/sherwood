@@ -51,6 +51,9 @@ type portfolioData struct {
 	Value    string
 	Gain     delta
 	Total    string
+	// At is when those figures stood, such as "2:45 pm ET", while they use
+	// prices from during the day; "" at the checked closes.
+	At string
 	// DayChange is the holdings' change since the previous trading day's
 	// closes, or nil when not every holding has both closes; DayWhy then
 	// says why it is missing.
@@ -178,6 +181,11 @@ type storedClose struct {
 	price  money.Price
 	date   time.Time
 	source string
+	// at is set when price is instead one from during the day, newer than the
+	// close of date (see Server.current): when it stood, with the close of
+	// the trading day before it in prev, if known.
+	at   time.Time
+	prev sql.Null[money.Price]
 }
 
 // loadPortfolio reads Portfolio's data in one read transaction, so the
@@ -286,7 +294,11 @@ func (s *Server) narrow(ctx context.Context, tx *sql.Tx, d portfolioData, name s
 		c := b.CashOf(name)
 		cash, nd.Cash = &c, cents(c)
 	}
-	if err := nd.summarize(ctx, tx, b.Holdings(name), cash); err != nil {
+	shown, err := s.shownPrices(ctx, tx)
+	if err != nil {
+		return portfolioData{}, err
+	}
+	if err := nd.summarize(ctx, tx, b.Holdings(name), cash, shown); err != nil {
 		return portfolioData{}, err
 	}
 	s.tagClasses(nd.Holdings)
@@ -384,7 +396,12 @@ func (s *Server) portfolioIn(ctx context.Context, tx *sql.Tx) (portfolioData, er
 	if d.HasCash {
 		amount = &cash.Amount
 	}
-	if err := d.summarize(ctx, tx, set.Holdings, amount); err != nil {
+	shown, err := s.shownPrices(ctx, tx)
+	if err != nil {
+		return portfolioData{}, err
+	}
+	s.viewed(symbolsOf(set.Holdings)...)
+	if err := d.summarize(ctx, tx, set.Holdings, amount, shown); err != nil {
 		return portfolioData{}, err
 	}
 	s.tagClasses(d.Holdings)
@@ -398,14 +415,10 @@ func (s *Server) tagClasses(hs []holdingView) {
 	}
 }
 
-// summarize fills d's holding rows and totals from hs at their latest
-// checked closes, adding cash to the total when it is known.
-func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings.Holding, cash *money.Money) error {
+// summarize fills d's holding rows and totals from hs at closes, the prices
+// to show (Server.shownPrices), adding cash to the total when it is known.
+func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings.Holding, cash *money.Money, closes map[string]storedClose) error {
 	d.Count = len(hs)
-	closes, err := latestCloses(ctx, tx)
-	if err != nil {
-		return err
-	}
 	suggestions, err := latestSuggestions(ctx, tx)
 	if err != nil {
 		return err
@@ -435,9 +448,13 @@ func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings
 			v.GainPct = pctOf(val, h.Cost())
 			v.PctClass = pctClass(v.GainPct)
 			v.close = c
-			prev, err := previousClose(ctx, tx, c.source, h.Symbol, c.date)
-			if err != nil {
-				return err
+			var prev *money.Price
+			if c.at.IsZero() {
+				if prev, err = previousClose(ctx, tx, c.source, h.Symbol, c.date); err != nil {
+					return err
+				}
+			} else if c.prev.Valid {
+				prev = &c.prev.V
 			}
 			if prev != nil {
 				v.prevClosed, v.prev = true, *prev
@@ -449,6 +466,9 @@ func (d *portfolioData) summarize(ctx context.Context, tx *sql.Tx, hs []holdings
 			d.Unpriced++
 		}
 		d.Holdings = append(d.Holdings, v)
+	}
+	if at := oldestOf(hs, closes); !at.IsZero() {
+		d.At = clockTime(at)
 	}
 	if d.Unpriced == 0 {
 		d.Invested = cents(invested)

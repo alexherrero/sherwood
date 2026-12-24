@@ -27,23 +27,23 @@ const strategiesPath = "/strategies"
 
 // compareRanges are the comparison chart's ranges; the last, All, has no
 // limit. The default is compareDefault.
-var compareRanges = []stockRange{
-	{key: "1w", name: "1W", days: -7},
+var compareRanges = slices.Concat(dayRanges, []stockRange{
 	{key: "1m", name: "1M", months: -1},
 	{key: "3m", name: "3M", months: -3},
 	{key: "1y", name: "1Y", years: -1},
 	{key: "all", name: "All"},
-}
+})
 
 // compareDefault is the range shown when none is asked for: three months.
 const compareDefault = "3m"
 
 // compareRangeWords say each range in full, for the chart's text.
-var compareRangeWords = map[string]string{"1w": "the past week", "1m": "the past month",
+var compareRangeWords = map[string]string{"1d": "the latest trading day", "3d": "the past three trading days",
+	"5d": "the past five trading days", "1m": "the past month",
 	"3m": "the past three months", "1y": "the past year", "all": "the whole record"}
 
 // compareRangeShort say each range beside a figure.
-var compareRangeShort = map[string]string{"1w": "Past week", "1m": "Past month",
+var compareRangeShort = map[string]string{"1d": "Latest day", "3d": "Past 3 days", "5d": "Past 5 days", "1m": "Past month",
 	"3m": "Past 3 months", "1y": "Past year", "all": "Since the start"}
 
 // compareRangeOf is the range asked for or last picked; anything else is the
@@ -98,9 +98,11 @@ type compareData struct {
 	// nil when the chart has no such line.
 	RangeShort string
 	Account    *pill
-	// Chart is nil when the range holds fewer than two dates.
+	// Chart is nil when the range holds fewer than two dates; NoChart then
+	// says why.
 	Chart     *linesView
 	ChartText string
+	NoChart   string
 	// Strategies are the strategy file's strategies in its order, then any
 	// other book with a recorded value.
 	Strategies []strategyRow
@@ -127,6 +129,9 @@ type strategyRow struct {
 	Valued bool
 	Why    string
 	Value  string
+	// At is when Value stood, such as "2:45 pm ET", while it uses prices from
+	// during the day; "" when it is the value recorded at the checked closes.
+	At string
 	// Range is the return over the selected range, and Since the return
 	// since the first recorded value; either is nil with no base to
 	// measure from.
@@ -192,20 +197,32 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	}
 	d.Recorded = true
 	d.AsOf = day(end)
-	from := rg.since(end)
+	from, say := rg.since(end), day
+	total, series := totalSeries(rows), func(row *strategyRow) []point { return row.series }
+	dates := datesOf(rows, from)
+	d.NoChart = "Not enough values are recorded yet to draw " + d.RangeWords + ". Each evening run adds one."
+	if rg.sessions > 0 {
+		dl, err := s.dayLinesIn(ctx, tx, rg, namesOf(rows))
+		if err != nil {
+			return compareData{}, err
+		}
+		from, say, dates, total = time.Time{}, moment, dl.times, dl.total
+		series = func(row *strategyRow) []point { return dl.books[row.Name] }
+		d.NoChart = noDayPrices
+	}
 	var lines []lineSeries
 	var words []string
-	if in := inRange(totalSeries(rows), from); len(in) > 1 {
-		if l, ok := lineOf(accountLine, in); ok {
+	if in := inRange(total, from); len(in) > 1 {
+		if l, ok := lineOf(accountLine, in, rg.sessions > 0); ok {
 			l.Total = true
 			d.Account = pillOf(in[len(in)-1].value, in[0].value)
 			lines = append(lines, l)
-			words = append(words, fmt.Sprintf("the whole account %s to %s", pctOf(in[len(in)-1].value, in[0].value), day(in[len(in)-1].date)))
+			words = append(words, fmt.Sprintf("the whole account %s to %s", pctOf(in[len(in)-1].value, in[0].value), say(in[len(in)-1].date)))
 		}
 	}
 	for i := range rows {
 		row := &rows[i]
-		in := inRange(row.series, from)
+		in := inRange(series(row), from)
 		// A return needs two values: one alone measures no time.
 		if len(in) > 1 && row.Valued {
 			row.Range = pillOf(in[len(in)-1].value, in[0].value)
@@ -213,13 +230,13 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 		if row.Name == holdings.Unassigned {
 			continue
 		}
-		if l, ok := lineOf(row.Name, in); ok {
+		if l, ok := lineOf(row.Name, in, rg.sessions > 0); ok {
 			lines = append(lines, l)
-			words = append(words, fmt.Sprintf("%s %s to %s", row.Name, pctOf(in[len(in)-1].value, in[0].value), day(in[len(in)-1].date)))
+			words = append(words, fmt.Sprintf("%s %s to %s", row.Name, pctOf(in[len(in)-1].value, in[0].value), say(in[len(in)-1].date)))
 		}
 	}
 	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
-	if c, ok := drawLines(lines, datesOf(rows, from), day); ok {
+	if c, ok := drawLines(lines, dates, say); ok {
 		d.Chart = &c
 		for _, l := range c.Lines {
 			for i := range d.Strategies {
@@ -232,6 +249,15 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 			d.RangeWords, strings.Join(words, "; "))
 	}
 	return d, nil
+}
+
+// namesOf is each row's name.
+func namesOf(rows []strategyRow) []string {
+	out := make([]string, len(rows))
+	for i, row := range rows {
+		out[i] = row.Name
+	}
+	return out
 }
 
 // totalSeries is the whole account's value on each date any book has a
@@ -386,6 +412,9 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx) ([]strategyRow, t
 		row.WorstDrop = dropWords(worst)
 		rows[i] = row
 	}
+	if err := s.revalue(ctx, tx, rows, held); err != nil {
+		return nil, time.Time{}, err
+	}
 	return rows, end, nil
 }
 
@@ -512,8 +541,9 @@ func datesOf(rows []strategyRow, from time.Time) []time.Time {
 }
 
 // lineOf is a strategy's points as basis points of change from the first,
-// for drawLines; false with fewer than two points.
-func lineOf(name string, ps []point) (lineSeries, bool) {
+// for drawLines, its moves in words as dollars when asked; false with fewer
+// than two points.
+func lineOf(name string, ps []point, inDollars bool) (lineSeries, bool) {
 	if len(ps) < 2 {
 		return lineSeries{}, false
 	}
@@ -521,7 +551,11 @@ func lineOf(name string, ps []point) (lineSeries, bool) {
 	l := lineSeries{Name: name}
 	for _, p := range ps {
 		bp := p.value.Decimal().Sub(base).Mul(decimal.NewFromInt(10000)).Div(base).Round(0).IntPart()
-		l.points = append(l.points, linePoint{date: p.date, bp: bp, value: cents(p.value)})
+		lp := linePoint{date: p.date, bp: bp, value: cents(p.value)}
+		if inDollars {
+			lp.move = moveWords(p.value, ps[0].value)
+		}
+		l.points = append(l.points, lp)
 	}
 	return l, true
 }

@@ -601,7 +601,7 @@ func TestAfterCloseIsOffWithoutBothKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 	keys := config.PriceKeys{TiingoToken: secret.New("made-up-token")}
-	if err := registerAfterClose(env{clock: clk}, sched, keys, acStrategy(t), config.ModePaper, s, nil, notify.Nowhere, trading{}, log); err != nil {
+	if _, err := registerAfterClose(env{clock: clk}, sched, keys, acStrategy(t), config.ModePaper, s, nil, notify.Nowhere, trading{}, log); err != nil {
 		t.Fatal(err)
 	}
 	if err := sched.RunDue(ctx); err != nil {

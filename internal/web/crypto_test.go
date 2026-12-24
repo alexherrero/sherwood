@@ -83,7 +83,7 @@ func TestACoinIsShownTaggedCrypto(t *testing.T) {
 
 	body := f.page("/stock/CRYPTO:BTC")
 	wantIn(t, body, "<h1>CRYPTO:BTC "+tag+"</h1>", `<span id="stock-close">$52,000.00</span>`, "Close of Sun 15 Nov 2026",
-		`<a href="/stock/CRYPTO:BTC?range=1w">1W</a>`)
+		`<a href="/stock/CRYPTO:BTC?range=5d">5D</a>`)
 	if got := chartPoints(t, body); got != 3 {
 		t.Errorf("the chart has %d points, want the 3 daily closes", got)
 	}

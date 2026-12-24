@@ -295,7 +295,8 @@ func run(ctx context.Context, e env) (err error) {
 	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
-	if err := registerAfterClose(e, sched, settings.Prices, strategy, settings.Mode, db, stopSwitch, alertsOf(push), tr, logger); err != nil {
+	check, err := registerAfterClose(e, sched, settings.Prices, strategy, settings.Mode, db, stopSwitch, alertsOf(push), tr, logger)
+	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
 	}
 	if err := registerResearch(e, sched, settings, strategy, db, logger); err != nil {
@@ -304,6 +305,24 @@ func run(ctx context.Context, e env) (err error) {
 
 	if err := registerFeedWatch(sched, e.clock, db, logger); err != nil {
 		return fmt.Errorf("refusing to start: %w", err)
+	}
+
+	// The prices the app shows during the day. Nothing that trades reads
+	// them, and nothing they do can stop sherwood.
+	var dayPrices web.DayPrices
+	if check != nil {
+		sampler, err := newDayPrices(ctx, e, check, strategy, db, sched, logger)
+		if err != nil {
+			return fmt.Errorf("refusing to start: %w", err)
+		}
+		if sampler != nil {
+			dayPrices = sampler
+			helpers.Add(1)
+			go func() {
+				defer helpers.Done()
+				sampler.Run(ctx)
+			}()
+		}
 	}
 
 	var canceller web.OrderCanceller
@@ -327,6 +346,7 @@ func run(ctx context.Context, e env) (err error) {
 		Orders:          canceller,
 		LiveTrading:     tr.live,
 		Schedule:        sched,
+		DayPrices:       dayPrices,
 	})
 	if err != nil {
 		return fmt.Errorf("refusing to start: %w", err)

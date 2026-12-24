@@ -108,6 +108,15 @@ type Config struct {
 	// scheduler outside tests. Leave it nil and Home says the schedule is
 	// not known.
 	Schedule NextRunner
+	// DayPrices is told what the pages show, so prices during the day are
+	// fetched for it. Leave it nil and the pages show the checked closes.
+	DayPrices DayPrices
+}
+
+// DayPrices fetches prices during the day for what is on a page. Viewed must
+// not wait.
+type DayPrices interface {
+	Viewed(symbols ...string)
 }
 
 // NextRunner names the job that falls due first after now, and when.
@@ -134,6 +143,7 @@ type Server struct {
 	orders        OrderCanceller
 	liveTrading   bool
 	schedule      NextRunner
+	dayPrices     DayPrices
 	feedToken     secret.Secret
 	// proposals holds the last Propose now's outcome.
 	proposals lastNotice
@@ -194,6 +204,7 @@ func New(cfg Config) (*Server, error) {
 		orders:        cfg.Orders,
 		liveTrading:   cfg.LiveTrading,
 		schedule:      cfg.Schedule,
+		dayPrices:     cfg.DayPrices,
 		feedToken:     cfg.FeedToken,
 		machine:       map[string]bool{},
 		mux:           http.NewServeMux(),

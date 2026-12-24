@@ -6,7 +6,7 @@
 {{if .Unpriced -}}
 <p class="summary-total summary-total--none">Not available<span class="row-meta">Not shown, because {{.Unpriced}} {{if eq .Unpriced 1}}holding has{{else}}holdings have{{end}} no checked closing price stored yet and a total would be wrong.</span></p>
 {{- else -}}
-<p class="summary-total" id="total" data-live>{{if .Total}}{{.Total}}<span class="row-meta">{{if .Book}}This book, with its cash{{else}}Total with cash{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at the latest close</span>{{end}}</p>
+<p class="summary-total" id="total" data-live>{{if .Total}}{{.Total}}<span class="row-meta">{{with .At}}With cash, {{.}}{{else}}{{if $.Data.Book}}This book, with its cash{{else}}Total with cash{{end}}{{end}}</span>{{else}}{{.Value}}<span class="row-meta">Value at {{with .At}}{{.}}{{else}}the latest close{{end}}</span>{{end}}</p>
 {{with .AccountDay}}{{template "day" .}}{{else}}{{with .DayChange}}{{template "day" .}}{{else}}{{with .DayWhy}}<p class="summary-day summary-day--why">{{.}}</p>{{end}}{{end}}{{end}}
 {{- end}}
 {{- else if .HasCash -}}
@@ -181,7 +181,8 @@
 <details class="info">
 {{template "info" "these figures"}}
 <p>{{if .Unpriced}}Cash{{else}}Holdings {{.Value}}, invested {{.Invested}} · Cash{{end}} {{if .HasCash}}{{.Cash}}{{else}}not recorded yet{{end}}. A share's second figure is what you paid for it, on average.</p>
-<p>Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
+{{with .At}}<p>Values use prices at {{.}}, from one source and not cross-checked. Orders and the rules never use them. A holding without a price today is shown at its last checked close.</p>
+{{end}}<p>Holdings as of {{.AsOf}}, {{.Source}}.{{if .HasCash}} Cash as of {{.CashAsOf}}, {{.CashSource}}.{{else}} No cash reading has been recorded yet.{{end}}</p>
 </details>
 </section>
 {{- end}}
