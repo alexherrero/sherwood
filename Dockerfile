@@ -12,7 +12,7 @@
 # live in the application-data folder the Compose file mounts at /data.
 
 # ---- Go build ---------------------------------------------------------------
-FROM golang:1.26-trixie@sha256:cff05dd6b81c901f2e8249eb6f91c69a60451d0f12c26bfef08e476a85b32d4d AS build
+FROM golang:1.27-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS build
 
 WORKDIR /src
 
