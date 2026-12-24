@@ -24,6 +24,9 @@ import (
 // stockPrefix starts every Stock Detail address: /stock/{symbol}.
 const stockPrefix = "/stock/"
 
+// stockOrders is how many of a stock's orders its page lists.
+const stockOrders = 5
+
 // errNotFound is what a view's load function returns when the page it was
 // asked for does not exist; the view answers 404.
 var errNotFound = errors.New("web: no such page")
@@ -93,6 +96,8 @@ type stockData struct {
 
 	Held     bool
 	Position positionView
+	// Orders are its newest orders, for any strategy, newest first.
+	Orders []recentOrder
 	// Waiting is how many buys of the stock wait for approval.
 	Waiting int
 
@@ -257,6 +262,13 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM orders WHERE symbol = ? AND state = ?`,
 		sym, string(orders.AwaitingApproval)).Scan(&d.Waiting); err != nil {
 		return nil, fmt.Errorf("web: counting waiting buys: %w", err)
+	}
+	recent, err := orders.RecentOf(ctx, tx, sym, stockOrders)
+	if err != nil {
+		return nil, err
+	}
+	if d.Orders, err = recentRows(ctx, tx, recent); err != nil {
+		return nil, err
 	}
 
 	now := s.clock.Now()

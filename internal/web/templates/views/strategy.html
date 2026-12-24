@@ -1,9 +1,37 @@
 {{define "content" -}}
 {{with .Data -}}
-<header class="page-head stock-head">
+<header class="page-head stock-head chart-head">
+<div class="head-figures">
 <a class="back-link" href="/"><span aria-hidden="true">‹ </span>Home</a>
 <h1>{{if .Unassigned}}Unassigned{{else}}{{.Name}}{{end}}{{if .Crypto}} <span class="tag tag--class">Crypto</span>{{end}}{{if .Paused}} <span class="tag tag--paused">Paused</span>{{end}}</h1>
 {{if .Hand}}<a class="page-link" href="#hand-order">Buy or sell</a>{{end}}
+<div class="summary-top">
+<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Shares and cash{{if .Cash}}, {{.Cash}} of it cash{{end}}</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
+{{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="pill-when"> over {{$.Data.RangeWords}}</span></span>{{end}}
+</div>
+</div>
+<div class="head-chart">
+{{with .Chart -}}
+<figure class="chart {{.Trend}}">
+<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
+<path class="chart-area" d="{{.Area}}"/>
+<path class="chart-line" d="{{.Line}}"/>
+<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
+<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
+</svg>
+<figcaption class="visually-hidden">{{$.Data.ChartText}}</figcaption>
+</figure>
+{{- else -}}
+<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
+{{- end}}
+<nav class="segments chart-ranges" aria-label="Chart range">
+<ul>
+{{- range .Ranges}}
+<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
+{{- end}}
+</ul>
+</nav>
+</div>
 </header>
 {{with .Action -}}
 <section class="notice {{.Class}}" id="result" role="status" aria-label="Strategy result">
@@ -37,31 +65,7 @@
 {{- end}}
 <div class="columns">
 <div class="col-main">
-<section class="card stock-price" aria-labelledby="book-value">
-<div class="summary-top">
-<p class="summary-total">{{if .Valued}}<span id="book-value">{{.Value}}</span><span class="row-meta">Shares and cash{{if .Cash}}, {{.Cash}} of it cash{{end}}</span>{{else}}<span id="book-value">Not available</span><span class="row-meta">{{.Why}}</span>{{end}}</p>
-{{with .Range}}<span class="gain-pill delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}<span class="visually-hidden"> over {{$.Data.RangeWords}}</span></span>{{end}}
-</div>
-{{with .Chart -}}
-<figure class="chart {{.Trend}}">
-<svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">
-<path class="chart-area" d="{{.Area}}"/>
-<path class="chart-line" d="{{.Line}}"/>
-<circle class="chart-halo" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="16"/>
-<circle class="chart-dot" cx="{{.Last.X}}" cy="{{.Last.Y}}" r="8"/>
-</svg>
-<figcaption class="visually-hidden">{{$.Data.ChartText}}</figcaption>
-</figure>
-{{- else -}}
-<p class="field-hint chart-empty">Not enough values are recorded yet to draw {{.RangeWords}}. Each evening run adds one.</p>
-{{- end}}
-<nav class="segments chart-ranges" aria-label="Chart range">
-<ul>
-{{- range .Ranges}}
-<li><a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Name}}</a></li>
-{{- end}}
-</ul>
-</nav>
+<section class="card" aria-label="Record">
 <dl class="strategy-rows stat-strip">
 <div><dt>Return since start</dt><dd>{{with .Since}}<span class="delta {{.Class}}">{{template "arrow" .Class}}{{.Text}}</span>{{else}}Not available{{end}}</dd></div>
 <div><dt>Worst drop from peak</dt><dd>{{.WorstDrop}}</dd></div>
@@ -93,15 +97,15 @@
 {{- end}}
 </section>
 {{if not .Unassigned -}}
-<section class="card" aria-labelledby="orders">
+<section class="card stock-list" aria-labelledby="orders">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="orders">Recent orders</h2>
 <a class="add-link" href="/activity?show=orders">All orders</a>
 </div>
 {{if .Orders -}}
-<ul class="rows">
+<ul class="stock-rows recent-orders">
 {{- range .Orders}}
-<li class="row"><span class="row-label"><strong>{{if .Buy}}Buy{{else}}Sell{{end}} {{.Symbol}}</strong><span class="row-meta">{{.Date}} · {{.Shares}} sh</span></span><span class="badge {{.Badge}}">{{.State}}</span></li>
+<li class="recent-order"><span class="row-label"><strong>{{.Action}} {{.Symbol}}</strong><span class="row-meta">{{.Gist}} · {{.Date}}</span></span><span class="badge {{.Badge}}">{{.State}}</span></li>
 {{- end}}
 </ul>
 {{- else -}}

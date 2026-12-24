@@ -71,6 +71,12 @@ func RecentFor(ctx context.Context, q Querier, strategy string, n int) ([]Order,
 	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE strategy = ? ORDER BY id DESC LIMIT ?`, strategy, n)
 }
 
+// RecentOf lists symbol's newest n orders, whatever strategy they are for,
+// newest first.
+func RecentOf(ctx context.Context, q Querier, symbol string, n int) ([]Order, error) {
+	return list(ctx, q, `SELECT `+orderColumns+` FROM orders WHERE symbol = ? ORDER BY id DESC LIMIT ?`, symbol, n)
+}
+
 // InState lists every order in any of the given states, oldest first.
 func InState(ctx context.Context, q Querier, states ...State) ([]Order, error) {
 	if len(states) == 0 {

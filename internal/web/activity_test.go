@@ -45,12 +45,13 @@ func TestActivityListsOrdersAndJobRunsByDayNewestFirst(t *testing.T) {
 	// Slice by the headings: an order's history also names dates.
 	tue, mon := `<h2 class="day-head">Tue 17 Nov 2026</h2>`, `<h2 class="day-head">Mon 16 Nov 2026</h2>`
 	newest := body[strings.Index(body, tue):strings.Index(body, mon)]
-	wantIn(t, newest, "AAA · Buy", "10 shares", "Day limit $12.00", ">Waiting</span>",
-		"after-close", "made-up skip reason", "Skipped", "backup", "made-up failure", "Failed")
+	wantIn(t, newest, "AAA · Buy", `<span class="event-meta">$120.00 · steady</span>`,
+		`<span class="row-label">Shares</span><span class="row-value">10</span>`, "Day limit $12.00", ">Waiting</span>",
+		"After-close: check prices and run the rules", "made-up skip reason", "Skipped", "Nightly backup", "made-up failure", "Failed")
 	// Job runs show their start time only, under their own day.
 	wantIn(t, newest, "2:00 am ET · made-up failure", "4:30 pm ET · made-up skip reason")
 	// The backup started before the after-close run, so it is listed first.
-	if strings.Index(newest, "backup") > strings.Index(newest, "after-close") {
+	if strings.Index(newest, "Nightly backup") > strings.Index(newest, "After-close") {
 		t.Error("the day's job runs are not in the order they started")
 	}
 	wantIn(t, body[strings.Index(body, mon):], "made-up summary one", "Succeeded")
@@ -140,4 +141,17 @@ func TestActivityNamesTheFullDateOfARunStartedOnAnotherDay(t *testing.T) {
 	// A catch-up run for the 17th that started on the 19th.
 	f.recordJob("after-close", "2026-11-17", "succeeded", "2026-11-19T15:00:00Z", "2026-11-19T15:01:00Z", "made-up catch-up")
 	wantIn(t, f.page("/activity"), "Thu 19 Nov 2026, 10:00 am ET · made-up catch-up")
+}
+
+// An order says why the rule wanted it in plain words, and one that did not
+// trade says what stopped it, with the rule's own working one tap further.
+func TestActivitySaysInPlainWordsWhyAndWhatStoppedAnOrder(t *testing.T) {
+	f := newFixture(t)
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	body := f.page("/activity?show=orders")
+	inOrder(t, body, "AAA · Buy", "<p>Made-up rule: AAA crossed its made-up line.</p>", "<summary>History", "<summary>Rule and risk check", "How the rule worked it out")
+	wantNotIn(t, body, "by you.</strong>")
+
+	wantApprovals(t, f.act(declinePath, o.ID, fromAddr(phoneAddr)), "declined")
+	inOrder(t, f.page("/activity?show=orders"), "<strong>Waiting to Declined, by you.</strong> You declined it on the approval device", "<summary>History")
 }

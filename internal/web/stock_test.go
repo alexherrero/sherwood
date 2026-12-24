@@ -234,3 +234,15 @@ func TestFundsAreTaggedByAssetClass(t *testing.T) {
 	wantIn(t, body, "AAAA "+tag("Bond ETF"), "BBBB "+tag("ETF"))
 	wantNotIn(t, body, "CCCC <span class=\"tag tag--class\">")
 }
+
+// A stock's page lists its own orders, whatever strategy they were for, and no
+// other stock's.
+func TestStockDetailListsItsOwnOrders(t *testing.T) {
+	f := stockFixture(t)
+	wantIn(t, f.page("/stock/AAAA"), `id="orders">Recent orders</h2>`, "No orders yet.")
+	f.propose(signals.KindBuy, "AAAA", "2", "21.10")
+	f.propose(signals.KindBuy, "ZZZZ", "1", "77.00")
+	body := f.page("/stock/AAAA")
+	wantIn(t, body, `<strong>Buy · steady</strong><span class="row-meta">$42.20 · Tue 17 Nov 2026</span>`, ">Waiting</span>")
+	wantNotIn(t, body, "$77.00", "No orders yet.")
+}

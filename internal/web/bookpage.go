@@ -9,7 +9,6 @@ import (
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/orders"
-	"github.com/alexherrero/sherwood/internal/signals"
 )
 
 // bookPageView is one strategy's page, under Home, which lists the
@@ -34,7 +33,7 @@ type bookPage struct {
 	Holdings []holdingView
 	Count    int
 	Limits   []strategyLimitView
-	Orders   []bookOrder
+	Orders   []recentOrder
 	// FilterHref is Portfolio narrowed to this book.
 	FilterHref string
 	// Hand is the hand order card, shown on an approval device for a
@@ -54,16 +53,6 @@ func (d bookPage) PageTitle() string {
 		return "Unassigned"
 	}
 	return d.Name
-}
-
-// bookOrder is one of the strategy's recent orders.
-type bookOrder struct {
-	Date   string
-	Buy    bool
-	Symbol string
-	Shares string
-	State  string
-	Badge  string
 }
 
 // loadBookPage reads one strategy's page in one read transaction. A name
@@ -163,10 +152,8 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	for _, o := range recent {
-		words, badge := stateOf(o.State)
-		d.Orders = append(d.Orders, bookOrder{Date: day(o.Date), Buy: o.Side == signals.SideBuy, Symbol: o.Symbol,
-			Shares: o.Quantity.String(), State: words, Badge: badge})
+	if d.Orders, err = recentRows(ctx, tx, recent); err != nil {
+		return nil, err
 	}
 	return d, nil
 }

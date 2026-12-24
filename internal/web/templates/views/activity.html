@@ -2,7 +2,6 @@
 {{with .Data -}}
 <header class="page-head">
 <h1>Activity</h1>
-</header>
 <nav class="segments" aria-label="Show">
 <ul>
 {{- range .Filters}}
@@ -10,6 +9,7 @@
 {{- end}}
 </ul>
 </nav>
+</header>
 {{if .Days -}}
 {{- range .Days}}
 <section class="day" aria-label="{{.Date}}">
@@ -22,28 +22,42 @@
 <span class="event-icon {{.Badge}}" aria-hidden="true">{{if eq .Badge "badge--add"}}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17 17 7M8 7h9v9"/></svg>{{else}}<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7l10 10M17 8v9H8"/></svg>{{end}}</span>
 <span class="event-text">
 <span class="event-title">{{.Symbol}} · {{.Action}}</span>
-<span class="event-meta">{{.Shares}} shares · {{.Price}} · {{.Strategy}}{{if .Filled}} · Filled {{.Filled}}{{end}}</span>
+<span class="event-meta">{{.Gist}} · {{.Strategy}}</span>
 </span>
 <span class="badge {{.StateBox}}">{{.State}}</span>
 </summary>
-<div class="event-body stack">
-<p class="field-hint">Why the rule proposed it: {{.Reason}}</p>
-<h3 class="field-label">History</h3>
+<div class="event-body">
+{{with .Ended}}<p><strong>{{.Change}}.</strong> {{.Reason}}</p>{{end}}
+{{with .Why}}<p>{{.}}</p>{{end}}
+<ul class="rows">
+<li class="row"><span class="row-label">Shares</span><span class="row-value">{{.Shares}}</span></li>
+<li class="row"><span class="row-label">Price</span><span class="row-value">{{.Price}}</span></li>
+{{with .Filled}}<li class="row"><span class="row-label">Filled</span><span class="row-value">{{.}}</span></li>{{end}}
+</ul>
+<details class="fold">
+<summary>History{{template "chevron"}}</summary>
 <ul class="rows">
 {{- range .History}}
 <li class="row"><span class="row-label">{{.Change}}<span class="row-meta">{{.At}}</span><span class="row-meta">{{.Reason}}</span></span></li>
 {{- end}}
 </ul>
-<h3 class="field-label">Fills</h3>
 {{if .Fills -}}
+<h3 class="field-label">Fills</h3>
 <ul class="rows">
 {{- range .Fills}}
 <li class="row"><span class="row-label">{{.Shares}} shares at {{.Price}}<span class="row-meta">On {{.Date}}, recorded {{.At}}.</span><span class="row-meta">{{.Reason}}</span></span><span class="row-value">{{.Value}}</span></li>
 {{- end}}
 </ul>
-{{- else -}}
-<p class="field-hint">No fills.</p>
 {{- end}}
+</details>
+<details class="fold">
+<summary>Rule and risk check{{template "chevron"}}</summary>
+<h3 class="field-label">How the rule worked it out</h3>
+<ul class="order-steps">
+{{- range .Reason}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
 {{if .Verdict -}}
 <h3 class="field-label">Latest risk check</h3>
 <ul class="rows">
@@ -52,13 +66,13 @@
 {{- end}}
 </ul>
 {{- end}}
+</details>
 </div>
 </details>
 </li>
 {{- end}}
 {{- range .Jobs}}
 <li class="event event--job">
-<span class="event-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>
 <span class="event-text">
 <span class="event-title">{{.Name}}</span>
 <span class="event-meta">{{.At}}{{if .Detail}} · {{.Detail}}{{end}}</span>
