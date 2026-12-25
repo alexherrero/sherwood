@@ -84,14 +84,20 @@ func Reasons(p map[string]Pause) map[string]string {
 	return out
 }
 
-// CheckPeaks values each strategy's book at closes after the close of date,
+// CheckPeaks is Scope.CheckPeaks for every strategy's book as it stands now.
+func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
+	closes map[string]money.Price, date, at time.Time) ([]Pause, error) {
+	return Scope{}.CheckPeaks(ctx, s, file, closes, date, at)
+}
+
+// CheckPeaks values each strategy's book in the scope at closes after the close of date,
 // raises its recorded peak when the book is worth more, and pauses a
 // strategy whose book has fallen its max_loss_from_peak below its peak, as
 // in force (limits.StrategiesInForce: the file's, tightened from the phone
 // app). A strategy already paused, or whose book cannot be
 // valued (a holding with no close) or is worth nothing, is left as it is.
 // It returns the pauses it made.
-func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
+func (sc Scope) CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
 	closes map[string]money.Price, date, at time.Time) ([]Pause, error) {
 	var made []Pause
 	err := inTx(ctx, s, func(tx *sql.Tx) error {
@@ -99,7 +105,7 @@ func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
 		if err != nil {
 			return err
 		}
-		b, err := holdings.CurrentBooks(ctx, tx)
+		b, err := sc.books(ctx, tx)
 		if errors.Is(err, holdings.ErrNone) {
 			return nil
 		}
@@ -112,7 +118,7 @@ func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
 		}
 		day := date.In(clock.Eastern).Format(clock.DateLayout)
 		for _, def := range file.Strategies {
-			if _, ok := paused[def.Name]; ok {
+			if _, ok := paused[def.Name]; ok || !sc.covers(b, def.Name) {
 				continue
 			}
 			value, ok := bookValue(b, def.Name, closes)
