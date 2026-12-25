@@ -300,6 +300,25 @@ func TestTheSecondTryLeavesWhatTheFirstSettled(t *testing.T) {
 	}
 }
 
+// A coin whose sources disagreed before anything held it halted nothing. If
+// it is held by the second try and they still disagree, trading halts.
+func TestADisputedCoinBoughtBetweenTheTriesHalts(t *testing.T) {
+	h := newACWith(t, at(t, "2026-11-21", 9, 0), 1, cryptoStrategy(t))
+	h.registerCrypto(t)
+	h.record(t, at(t, "2026-11-21", 10, 0), "500.00")
+	h.coin("2026-11-21", "1000.00", "500.00")
+	h.runAt(t, at(t, "2026-11-21", 20, 15))
+	if got := h.strings(t, `SELECT count(*) FROM halts`); got[0] != "0" {
+		t.Fatalf("%s halts for a coin nothing holds", got[0])
+	}
+	h.record(t, at(t, "2026-11-21", 21, 0), "500.00", holdings.Holding{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.5"),
+		AverageCost: money.MustParseMoney("1000.00"), Opened: day(t, "2026-11-21")})
+	h.runAt(t, at(t, "2026-11-21", 22, 0))
+	if got := h.strings(t, `SELECT cause FROM halts`); !reflect.DeepEqual(got, []string{"price_disagreement"}) {
+		t.Errorf("halts %q, want one for the disputed price", got)
+	}
+}
+
 // When the first try fails and the second finishes the date, a restart runs
 // the first again, and it leaves the date alone.
 func TestARestartDoesNotRedoAFinishedCoinDay(t *testing.T) {

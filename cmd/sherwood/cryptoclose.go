@@ -38,7 +38,7 @@ import (
 // with a stock it has no close for is left as the after-close run recorded it.
 //
 // A coin missing from a source at 20:15 leaves its book unvalued, so the job
-// tries once more at 22:00, for the missing coins only.
+// tries once more at 22:00, for the coins not settled yet.
 
 // The job's two attempts. Never rename one once it has run.
 const (
@@ -137,26 +137,29 @@ func coinsIn(set holdings.Set) []string {
 }
 
 // cryptoEarlier reads what earlier attempts did for date: whether one
-// succeeded, and each coin's recorded check.
-func (a *afterClose) cryptoEarlier(ctx context.Context, date string) (succeeded bool, checks map[string]prices.Outcome, err error) {
+// succeeded, and each coin's recorded check (its Symbol, Outcome and Halt).
+func (a *afterClose) cryptoEarlier(ctx context.Context, date string) (succeeded bool, checks map[string]prices.Check, err error) {
 	q := a.store.Reader()
 	if err := q.QueryRowContext(ctx,
 		`SELECT EXISTS (SELECT 1 FROM job_runs WHERE job_name IN (?, ?) AND trading_date = ? AND outcome = 'succeeded')`,
 		cryptoCloseJob, cryptoCloseRetryJob, date).Scan(&succeeded); err != nil {
 		return false, nil, fmt.Errorf("reading the coins' earlier attempts: %w", err)
 	}
-	rows, err := q.QueryContext(ctx, `SELECT symbol, outcome FROM crypto_checks WHERE utc_date = ?`, date)
+	rows, err := q.QueryContext(ctx, `SELECT symbol, outcome, halt FROM crypto_checks WHERE utc_date = ?`, date)
 	if err != nil {
 		return false, nil, fmt.Errorf("reading the coins' earlier checks: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
-	checks = map[string]prices.Outcome{}
+	checks = map[string]prices.Check{}
 	for rows.Next() {
-		var sym, outcome string
-		if err := rows.Scan(&sym, &outcome); err != nil {
+		var c prices.Check
+		var outcome string
+		var halted int
+		if err := rows.Scan(&c.Symbol, &outcome, &halted); err != nil {
 			return false, nil, fmt.Errorf("reading the coins' earlier checks: %w", err)
 		}
-		checks[sym] = prices.Outcome(outcome)
+		c.Outcome, c.Halt = prices.Outcome(outcome), halted == 1
+		checks[c.Symbol] = c
 	}
 	if err := rows.Err(); err != nil {
 		return false, nil, fmt.Errorf("reading the coins' earlier checks: %w", err)
@@ -177,12 +180,13 @@ func (a *afterClose) cryptoClose(ctx context.Context, r scheduler.Run) error {
 		return err
 	}
 	// A coin with an agreed check keeps it, so a source that has since failed
-	// cannot undo a good price. One whose sources disagreed is left too, once
-	// an attempt has finished: that attempt halted trading for your review,
-	// and checking again would halt it again after you had reset the switch.
+	// cannot undo a good price. One whose dispute halted trading is left too,
+	// once an attempt has finished: checking it again would halt trading again
+	// after you had reviewed it and reset the switch. A dispute over a coin
+	// not held then halted nothing, so it is checked again: it may be held now.
 	settled := func(sym string) bool {
-		o, ok := checks[sym]
-		return ok && (o == prices.Agreed || o == prices.Disagreed && succeeded)
+		c := checks[sym]
+		return c.Outcome == prices.Agreed || c.Halt && succeeded
 	}
 	held := slices.DeleteFunc(slices.Clone(in.Held), settled)
 	others := slices.DeleteFunc(slices.Concat(in.Coins, in.WasHeld), settled)
