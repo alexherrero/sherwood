@@ -379,7 +379,7 @@ func workOrder(t orders.Type) int {
 // the date's usable bars (prices.UsableBars); a stock without one is skipped.
 //
 // It refuses (ErrSettle) a date that is not a trading day, a sell of more
-// shares than are held, and holdings or cash already recorded after the
+// shares than are held, and holdings or cash read from the broker after the
 // date's close, and writes nothing then.
 func (b *Broker) Settle(ctx context.Context, date time.Time, bars []prices.Bar) (*Settlement, error) {
 	date = clock.DateOf(date)
@@ -572,9 +572,12 @@ func (b *Broker) apply(ctx context.Context, tx *sql.Tx, o orders.Order, left mon
 	return nil
 }
 
-// write records the book as the holdings and cash at the session's close.
+// write records the book as the holdings and cash at at, or as of the newest
+// record of sherwood's own when that is later: the book was read from it, so
+// what is written comes after it. A coin's 16:00 fill is later than a half day's 13:00 close,
+// and a settlement tried again the next day follows that day's runs.
 func write(ctx context.Context, tx *sql.Tx, bk *holdings.Book, at time.Time, res *Settlement) error {
-	set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, at)
+	set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, bk.NotBeforeRead(at))
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSettle, err)
 	}

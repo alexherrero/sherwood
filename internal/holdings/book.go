@@ -316,6 +316,31 @@ func ReadBook(ctx context.Context, q Querier) (*Book, error) {
 	return b, nil
 }
 
+// NotBeforeRead returns at, or the time of the holdings or cash the book was
+// read from when that is later, the earliest time Write takes. It does not
+// move past figures read from the broker (SourceImport, SourceReconcile):
+// they are not sherwood's own, and may already count what is being written,
+// so Write then refuses at.
+func (b *Book) NotBeforeRead(at time.Time) time.Time {
+	latest := at
+	for _, r := range []struct {
+		has  bool
+		src  Source
+		asOf time.Time
+	}{{b.read.HasSet, b.read.Set.Source, b.read.Set.AsOf}, {b.read.HasCash, b.read.Cash.Source, b.read.Cash.AsOf}} {
+		if !r.has || !r.asOf.After(at) {
+			continue
+		}
+		if r.src == SourceImport || r.src == SourceReconcile {
+			return at
+		}
+		if r.asOf.After(latest) {
+			latest = r.asOf
+		}
+	}
+	return latest
+}
+
 // Books returns the book's current state, without account-wide snapshot
 // details.
 func (b *Book) Books() Books {
