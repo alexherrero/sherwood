@@ -105,14 +105,15 @@ type stockFigures struct {
 	margin, freeCash       *decimal.Decimal
 	cashYears              int // fiscal years in a row with free cash flow, back from the latest
 	lastCash               *decimal.Decimal
-	// oneOff is the special dividends of the past year, which yield and payout
-	// leave out. fullYield and fullPayout count them, as the rules do.
-	oneOff                  *decimal.Decimal
-	fullYield, fullPayout   *decimal.Decimal
-	yearTo                  string // the latest fiscal year's last month
-	loss, noEquity, checked bool
-	none                    string
-	closeDate, periodEnd    time.Time
+	// dividends is the past year's payments. yield and payout count its
+	// regular ones; ruleYield and rulePayout count them all, as the rules do.
+	dividends             rules.DividendYear
+	ruleYield, rulePayout *decimal.Decimal
+	yearTo                string // the latest fiscal year's last month
+	// loss is no earnings per share or no net income, and noProfit the latter.
+	loss, noProfit, noEquity, checked bool
+	none                              string
+	closeDate, periodEnd              time.Time
 }
 
 // figuresFor reads the figures of each stock with a stored close. Coins have
@@ -153,11 +154,13 @@ func figuresOf(sym string, bar storedBar, checked bool, r *rules.Research) *stoc
 	}
 	var paid, allPaid *decimal.Decimal
 	if !r.DividendsFrom.IsZero() {
-		d, all := rules.RegularDividend(r, bar.date), rules.TrailingDividend(r, bar.date)
-		paid = &d
-		f.yield = over(paid, &price)
-		if extra := all.Sub(d); extra.IsPositive() {
-			f.oneOff, f.fullYield, allPaid = &extra, over(&all, &price), &all
+		f.dividends = rules.PastDividends(r, bar.date)
+		all := rules.TrailingDividend(r, bar.date)
+		allPaid = &all
+		f.ruleYield = over(allPaid, &price)
+		if !f.dividends.New {
+			paid = &f.dividends.Regular
+			f.yield = over(paid, &price)
 		}
 	}
 
@@ -180,20 +183,21 @@ func figuresOf(sym string, bar storedBar, checked bool, r *rules.Research) *stoc
 	}
 	eps, income := fresh(fu.EPS, fu.Ends.EPS), fresh(fu.NetIncome, fu.Ends.NetIncome)
 	equity, debt := fresh(fu.Equity, fu.Ends.Equity), fresh(fu.LongTermDebt, fu.Ends.LongTermDebt)
-	f.loss = income != nil && !income.IsPositive()
+	f.noProfit = income != nil && !income.IsPositive()
+	f.loss = f.noProfit || eps != nil && !eps.IsPositive()
 	f.noEquity = equity != nil && !equity.IsPositive()
 	f.pe = over(&price, eps)
 	f.roe = over(income, equity)
 	if equity != nil {
 		f.debt = over(debt, fu.DebtRatioEquity())
 	}
-	f.payout, f.fullPayout = over(paid, eps), over(allPaid, eps)
+	f.payout, f.rulePayout = over(paid, eps), over(allPaid, eps)
 	f.margin = over(income, fresh(fu.Revenue, fu.Ends.Revenue))
 	if !fu.Ends.OperatingCashFlow.Before(oldest) && !fu.Ends.CapitalSpending.Before(oldest) {
 		f.freeCash = fu.FreeCashFlow
 	}
 
-	years := fu.Years
+	years := fiscalYears(fu.Years)
 	n := len(years)
 	if n == 0 || years[n-1].End.Before(bar.date.AddDate(0, -fitYearMonths, 0)) {
 		return f
@@ -201,17 +205,51 @@ func figuresOf(sym string, bar storedBar, checked bool, r *rules.Research) *stoc
 	last := years[n-1]
 	f.lastCash, f.yearTo = last.FreeCashFlow, last.End.UTC().Format("Jan 2006")
 	for i := n - 1; i >= 0 && years[i].FreeCashFlow != nil && years[i].FreeCashFlow.IsPositive(); i-- {
+		if i < n-1 && !yearApart(years[i], years[i+1]) {
+			break
+		}
 		f.cashYears++
 	}
-	// Growth is against the year that ended a year before. A company that
-	// changed its fiscal year may have none.
-	for _, before := range years[:n-1] {
-		if gap := last.End.Sub(before.End).Hours() / 24; gap > 350 && gap < 380 {
-			f.salesGrowth = growth(before.Revenue, last.Revenue)
-			f.epsGrowth = growth(before.EPS, last.EPS)
-		}
+	if n > 1 && yearApart(years[n-2], last) {
+		f.salesGrowth = growth(years[n-2].Revenue, last.Revenue)
+		f.epsGrowth = growth(years[n-2].EPS, last.EPS)
 	}
 	return f
+}
+
+// fiscalYears picks a company's fiscal years, oldest first, from its
+// twelve-month figures. Some companies report the twelve months to each
+// quarter too, often for cash and net income alone, and those overlap. It
+// goes back a year at a time from the latest period with sales or earnings
+// per share.
+func fiscalYears(all []rules.FiscalYear) []rules.FiscalYear {
+	i := len(all) - 1
+	for i >= 0 && all[i].Revenue == nil && all[i].EPS == nil {
+		i--
+	}
+	if i < 0 {
+		i = len(all) - 1
+	}
+	var out []rules.FiscalYear
+	for ; i >= 0; i-- {
+		if len(out) == 0 || out[len(out)-1].End.Sub(all[i].End) > shortestYear {
+			out = append(out, all[i])
+		}
+	}
+	slices.Reverse(out)
+	return out
+}
+
+// A fiscal year ends 52 or 53 weeks after the one before. A longer gap is a
+// missing year or a changed one, with no year's growth in it.
+const (
+	shortestYear = 350 * 24 * time.Hour
+	longestYear  = 380 * 24 * time.Hour
+)
+
+func yearApart(before, after rules.FiscalYear) bool {
+	gap := after.End.Sub(before.End)
+	return gap > shortestYear && gap < longestYear
 }
 
 // growth is the change from a to b as a share of a, or nil when either is
@@ -239,29 +277,55 @@ func caseFor(f *stockFigures, def *config.StrategyDef) *stockCase {
 	}
 	v.Basis += ". Sherwood worked these out itself. It can't see the news or what comes next."
 
-	tested := map[string]bool{}
+	tested := map[string]string{}
 	if def != nil {
 		v.Strategy = def.Name
 		v.test(f, def, tested)
 	}
-	if x := f.oneOff; x != nil {
-		v.Note = "It also paid a one-off dividend of " + perShare(*x) + " a share in the past year, which these figures leave out."
-		if tested[config.RuleMinDividendYield] {
-			v.Weigh = append(v.Weigh, fmt.Sprintf("The %s yield it was tested on counts a one-off payment of %s a share. Without that it yields %s.",
-				yieldWords(*f.fullYield), perShare(*x), yieldWords(*f.yield)))
-		}
-		if tested[config.RuleMaxPayoutRatio] && f.payout != nil {
-			v.Weigh = append(v.Weigh, fmt.Sprintf("The %s payout it was tested on counts a one-off payment of %s a share. Without that it pays out %s.",
-				whole(*f.fullPayout), perShare(*x), whole(*f.payout)))
-		}
-	}
+	v.payments(f, tested)
 	v.judge(f, tested)
 	v.list(f, tested)
 	return v
 }
 
-// test runs def's filter rules on the stock, and notes which it has in tested.
-func (v *stockCase) test(f *stockFigures, def *config.StrategyDef, tested map[string]bool) {
+// payments says what the yield and payout leave out, and when a past year's
+// dividends say little about the next. It is worth weighing for a strategy
+// that tests them, and a note otherwise.
+func (v *stockCase) payments(f *stockFigures, tested map[string]string) {
+	d, notes := f.dividends, []string(nil)
+	counts := tested[config.RuleMinDividendYield] != "" || tested[config.RuleMaxPayoutRatio] != ""
+	if d.Special.IsPositive() {
+		notes = append(notes, "It also paid a one-off dividend of "+perShare(d.Special)+" a share in the past year, which these figures leave out.")
+		differ := func(a, b *decimal.Decimal) bool { return a != nil && b != nil && !a.Equal(*b) }
+		if tested[config.RuleMinDividendYield] != "" && differ(f.ruleYield, f.yield) {
+			v.Weigh = append(v.Weigh, fmt.Sprintf("The %s yield it was tested on counts a one-off payment of %s a share. Without that it yields %s.",
+				yieldWords(*f.ruleYield), perShare(d.Special), yieldWords(*f.yield)))
+		}
+		if tested[config.RuleMaxPayoutRatio] != "" && differ(f.rulePayout, f.payout) {
+			v.Weigh = append(v.Weigh, fmt.Sprintf("The %s payout it was tested on counts a one-off payment of %s a share. Without that it pays out %s.",
+				whole(*f.rulePayout), perShare(d.Special), whole(*f.payout)))
+		}
+	}
+	switch {
+	case d.New:
+		notes = append(notes, "It has paid dividends for less than a year, so its yield isn't known yet.")
+	case d.Uneven():
+		words := fmt.Sprintf("Its dividends over the past year ran from %s to %s a share, so its yield may not repeat.", perShare(d.Low), perShare(d.High))
+		if d.Payments == 1 {
+			words = fmt.Sprintf("It has only one dividend on record, of %s a share, so its yield may not repeat.", perShare(d.High))
+		}
+		if counts {
+			v.Weigh = append(v.Weigh, words)
+		} else {
+			notes = append(notes, words)
+		}
+	}
+	v.Note = strings.Join(notes, " ")
+}
+
+// test runs def's filter rules on the stock, and notes how each went in
+// tested.
+func (v *stockCase) test(f *stockFigures, def *config.StrategyDef, tested map[string]string) {
 	failed, unknown := 0, 0
 	for _, entry := range def.Rules {
 		rule, err := rules.Parse(entry)
@@ -272,8 +336,8 @@ func (v *stockCase) test(f *stockFigures, def *config.StrategyDef, tested map[st
 		if !ok {
 			continue
 		}
-		tested[filter.Type()] = true
 		t, near := f.test(filter)
+		tested[filter.Type()] = t.Outcome
 		switch t.Outcome {
 		case fitFailed:
 			failed++
@@ -293,63 +357,73 @@ func (v *stockCase) test(f *stockFigures, def *config.StrategyDef, tested map[st
 // test runs one filter rule. The second result is a sentence when the stock
 // passes with its figure close to the limit, or "".
 func (f *stockFigures) test(filter rules.FilterRule) (caseTest, string) {
-	pct := func(d decimal.Decimal) string { return d.Shift(2).String() + "%" }
-	one := decimal.NewFromInt(1)
+	one, hundred := decimal.NewFromInt(1), decimal.NewFromInt(100)
 	tighter, looser := one.Sub(yardCloseLimits), one.Add(yardCloseLimits)
 	t := caseTest{Name: capital(strings.ReplaceAll(filter.Type(), "_", " "))}
-	// known is false when the figure is missing, so a failed test is only a
-	// gap in the data; strict is the same rule with its limit drawn in.
-	known, strict, limit := true, rules.FilterRule(nil), ""
+	ok, why := filter.Pass(f.in)
+	t.Got = capital(why)
+
+	// A rule with a figure and a limit shows both, short enough to scan. The
+	// others, and one that could not be measured, keep the rule's own words.
+	figure := func(name, bound string, value *decimal.Decimal, limit decimal.Decimal, scale decimal.Decimal, places int32, unit string) string {
+		t.Name = name
+		limit = limit.Mul(scale)
+		words := limit.String()
+		if unit == "%" {
+			words += unit
+		}
+		if value != nil && (ok || rules.Measured(why)) {
+			t.Got, t.Need = against(value.Mul(scale), limit, places)+unit, bound+" "+words
+		}
+		return words
+	}
+	// strict is the same rule with its limit drawn in.
+	strict, limit := rules.FilterRule(nil), ""
 	switch r := filter.(type) {
 	case rules.DividendHistory:
-		t.Name, t.Need = "Dividend record", fmt.Sprintf("at least %d", r.Years)
-		known = f.yield != nil
+		t.Name = "Dividend record"
+		if ok {
+			t.Got, t.Need = yearsWords(rules.YearsPaid(f.in.Research, f.closeDate))+" running", fmt.Sprintf("at least %d", r.Years)
+		}
 	case rules.DividendNoCut:
 		t.Name = "No dividend cut"
-		known = f.yield != nil
 	case rules.MinDividendYield:
-		t.Name, t.Need = "Dividend yield", "at least "+pct(r.Min)
-		limit = pct(r.Min)
-		known, strict = f.yield != nil, rules.MinDividendYield{Min: r.Min.Mul(looser)}
+		value := f.ruleYield
+		if value != nil && value.IsZero() {
+			value = nil // the rule says it pays nothing
+		}
+		limit = figure("Dividend yield", "at least", value, r.Min, hundred, 2, "%")
+		strict = rules.MinDividendYield{Min: r.Min.Mul(looser)}
 	case rules.MaxPayoutRatio:
-		t.Name, t.Need = "Payout ratio", "at most "+pct(r.Max)
-		limit = pct(r.Max)
-		known, strict = f.payout != nil || f.loss, rules.MaxPayoutRatio{Max: r.Max.Mul(tighter)}
+		limit = figure("Payout ratio", "at most", f.rulePayout, r.Max, hundred, 0, "%")
+		strict = rules.MaxPayoutRatio{Max: r.Max.Mul(tighter)}
 	case rules.MaxPE:
-		t.Name, t.Need = "Price to earnings", "at most "+r.Max.String()
-		limit = r.Max.String()
-		known, strict = f.pe != nil || f.loss, rules.MaxPE{Max: r.Max.Mul(tighter)}
+		limit = figure("Price to earnings", "at most", f.pe, r.Max, one, 1, "")
+		strict = rules.MaxPE{Max: r.Max.Mul(tighter)}
 	case rules.MinReturnOnEquity:
-		t.Name, t.Need = "Return on equity", "at least "+pct(r.Min)
-		limit = pct(r.Min)
-		known, strict = f.roe != nil || f.noEquity, rules.MinReturnOnEquity{Min: r.Min.Mul(looser)}
+		limit = figure("Return on equity", "at least", f.roe, r.Min, hundred, 1, "%")
+		strict = rules.MinReturnOnEquity{Min: r.Min.Mul(looser)}
 	case rules.MaxDebtToEquity:
-		t.Name, t.Need = "Debt to equity", "at most "+r.Max.String()
-		limit = r.Max.String()
-		known, strict = f.debt != nil || f.noEquity, rules.MaxDebtToEquity{Max: r.Max.Mul(tighter)}
+		limit = figure("Debt to equity", "at most", f.debt, r.Max, one, 2, "×")
+		strict = rules.MaxDebtToEquity{Max: r.Max.Mul(tighter)}
 	case rules.PositiveFreeCashFlow:
-		t.Name, t.Need = "Free cash flow", fmt.Sprint(r.Years)
-		known = f.lastCash != nil
-	}
-	ok, why := filter.Pass(f.in)
-	// A test it passes shows the figure alone, short enough to scan. One it
-	// misses, or that cannot be run, keeps the rule's own words.
-	t.Got = capital(why)
-	if ok {
-		if got := f.got(filter); got != "" {
-			t.Got = got
+		t.Name = "Free cash flow"
+		// The rule may have read overlapping periods (see fiscalYears).
+		if ok && f.cashYears >= r.Years {
+			t.Got, t.Need = yearsWords(f.cashYears)+" above zero", fmt.Sprint(r.Years)
 		}
 	}
-	if !ok {
-		t.Need = ""
-	}
+
 	switch {
 	case ok:
 		t.Outcome, t.Badge = fitPassed, "badge--passed"
-	case known:
-		t.Outcome, t.Badge = fitFailed, "badge--blocked"
-	default:
+	case !rules.Measured(why):
 		t.Outcome = fitUnknown
+	case f.dividends.New && f.ruleYield != nil && f.ruleYield.IsZero() && strings.HasPrefix(why, "pays no dividend"):
+		// It does pay; the rule needs a full year to add up.
+		t.Outcome, t.Got = fitUnknown, "Has paid dividends for less than a year"
+	default:
+		t.Outcome, t.Badge = fitFailed, "badge--blocked"
 	}
 	if ok && strict != nil {
 		if clear, _ := strict.Pass(f.in); !clear {
@@ -359,45 +433,33 @@ func (f *stockFigures) test(filter rules.FilterRule) (caseTest, string) {
 	return t, ""
 }
 
-// got is the figure a passed filter read, or "" to keep the rule's words.
-func (f *stockFigures) got(filter rules.FilterRule) string {
-	show := func(d *decimal.Decimal, words func(decimal.Decimal) string) string {
-		if d == nil {
-			return ""
-		}
-		return words(*d)
+// against rounds v to places, or to as many more as it takes to show which
+// side of limit it is on.
+func against(v, limit decimal.Decimal, places int32) string {
+	r := v.Round(places)
+	for !v.Equal(limit) && r.Equal(limit) && places < 6 {
+		places++
+		r = v.Round(places)
 	}
-	switch r := filter.(type) {
-	case rules.DividendHistory:
-		return fmt.Sprintf("%d years running", rules.YearsPaid(f.in.Research, f.closeDate))
-	case rules.MinDividendYield:
-		if f.oneOff != nil {
-			return show(f.fullYield, yieldWords) // what the rule read
-		}
-		return show(f.yield, yieldWords)
-	case rules.MaxPayoutRatio:
-		if f.oneOff != nil {
-			return show(f.fullPayout, whole)
-		}
-		return show(f.payout, whole)
-	case rules.MaxPE:
-		return show(f.pe, func(d decimal.Decimal) string { return d.Round(1).String() })
-	case rules.MinReturnOnEquity:
-		return show(f.roe, share)
-	case rules.MaxDebtToEquity:
-		return show(f.debt, func(d decimal.Decimal) string { return times(d) + "×" })
-	case rules.PositiveFreeCashFlow:
-		return fmt.Sprintf("%d years above zero", max(f.cashYears, r.Years))
+	return strings.Replace(r.String(), "-", "−", 1)
+}
+
+// yearsWords writes a number of years, such as "1 year".
+func yearsWords(n int) string {
+	if n == 1 {
+		return "1 year"
 	}
-	return ""
+	return fmt.Sprintf("%d years", n)
 }
 
 // judge sorts the figures the strategy does not test into For and Weigh.
-func (v *stockCase) judge(f *stockFigures, tested map[string]bool) {
+func (v *stockCase) judge(f *stockFigures, tested map[string]string) {
 	good := func(format string, args ...any) { v.For = append(v.For, fmt.Sprintf(format, args...)) }
 	weigh := func(format string, args ...any) { v.Weigh = append(v.Weigh, fmt.Sprintf(format, args...)) }
 
-	if g := f.salesGrowth; g != nil {
+	// A change too small to show is no change.
+	moved := func(g decimal.Decimal) bool { return !g.Round(3).IsZero() }
+	if g := f.salesGrowth; g != nil && moved(*g) {
 		switch {
 		case g.Cmp(yardGrowth) >= 0:
 			good("Sales grew %s in the year to %s.", share(*g), f.yearTo)
@@ -405,9 +467,14 @@ func (v *stockCase) judge(f *stockFigures, tested map[string]bool) {
 			weigh("Sales fell %s in the year to %s.", share(g.Abs()), f.yearTo)
 		}
 	}
-	if f.loss {
-		weigh("It made a loss over its last twelve months.")
-	} else if g := f.epsGrowth; g != nil {
+	switch g := f.epsGrowth; {
+	case f.loss && (tested[config.RuleMaxPE] == fitFailed || tested[config.RuleMaxPayoutRatio] == fitFailed):
+		// The failed test says so.
+	case f.noProfit:
+		weigh("It made no profit over its last twelve months.")
+	case f.loss:
+		weigh("It had no earnings per share over its last twelve months.")
+	case g != nil && moved(*g):
 		switch {
 		case g.Cmp(yardGrowth) >= 0:
 			good("Earnings per share grew %s in the year to %s.", share(*g), f.yearTo)
@@ -423,10 +490,10 @@ func (v *stockCase) judge(f *stockFigures, tested map[string]bool) {
 			weigh("It keeps only %s of its sales as profit.", share(*m))
 		}
 	}
-	if f.noEquity {
+	if f.noEquity && tested[config.RuleMinReturnOnEquity] != fitFailed && tested[config.RuleMaxDebtToEquity] != fitFailed {
 		weigh("It owes more than it owns, so its return on equity and debt to equity can't be worked out.")
 	}
-	if r := f.roe; r != nil && !f.loss && !tested[config.RuleMinReturnOnEquity] {
+	if r := f.roe; r != nil && !f.loss && tested[config.RuleMinReturnOnEquity] == "" {
 		switch {
 		case r.Cmp(yardEquity) >= 0:
 			if f.debt != nil && f.debt.Cmp(yardHighDebt) > 0 {
@@ -437,7 +504,7 @@ func (v *stockCase) judge(f *stockFigures, tested map[string]bool) {
 			weigh("It earns only %s a year on its shareholders' equity.", share(*r))
 		}
 	}
-	if d := f.debt; d != nil && !tested[config.RuleMaxDebtToEquity] {
+	if d := f.debt; d != nil && tested[config.RuleMaxDebtToEquity] == "" {
 		switch {
 		case d.Cmp(yardDebt) <= 0:
 			good("It has little long-term debt: %s times its equity.", times(*d))
@@ -445,15 +512,17 @@ func (v *stockCase) judge(f *stockFigures, tested map[string]bool) {
 			weigh("It has a lot of long-term debt: %s times its equity.", times(*d))
 		}
 	}
-	if !tested[config.RulePositiveFreeCash] {
+	if tested[config.RulePositiveFreeCash] == "" {
 		switch {
+		case f.freeCash != nil && !f.freeCash.IsPositive():
+			weigh("It spent more cash than it took in over its last twelve months.")
 		case f.cashYears >= yardCashYears:
 			good("It had free cash flow in each of its last %d fiscal years.", f.cashYears)
 		case f.lastCash != nil && !f.lastCash.IsPositive():
 			weigh("It spent more cash than it took in during the year to %s.", f.yearTo)
 		}
 	}
-	if p := f.pe; p != nil && !tested[config.RuleMaxPE] {
+	if p := f.pe; p != nil && tested[config.RuleMaxPE] == "" {
 		switch {
 		case p.Cmp(yardLowPE) <= 0:
 			good("Its price is low for what it earns: %s times earnings.", p.Round(1))
@@ -464,22 +533,22 @@ func (v *stockCase) judge(f *stockFigures, tested map[string]bool) {
 	if f.yield == nil || !f.yield.IsPositive() {
 		return
 	}
-	if !tested[config.RuleMinDividendYield] && f.yield.Cmp(yardYield) >= 0 {
+	if tested[config.RuleMinDividendYield] == "" && f.yield.Cmp(yardYield) >= 0 && !f.dividends.Uneven() {
 		good("Its dividend yields %s.", yieldWords(*f.yield))
 	}
-	if p := f.payout; p != nil && !tested[config.RuleMaxPayoutRatio] && p.Cmp(yardHighPayout) > 0 {
+	if p := f.payout; p != nil && tested[config.RuleMaxPayoutRatio] == "" && p.Cmp(yardHighPayout) > 0 {
 		weigh("It pays out %s of its earnings as dividends.", whole(*p))
 	}
-	if !tested[config.RuleDividendNoCut] {
-		if ok, why := (rules.DividendNoCut{Years: yardUncutYears}).Pass(f.in); !ok && strings.HasPrefix(why, "cut ") {
-			weigh("It %s.", why)
+	if tested[config.RuleDividendNoCut] == "" {
+		if now, before, cut := rules.DividendCut(f.in.Research, f.closeDate, yardUncutYears); cut {
+			weigh("It cut its dividend in the past %d years: to %s a share in a year, from %s.", yardUncutYears, perShare(now), perShare(before))
 		}
 	}
 }
 
 // list sets out the key figures, and picks the few to show before a tap: those
 // the strategy tests first.
-func (v *stockCase) list(f *stockFigures, tested map[string]bool) {
+func (v *stockCase) list(f *stockFigures, tested map[string]string) {
 	type figure struct {
 		label, brief, value, rule string
 	}
@@ -524,7 +593,7 @@ func (v *stockCase) list(f *stockFigures, tested map[string]bool) {
 	brief := slices.DeleteFunc(slices.Clone(all), func(x figure) bool { return x.brief == "" || x.value == "None" })
 	slices.SortStableFunc(brief, func(a, b figure) int {
 		rank := func(x figure) int {
-			if tested[x.rule] {
+			if tested[x.rule] != "" {
 				return 0
 			}
 			return 1
@@ -555,7 +624,9 @@ func (v *stockCase) list(f *stockFigures, tested map[string]bool) {
 }
 
 // share writes a fraction as a percentage to one place, such as "13.6%".
-func share(d decimal.Decimal) string { return d.Shift(2).Round(1).String() + "%" }
+func share(d decimal.Decimal) string {
+	return strings.Replace(d.Shift(2).Round(1).String(), "-", "−", 1) + "%"
+}
 
 // yieldWords writes a yield to two places, as the rules do.
 func yieldWords(d decimal.Decimal) string { return d.Shift(2).Round(2).String() + "%" }
@@ -569,10 +640,10 @@ func times(d decimal.Decimal) string { return d.Round(2).String() }
 
 // change writes a year's growth with its sign.
 func change(d decimal.Decimal) string {
-	if d.IsNegative() {
-		return "−" + share(d.Abs())
+	if d.Round(3).IsPositive() {
+		return "+" + share(d)
 	}
-	return "+" + share(d)
+	return share(d)
 }
 
 // addCases gives each order of p the case for its stock: a buy's with its

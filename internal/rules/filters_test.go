@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -432,20 +433,56 @@ func TestEachFigureMustBeCurrent(t *testing.T) {
 	}
 }
 
-// TestRegularDividendLeavesOutSpecials checks a one-off payment counts in the
-// trailing year and not in the regular one.
-func TestRegularDividendLeavesOutSpecials(t *testing.T) {
+// TestPastDividends checks a one-off payment is set apart by its own amount,
+// and that a year of unlike payments, a lone one and a new payer are marked.
+func TestPastDividends(t *testing.T) {
 	paid, _ := withSpecial(quarterly(12, flat("0.25")), 10, "3.00")
-	r := &Research{Dividends: paid}
-	if got := TrailingDividend(r, fdate); got.String() != "4" {
+	extra := &Research{Dividends: paid}
+	if got := TrailingDividend(extra, fdate); got.String() != "4" {
 		t.Errorf("trailing = %s, want 4", got)
 	}
-	if got := RegularDividend(r, fdate); got.String() != "1" {
-		t.Errorf("regular = %s, want 1", got)
+	// The same payment halfway between two others is not told apart.
+	q := quarterly(12, flat("0.25"))
+	mid := Dividend{ExDate: q[10].ExDate.Add(q[11].ExDate.Sub(q[10].ExDate) / 2), Amount: dec("3.00")}
+	between := slices.Insert(slices.Clone(q), 11, mid)
+	for name, x := range map[string]struct {
+		r                *Research
+		regular, special string
+		uneven, isNew    bool
+	}{
+		"quarterly":       {&Research{Dividends: q}, "1", "0", false, false},
+		"with a one-off":  {extra, "1", "3", false, false},
+		"one-off between": {&Research{Dividends: between}, "4", "0", true, false},
+		"one payment":     {&Research{Dividends: q[11:]}, "0.25", "0", true, false},
+		"new payer":       {&Research{Dividends: q[10:]}, "0", "0", false, true},
+		"stopped paying":  {&Research{Dividends: q[:4]}, "0", "0", false, false},
+		"none":            {&Research{}, "0", "0", false, false},
+		"no research":     {nil, "0", "0", false, false},
+	} {
+		got := PastDividends(x.r, fdate)
+		if got.Regular.String() != x.regular || got.Special.String() != x.special || got.Uneven() != x.uneven || got.New != x.isNew {
+			t.Errorf("%s = %+v (uneven %v), want %+v", name, got, got.Uneven(), x)
+		}
 	}
-	for name, r := range map[string]*Research{"no research": nil, "no dividends": {}} {
-		if got := RegularDividend(r, fdate); !got.IsZero() {
-			t.Errorf("%s: regular = %s, want 0", name, got)
+}
+
+// TestDividendCut checks a real cut shows and the rounding of a split does not.
+func TestDividendCut(t *testing.T) {
+	latest := func(before, after string) *Research {
+		return &Research{DividendsFrom: fdate.AddDate(-20, 0, 0), Dividends: quarterly(12, func(yearBack int) string {
+			if yearBack > 0 {
+				return before
+			}
+			return after
+		})}
+	}
+	if now, before, cut := DividendCut(latest("0.25", "0.20"), fdate, 2); !cut || now.String() != "0.8" || before.String() != "1" {
+		t.Errorf("a cut = %s from %s, %v", now, before, cut)
+	}
+	first := &Research{DividendsFrom: fdate.AddDate(-20, 0, 0), Dividends: append([]Dividend{{ExDate: fdate.AddDate(-12, 0, 0), Amount: dec("5")}}, quarterly(4, flat("0.25"))...)}
+	for name, r := range map[string]*Research{"split rounding": latest("0.0833333333", "0.0833"), "a raise": latest("0.20", "0.25"), "a first dividend after years of none": first, "no record": {}, "no research": nil} {
+		if _, _, cut := DividendCut(r, fdate, 2); cut {
+			t.Errorf("%s taken for a cut", name)
 		}
 	}
 }

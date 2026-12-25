@@ -93,19 +93,20 @@ func TestWeakFiguresAreToWeigh(t *testing.T) {
 		"sales fell":    {edit: func(r *rules.Research) { r.Fundamentals.Years[5].Revenue = num("810") }, want: "Sales fell 10% in the year to Dec 2025.", not: "Sales grew"},
 		"earnings fell": {edit: func(r *rules.Research) { r.Fundamentals.Years[5].EPS = num("0.95") }, want: "Earnings per share fell 50%", not: "Earnings per share grew"},
 		"a loss": {edit: func(r *rules.Research) { r.Fundamentals.NetIncome, r.Fundamentals.EPS = num("-10"), num("-0.10") },
-			want: "It made a loss over its last twelve months.", not: "Earnings per share grew"},
+			want: "It made no profit over its last twelve months.", not: "Earnings per share grew"},
 		"thin margin":          {edit: func(r *rules.Research) { r.Fundamentals.Revenue = num("10000") }, want: "It keeps only 2% of its sales as profit."},
 		"weak return":          {edit: func(r *rules.Research) { r.Fundamentals.Equity = num("4000") }, want: "It earns only 5% a year"},
 		"more owed than owned": {edit: func(r *rules.Research) { r.Fundamentals.Equity = num("-5") }, want: "It owes more than it owns", not: "equity."},
 		"high debt":            {edit: func(r *rules.Research) { r.Fundamentals.LongTermDebt = num("1600") }, want: "a lot of long-term debt: 1.6 times", not: "a year on its shareholders' equity"},
 		"spent cash":           {edit: func(r *rules.Research) { r.Fundamentals.Years[5].FreeCashFlow = num("-1") }, want: "It spent more cash than it took in", not: "had free cash flow"},
+		"spent cash since":     {edit: func(r *rules.Research) { r.Fundamentals.FreeCashFlow = num("-40") }, want: "It spent more cash than it took in over its last twelve months.", not: "had free cash flow"},
 		"high price":           {price: "60.00", want: "Its price is high for what it earns: 30 times earnings."},
 		"high payout":          {edit: func(r *rules.Research) { r.Fundamentals.EPS = num("0.70") }, want: "It pays out 86% of its earnings as dividends."},
 		"a cut": {edit: func(r *rules.Research) {
 			for i := len(r.Dividends) - 8; i < len(r.Dividends)-4; i++ {
 				r.Dividends[i].Amount = decimal.RequireFromString("0.20")
 			}
-		}, want: "It cut its dividend the latest year"},
+		}, want: "It cut its dividend in the past 5 years: to $0.6000 a share in a year, from $0.8000."},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := sound()
@@ -137,7 +138,7 @@ func TestACaseRunsTheStrategysOwnTests(t *testing.T) {
 	}{
 		"clear of its limit": {def: oneRule("max_pe", "max", "25"), got: "10", need: "at most 25", out: fitPassed},
 		"near its limit":     {def: oneRule("max_pe", "max", "25"), price: "46.00", got: "23", need: "at most 25", out: fitPassed, near: "Its price to earnings of 23 is close to the strategy's limit of 25."},
-		"over its limit":     {def: oneRule("max_pe", "max", "25"), price: "60.00", got: "Trades at 30 times earnings, above 25", out: fitFailed},
+		"over its limit":     {def: oneRule("max_pe", "max", "25"), price: "60.00", got: "30", need: "at most 25", out: fitFailed},
 		"yield":              {def: oneRule("min_dividend_yield", "min", "0.025"), got: "3%", need: "at least 2.5%", out: fitPassed},
 		"yield near":         {def: oneRule("min_dividend_yield", "min", "0.029"), got: "3%", need: "at least 2.9%", out: fitPassed, near: "Its dividend yield of 3% is close to the strategy's limit of 2.9%."},
 		"payout":             {def: oneRule("max_payout_ratio", "max", "0.8"), got: "30%", need: "at most 80%", out: fitPassed},
@@ -236,7 +237,7 @@ func TestAnOrderShowsTheCaseForItsStock(t *testing.T) {
 	inOrder(t, body, `<span class="order-sub">Buy`, `<span class="order-gist">P/E 10 · ROE 20% · Debt 0.4×</span>`,
 		`<span class="order-gist">Passes 1 of 2 tests`, `<div class="order-body">`, "Why steady wants to buy it",
 		`Price to earnings<span class="row-meta">10 · needs at most 25</span>`, "Passed",
-		`Return on equity<span class="row-meta">Returns 20% on equity, below 25%</span>`, "Not met",
+		`Return on equity<span class="row-meta">20% · needs at least 25%</span>`, "Not met",
 		"Also in its favor", "Key figures", "From the close of", `href="/stock/AAAA"`, "The order", "Shares")
 
 	f.propose(signals.KindTrim, "AAAA", "1", "")
@@ -253,4 +254,200 @@ func TestAnOrderWithNoCloseHasNoCase(t *testing.T) {
 	body := f.phonePage("/approvals")
 	wantIn(t, body, "The order")
 	wantNotIn(t, body, "order-gist", "Key figures")
+}
+
+// pays is a dividend of amount that went ex so many days before caseDay.
+func pays(ago int, amount string) rules.Dividend {
+	return rules.Dividend{ExDate: caseDay.AddDate(0, 0, -ago), Amount: decimal.RequireFromString(amount)}
+}
+
+// A payment that cannot be told from a one-off makes no yield to count on.
+func TestUnevenDividendsAreNoPlus(t *testing.T) {
+	annual := []rules.Dividend{pays(0, "3.00")}
+	for y := range 10 {
+		annual = append([]rules.Dividend{pays(36+365*y, "0.10")}, annual...)
+	}
+	for name, x := range map[string]struct {
+		paid []rules.Dividend
+		want string
+	}{
+		"the only payment": {[]rules.Dividend{pays(90, "3.00")}, "only one dividend on record, of $3.00 a share"},
+		"annual and extra": {annual, "ran from $0.1000 to $3.00 a share"},
+		"a new payer":      {[]rules.Dividend{pays(100, "0.10"), pays(9, "0.10")}, "less than a year"},
+	} {
+		r := sound()
+		r.Dividends = x.paid
+		if c := made(t, r, "20.00", nil); says(c.For, "yields") || !strings.Contains(c.Note, x.want) {
+			t.Errorf("%s: for %q, note %q", name, c.For, c.Note)
+		}
+		c := made(t, r, "20.00", oneRule("min_dividend_yield", "min", "0.025"))
+		if name == "a new payer" {
+			if c.Tests[0].Outcome != fitUnknown || c.Tests[0].Got != "Has paid dividends for less than a year" {
+				t.Errorf("%s: %+v", name, c.Tests[0])
+			}
+		} else if !says(c.Weigh, x.want) {
+			t.Errorf("%s: weigh %q", name, c.Weigh)
+		}
+	}
+}
+
+// A test the stock fell short on is not met, and one that could not be
+// measured is not known, whatever its other figures say.
+func TestNotMetAndNotKnownAreToldApart(t *testing.T) {
+	f := func(edit func(*rules.Fundamentals)) func(*rules.Research) {
+		return func(r *rules.Research) { edit(r.Fundamentals) }
+	}
+	for name, x := range map[string]struct {
+		edit func(*rules.Research)
+		rule []string
+		out  string
+	}{
+		"earnings below zero":      {f(func(x *rules.Fundamentals) { x.EPS = num("-0.10") }), []string{"max_pe", "max", "25"}, fitFailed},
+		"payout on no earnings":    {f(func(x *rules.Fundamentals) { x.EPS = num("0") }), []string{"max_payout_ratio", "max", "0.8"}, fitFailed},
+		"no equity at debt's date": {f(func(x *rules.Fundamentals) { x.EquityAtDebt = num("-5") }), []string{"max_debt_to_equity", "max", "1.5"}, fitFailed},
+		"no equity":                {f(func(x *rules.Fundamentals) { x.Equity = num("-5") }), []string{"min_return_on_equity", "min", "0.15"}, fitFailed},
+		"a year short of cash":     {f(func(x *rules.Fundamentals) { x.Years[4].FreeCashFlow = num("-9") }), []string{"positive_free_cash_flow", "years", "3"}, fitFailed},
+		"pays nothing":             {func(r *rules.Research) { r.Dividends = nil }, []string{"min_dividend_yield", "min", "0.025"}, fitFailed},
+		"too short a run":          {func(r *rules.Research) { r.Dividends = r.Dividends[20:] }, []string{"dividend_history", "years", "10"}, fitFailed},
+		"too much debt":            {f(func(x *rules.Fundamentals) { x.LongTermDebt = num("1600") }), []string{"max_debt_to_equity", "max", "1.5"}, fitFailed},
+		"a loss, no earnings":      {f(func(x *rules.Fundamentals) { x.EPS, x.NetIncome = nil, num("-5") }), []string{"max_pe", "max", "25"}, fitUnknown},
+		"no debt figure":           {f(func(x *rules.Fundamentals) { x.LongTermDebt, x.Equity = nil, num("-5") }), []string{"max_debt_to_equity", "max", "1.5"}, fitUnknown},
+		"no income figure":         {f(func(x *rules.Fundamentals) { x.NetIncome, x.Equity = nil, num("-5") }), []string{"min_return_on_equity", "min", "0.15"}, fitUnknown},
+		"a short record":           {func(r *rules.Research) { r.DividendsFrom = caseDay.AddDate(-4, 0, 0) }, []string{"dividend_history", "years", "10"}, fitUnknown},
+		"a year's cash missing":    {f(func(x *rules.Fundamentals) { x.Years[4].FreeCashFlow = nil }), []string{"positive_free_cash_flow", "years", "3"}, fitUnknown},
+		"too few years":            {f(func(x *rules.Fundamentals) { x.Years = x.Years[4:] }), []string{"positive_free_cash_flow", "years", "3"}, fitUnknown},
+		"too few to compare":       {func(r *rules.Research) { r.Dividends = r.Dividends[36:] }, []string{"dividend_no_cut", "years", "5"}, fitUnknown},
+		"no dividends fetched":     {func(r *rules.Research) { r.DividendsFrom = time.Time{} }, []string{"min_dividend_yield", "min", "0.025"}, fitUnknown},
+	} {
+		r := sound()
+		x.edit(r)
+		if got := made(t, r, "20.00", oneRule(x.rule[0], x.rule[1:]...)).Tests[0]; got.Outcome != x.out {
+			t.Errorf("%s: %+v, want %s", name, got, x.out)
+		}
+	}
+}
+
+// Figures near a limit show which side they are on, and the same weakness is
+// not said twice.
+func TestAFigureAgreesWithItsResult(t *testing.T) {
+	r := sound()
+	if got := made(t, r, "50.08", oneRule("max_pe", "max", "25")).Tests[0]; got.Got != "25.04" || got.Outcome != fitFailed {
+		t.Errorf("over the limit = %+v", got)
+	}
+	if got := made(t, r, "49.98", oneRule("max_pe", "max", "25")).Tests[0]; got.Got != "24.99" || got.Outcome != fitPassed {
+		t.Errorf("under the limit = %+v", got)
+	}
+	r.Fundamentals.Years[5].Revenue = num("899.7")
+	c := made(t, r, "20.00", nil)
+	if says(c.Weigh, "Sales") || !slices.Contains(c.Figures, factLine{Label: "Sales growth", Value: "0%"}) {
+		t.Errorf("weigh %q, figures %v", c.Weigh, c.Figures)
+	}
+
+	r = sound()
+	r.Fundamentals.EPS, r.Fundamentals.NetIncome, r.Fundamentals.Equity = num("-1"), num("-100"), num("-5")
+	c = made(t, r, "20.00", &config.StrategyDef{Rules: []config.Rule{rule("max_pe", "max", "25"), rule("min_return_on_equity", "min", "0.15")}})
+	if len(c.Weigh) > 0 || !strings.HasPrefix(c.Tally, "Passes 0 of 2 tests") {
+		t.Errorf("weigh %q, tally %q", c.Weigh, c.Tally)
+	}
+	r = sound()
+	r.Fundamentals.EPS = num("-0.10")
+	if c := made(t, r, "20.00", nil); !says(c.Weigh, "no earnings per share") || says(c.For, "Earnings per share") {
+		t.Errorf("for %q, weigh %q", c.For, c.Weigh)
+	}
+}
+
+// Each near-limit warning is on the passing side of its own rule.
+func TestNearALimitIsOnTheRightSide(t *testing.T) {
+	for _, x := range []struct {
+		rule []string
+		near bool
+	}{
+		{[]string{"max_debt_to_equity", "max", "0.42"}, true}, {[]string{"max_debt_to_equity", "max", "0.5"}, false},
+		{[]string{"min_return_on_equity", "min", "0.19"}, true}, {[]string{"min_return_on_equity", "min", "0.15"}, false},
+		{[]string{"max_payout_ratio", "max", "0.32"}, true}, {[]string{"max_payout_ratio", "max", "0.4"}, false},
+	} {
+		if c := made(t, sound(), "20.00", oneRule(x.rule[0], x.rule[1:]...)); says(c.Weigh, "is close to the strategy's limit") != x.near {
+			t.Errorf("%v: weigh %q, want near %v", x.rule, c.Weigh, x.near)
+		}
+	}
+}
+
+// Twelve months to a quarter's end, often without sales, is no fiscal year.
+func TestOnlyFiscalYearsAreCounted(t *testing.T) {
+	r := sound()
+	y := r.Fundamentals.Years
+	r.Fundamentals.Years = append(slices.Clone(y),
+		rules.FiscalYear{End: time.Date(2026, 3, 31, 0, 0, 0, 0, time.UTC), NetIncome: num("1"), FreeCashFlow: num("-5")},
+		rules.FiscalYear{End: time.Date(2026, 9, 30, 0, 0, 0, 0, time.UTC), NetIncome: num("1"), FreeCashFlow: num("-5")})
+	if c := made(t, r, "20.00", nil); !says(c.For, "each of its last 6 fiscal years") || !says(c.For, "Sales grew 11.1% in the year to Dec 2025.") || len(c.Weigh) > 0 {
+		t.Errorf("for %q, weigh %q", c.For, c.Weigh)
+	}
+	// Every quarter's twelve months, with sales: five periods, two years.
+	var q []rules.FiscalYear
+	for i := range 5 {
+		q = append(q, rules.FiscalYear{End: time.Date(2025, time.Month(10+3*i), 0, 0, 0, 0, 0, time.UTC), Revenue: num("100"), FreeCashFlow: num("1")})
+	}
+	r.Fundamentals.Years = q
+	c := made(t, r, "20.00", oneRule("positive_free_cash_flow", "years", "5"))
+	if says(c.For, "fiscal years") || strings.Contains(c.Tests[0].Got, "above zero") {
+		t.Errorf("for %q, test %+v", c.For, c.Tests[0])
+	}
+	// A gap of two years is no year's growth.
+	r = sound()
+	r.Fundamentals.Years = slices.Delete(r.Fundamentals.Years, 4, 5)
+	if c := made(t, r, "20.00", nil); says(c.For, "grew") || says(c.For, "fiscal years") {
+		t.Errorf("across a missing year: %q", c.For)
+	}
+}
+
+func TestSmallWords(t *testing.T) {
+	r := sound()
+	r.Dividends = r.Dividends[len(r.Dividends)-6:]
+	if got := made(t, r, "20.00", oneRule("dividend_history", "years", "1")).Tests[0].Got; got != "1 year running" {
+		t.Errorf("got %q", got)
+	}
+	r.Fundamentals.Years[5].Revenue = num("450")
+	if c := made(t, r, "20.00", nil); !slices.Contains(c.Figures, factLine{Label: "Sales growth", Value: "−50%"}) {
+		t.Errorf("figures %v", c.Figures)
+	}
+	for _, checked := range []bool{true, false} {
+		c := caseFor(figuresOf("AAAA", storedBar{date: caseDay, close: money.MustParsePrice("20.00")}, checked, sound()), nil)
+		if strings.Contains(c.Basis, "has not been cross-checked") == checked {
+			t.Errorf("checked %v: %q", checked, c.Basis)
+		}
+	}
+	// Debt is measured against the equity of its own date.
+	r = sound()
+	r.Fundamentals.EquityAtDebt = num("200")
+	if c := made(t, r, "20.00", nil); !says(c.Weigh, "long-term debt: 2 times") {
+		t.Errorf("weigh %q", c.Weigh)
+	}
+}
+
+func TestAnOrderByHandSaysSo(t *testing.T) {
+	f := handFixture(t, false, nil)
+	f.placeHand("test-hold", phoneAddr, "token-1", handSide, "buy", handSymbol, "aapl", handAmount, "100")
+	body := f.phonePage("/approvals")
+	wantIn(t, body, "You placed this order by hand")
+	wantNotIn(t, body, "Why test-hold wants to buy it")
+}
+
+// A figure between its two yardsticks is shown and not judged.
+func TestAFigureInBetweenIsNotJudged(t *testing.T) {
+	r := sound()
+	f := r.Fundamentals
+	f.Revenue, f.Equity, f.LongTermDebt = num("2000"), num("1600"), num("1600") // a 10% margin, 12.5% on equity, debt of 1
+	c := made(t, r, "40.00", nil)                                               // 20 times earnings
+	for _, list := range [][]string{c.For, c.Weigh} {
+		for _, words := range []string{"as profit", "shareholders' equity", "long-term debt", "times earnings"} {
+			if says(list, words) {
+				t.Errorf("%q judged in %q", words, list)
+			}
+		}
+	}
+	for _, x := range []factLine{{Label: "Net margin", Value: "10%"}, {Label: "Return on equity", Value: "12.5%"}, {Label: "Debt to equity", Value: "1×"}, {Label: "Price to earnings", Value: "20"}} {
+		if !slices.Contains(c.Figures, x) {
+			t.Errorf("figures = %v, want %v", c.Figures, x)
+		}
+	}
 }

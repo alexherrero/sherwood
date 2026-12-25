@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -158,6 +159,7 @@ type orderCard struct {
 	at      time.Time
 	value   money.Money
 	buy     bool
+	hand    bool // placed by hand, so no rule asked for it
 	blocked bool // refused as it was proposed, so it never waited for you
 	// uncounted are the orders you approved that its check here left out: those
 	// a limit has stopped, and those that go after it.
@@ -169,8 +171,17 @@ func (c orderCard) Waits() bool {
 	return c.State == cardGoing || c.State == cardAsking || c.State == cardDue
 }
 
-// Buying reports whether the order buys.
-func (c orderCard) Buying() bool { return c.buy }
+// Asked heads the case for the order: which strategy asked for it, or you.
+func (c orderCard) Asked() string {
+	switch {
+	case c.hand:
+		return "You placed this order by hand"
+	case c.buy:
+		return "Why " + c.Strategy + " wants to buy it"
+	default:
+		return "Why " + c.Strategy + " wants to sell it"
+	}
+}
 
 // CanDecline reports whether Decline is offered.
 func (c orderCard) CanDecline() bool { return c.State != cardDeclined && !c.blocked }
@@ -594,6 +605,7 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		Explanation: freshItem(explained, now),
 		at:          at,
 		buy:         o.Side == signals.SideBuy,
+		hand:        strings.HasPrefix(o.Reason, handReason),
 		Over:        len(o.Overrides) > 0,
 		blocked:     o.State == orders.Blocked,
 	}

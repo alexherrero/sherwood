@@ -59,15 +59,18 @@ func researchOf(ctx context.Context, tx *sql.Tx, sym, source string, closing *mo
 		v.RecordFrom = dateOnly(d.DividendsFrom)
 	}
 
-	trailing := rules.RegularDividend(r, date)
-	if extra := rules.TrailingDividend(r, date).Sub(trailing); extra.IsPositive() {
-		v.OneOff = perShare(extra)
+	paid := rules.PastDividends(r, date)
+	trailing := paid.Regular
+	if paid.Special.IsPositive() {
+		v.OneOff = perShare(paid.Special)
 	}
 	switch {
 	case len(r.Dividends) == 0 && d.Reach.Outcome == research.Failed:
 		v.DividendsNo = sentence("fetching its dividend record failed: " + d.Reach.Detail)
 	case len(r.Dividends) == 0:
 		v.DividendsNo = "No dividends on record."
+	case paid.New:
+		v.DividendsNo = "Has paid dividends for less than a year."
 	case trailing.IsZero():
 		v.DividendsNo = "Has not paid a dividend in the past year."
 	default:
@@ -110,8 +113,9 @@ func researchOf(ctx context.Context, tx *sql.Tx, sym, source string, closing *mo
 		}
 	}
 	add("Earnings per share", f.EPS, perShare)
-	for i := len(f.Years) - 1; i >= 0; i-- {
-		y := f.Years[i]
+	years := fiscalYears(f.Years)
+	for i := len(years) - 1; i >= 0; i-- {
+		y := years[i]
 		v.Years = append(v.Years, yearLine{End: y.End.Format("Jan 2006"), Revenue: orDash(y.Revenue, bigDollars),
 			NetIncome: orDash(y.NetIncome, bigDollars), EPS: orDash(y.EPS, perShare), FreeCash: orDash(y.FreeCashFlow, bigDollars)})
 	}

@@ -68,7 +68,7 @@
 <p class="empty-body">New ones show here after the evening run.</p>
 </section>
 {{- end}}
-{{- range $g := .Groups}}
+{{- range .Groups}}
 <section class="card orders" aria-labelledby="orders-{{.Strategy}}">
 <div class="card-head">
 <h2 class="card-title card-title--caps" id="orders-{{.Strategy}}"><a href="{{.Href}}">{{.Strategy}}</a></h2>
@@ -82,7 +82,7 @@
 {{template "chevron"}}<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{if eq .State "approved"}}<span class="badge badge--passed">{{if .Over}}Sending anyway{{else}}Approved{{end}}</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span>{{with .Case}}{{with .Gist}}<span class="order-gist">{{.}}</span>{{end}}{{with .Tally}}<span class="order-gist">{{.}}</span>{{end}}{{end}}</span>
 </summary>
 <div class="order-body">
-<h3 class="field-label">Why {{$g.Strategy}} wants to {{if .Buying}}buy{{else}}sell{{end}} it</h3>
+<h3 class="field-label">{{.Asked}}</h3>
 <p>{{.Why}}{{with .Case}}{{with .Words}} {{.}}.{{end}}{{end}}</p>
 {{with .Case -}}
 {{if .Tests}}{{template "case-tests" .}}{{end}}
