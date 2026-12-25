@@ -85,7 +85,7 @@ Reconciliation runs at 09:00 US Eastern on every trading day, as the `reconcile`
 
 Any difference throws the switch with this cause, and the details list every difference found. A failed broker call during reconciliation halts too, as a broker error, and the job's run fails, so you also get "A scheduled job failed". A made-up 09:00 run for a morning that has passed is skipped, because the next run compares the records as they are then.
 
-The paper settlement in the after-close run also halts with this cause: if the day's paper fills cannot be settled (for example, a sell of more shares than are held, or holdings recorded after the close by a later import), nothing is written and trading halts.
+The paper settlement in the after-close run also halts with this cause: if the day's paper fills cannot be settled (for example, a sell of more shares than are held, or holdings imported from the broker after the close), nothing is written and trading halts.
 
 In paper mode the broker is sherwood's own paper book, so a difference points at the records themselves, such as an import that landed after the close. In live mode the broker is your real account, and the [15-minute open-order check](#the-live-jobs-and-the-15-minute-checks) also compares open orders, and settles orders that have left the broker's book, all through market hours. It halts with this cause too.
 

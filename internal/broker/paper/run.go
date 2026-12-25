@@ -22,7 +22,7 @@ import (
 // limit. What does not fill expires: an order sent at a run is good only
 // until the strategy's next run. Resting stops are left to Settle. The
 // holdings and cash after the fills are written as one snapshot stamped at
-// the run. Settling a run twice changes nothing the second time.
+// the run, or as write says when a newer one is recorded. Settling a run twice changes nothing the second time.
 func (b *Broker) SettleRun(ctx context.Context, strategy string, at time.Time, runPrices map[string]money.Price) (*Settlement, error) {
 	date := clock.MustHours(clock.Stocks).TradingDateOf(at)
 	res := &Settlement{Date: date}

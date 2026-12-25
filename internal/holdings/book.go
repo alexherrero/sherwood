@@ -316,6 +316,18 @@ func ReadBook(ctx context.Context, q Querier) (*Book, error) {
 	return b, nil
 }
 
+// NotBeforeRead returns at, or the time of the holdings or cash the book was
+// read from when that is later: the earliest time Write takes.
+func (b *Book) NotBeforeRead(at time.Time) time.Time {
+	if b.read.HasSet && b.read.Set.AsOf.After(at) {
+		at = b.read.Set.AsOf
+	}
+	if b.read.HasCash && b.read.Cash.AsOf.After(at) {
+		at = b.read.Cash.AsOf
+	}
+	return at
+}
+
 // Books returns the book's current state, without account-wide snapshot
 // details.
 func (b *Book) Books() Books {
