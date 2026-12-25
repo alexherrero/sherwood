@@ -73,21 +73,33 @@ func TestStocksSettleAfterACoinFilledLaterThanTheirClose(t *testing.T) {
 	}
 }
 
-// Holdings read from the broker after the close are not sherwood's own
-// record, so the day's fills are not put on top of them.
+// Holdings read from the broker after the close may already count the day's
+// fills, so they are not recorded on top, nor once sherwood has written a
+// record of its own since.
 func TestSettleRefusesHoldingsImportedAfterTheClose(t *testing.T) {
-	ctx := context.Background()
-	h := newHarness(t)
-	h.hold(t, "1000.00", nil)
-	buy := h.accepted(t, signals.KindBuy, "BBB", "5", p("20.00"), session)
-	if _, _, err := holdings.Record(ctx, h.store, holdings.Snapshot{Source: holdings.SourceImport,
-		AsOf: session.Add(16*time.Hour + time.Minute), Cash: money.MustParseMoney("900.00")}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := h.pb.Settle(ctx, session, []prices.Bar{bar("BBB", "19.50", "20.00", "19.00", "19.80")}); !errors.Is(err, ErrSettle) {
-		t.Fatalf("err = %v, want ErrSettle", err)
-	}
-	if got := h.order(t, buy.ID).State; got != orders.Accepted {
-		t.Errorf("the order is %s, want it left as it was", got)
+	for _, coin := range []bool{false, true} {
+		ctx := context.Background()
+		h := newHarness(t)
+		h.hold(t, "1000.00", nil)
+		buy := h.accepted(t, signals.KindBuy, "BBB", "5", p("20.00"), session)
+		if _, _, err := holdings.Record(ctx, h.store, holdings.Snapshot{Source: holdings.SourceImport,
+			AsOf: session.Add(16*time.Hour + time.Minute), Cash: money.MustParseMoney("902.50"),
+			Holdings: []holdings.Holding{{Symbol: "BBB", Quantity: q("5"), AverageCost: money.MustParseMoney("19.50"), Opened: session}}}); err != nil {
+			t.Fatal(err)
+		}
+		if coin {
+			run := session.Add(16*time.Hour + 10*time.Minute)
+			h.sentAt(t, signals.KindBuy, "CRYPTO:BTC", "0.001", p("50500.00"), run.Add(-5*time.Minute), run.Add(-time.Minute))
+			h.clock.Set(run)
+			if res, err := h.pb.SettleRun(ctx, "example-test", run, map[string]money.Price{"CRYPTO:BTC": *p("50000.00")}); err != nil || len(res.Fills) != 1 {
+				t.Fatalf("the coin's run: %+v, %v", res, err)
+			}
+		}
+		if _, err := h.pb.Settle(ctx, session, []prices.Bar{bar("BBB", "19.50", "20.00", "19.00", "19.80")}); !errors.Is(err, ErrSettle) {
+			t.Errorf("coin since %t: err = %v, want ErrSettle", coin, err)
+		}
+		if got := h.order(t, buy.ID).State; got != orders.Accepted {
+			t.Errorf("coin since %t: the order is %s, want it left as it was", coin, got)
+		}
 	}
 }

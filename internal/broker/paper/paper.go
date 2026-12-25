@@ -573,11 +573,19 @@ func (b *Broker) apply(ctx context.Context, tx *sql.Tx, o orders.Order, left mon
 }
 
 // write records the book as the holdings and cash at at, or as of the newest
-// record of sherwood's own when that is later: the book was read from it, so
-// what is written comes after it. A coin's 16:00 fill is later than a half day's 13:00 close,
-// and a settlement tried again the next day follows that day's runs.
+// record when that is later: the book was read from it, so what is written
+// comes after it. A coin's 16:00 fill is later than a half day's 13:00 close,
+// and a settlement tried again the next day follows that day's runs. After a
+// later reading from the broker it keeps at, which is then refused.
 func write(ctx context.Context, tx *sql.Tx, bk *holdings.Book, at time.Time, res *Settlement) error {
-	set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, bk.NotBeforeRead(at))
+	read, err := holdings.BrokerReadAfter(ctx, tx, at)
+	if err != nil {
+		return err
+	}
+	if !read {
+		at = bk.NotBeforeRead(at)
+	}
+	set, cash, err := bk.Write(ctx, tx, holdings.SourceFills, at)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrSettle, err)
 	}

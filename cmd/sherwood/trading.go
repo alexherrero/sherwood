@@ -286,13 +286,49 @@ func (a *afterClose) settle(ctx context.Context, log *slog.Logger, r scheduler.R
 		log.Warn("paper order not worked", "order_key", w.Order.Key, "symbol", w.Order.Symbol, "reason", w.Reason)
 	}
 	if res.Holdings != nil {
-		in.set, in.SnapshotID = *res.Holdings, res.Holdings.ID
-		in.cash, in.CashID, in.Cash = res.Cash, res.Cash.ID, &res.Cash.Amount
-		books, err := holdings.BooksOf(ctx, a.store.Reader(), &in.set, in.cash)
-		if err != nil {
-			return err
-		}
-		in.books = books
+		return in.hold(ctx, a.store.Reader(), *res.Holdings, *res.Cash)
 	}
+	return a.settledBefore(ctx, r, in)
+}
+
+// hold makes the rest of the attempt read set and cash.
+func (in *afterCloseInputs) hold(ctx context.Context, q holdings.Querier, set holdings.Set, cash holdings.Cash) error {
+	books, err := holdings.BooksOf(ctx, q, &set, &cash)
+	if err != nil {
+		return err
+	}
+	in.set, in.SnapshotID = set, set.ID
+	in.cash, in.CashID, in.Cash = &cash, cash.ID, &cash.Amount
+	in.books = books
 	return nil
+}
+
+// settledBefore gives the attempt the current holdings when an attempt that
+// failed later on already settled the date's fills. That record can be stamped
+// after the time the attempt reads holdings as of, when a coin has traded
+// since, and without it a stock just bought would get no protective stop. Once
+// a later date's run has finished, that run has seen to the holdings since.
+func (a *afterClose) settledBefore(ctx context.Context, r scheduler.Run, in *afterCloseInputs) error {
+	q := a.store.Reader()
+	var use bool
+	err := q.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM fills f JOIN orders o ON o.id = f.order_id
+		                WHERE f.trading_date = ? AND o.symbol NOT LIKE 'CRYPTO:%')
+		    AND NOT EXISTS (SELECT 1 FROM job_runs WHERE trading_date > ? AND outcome = 'succeeded' AND job_name IN (?, ?, ?))`,
+		r.Date(), r.Date(), afterCloseAttempts[0].name, afterCloseAttempts[1].name, afterCloseAttempts[2].name).Scan(&use)
+	if err != nil {
+		return fmt.Errorf("reading whether the date was settled before: %w", err)
+	}
+	if !use {
+		return nil
+	}
+	set, err := holdings.Current(ctx, q)
+	if err != nil {
+		return err
+	}
+	cash, err := holdings.LatestCash(ctx, q)
+	if err != nil {
+		return err
+	}
+	return in.hold(ctx, q, set, cash)
 }

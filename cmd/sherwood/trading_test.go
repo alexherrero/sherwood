@@ -136,3 +136,64 @@ func TestTheAfterCloseSettlesPaperFillsBeforeTheRules(t *testing.T) {
 		}
 	}
 }
+
+// A half day's run is tried again after a coin traded, and fails once the
+// fills are recorded. The next attempt has nothing left to settle, and still
+// sees the stock just bought, so it gets its protective stop.
+func TestARunTriedAgainAfterItsSettlementSeesTheNewHolding(t *testing.T) {
+	const friday = "2026-11-27" // stocks close at 13:00
+	ctx := context.Background()
+	h := newAC(t, at(t, friday, 9, 0), 1)
+	if _, _, err := holdings.Record(ctx, h.store, holdings.Snapshot{Source: holdings.SourcePaper,
+		AsOf: at(t, "2026-11-25", 16, 0), Cash: money.MustParseMoney("1000.00")}); err != nil {
+		t.Fatal(err)
+	}
+	holdingstest.Own(t, h.store, "test-breakout")
+	limit := money.MustParsePrice("10.50")
+	err := orders.Update(ctx, h.store, func(tx *sql.Tx) error {
+		o, _, err := orders.Create(ctx, tx, orders.New{Strategy: "test-breakout", Symbol: "BBB", Date: day(t, friday),
+			Kind: signals.KindBuy, Quantity: money.MustParseQuantity("3"), Price: &limit, Reason: "breakout: made up",
+			StrategyHash: h.strategy.Hash}, orders.Proposer, at(t, friday, 9, 0))
+		for _, to := range []orders.State{orders.AwaitingApproval, orders.Approved, orders.Submitted, orders.Accepted} {
+			if err != nil {
+				return err
+			}
+			o, err = orders.Move(ctx, tx, o.ID, orders.Change{To: to, Actor: orders.Execution, Reason: "test", At: at(t, friday, 9, 35)})
+		}
+		if err != nil {
+			return err
+		}
+		// The coin's record, later than the time the run reads holdings as of.
+		bk, err := holdings.ReadBook(ctx, tx)
+		if err != nil {
+			return err
+		}
+		bk.Buy("test-breakout", "CRYPTO:BTC", money.MustParseQuantity("0.001"), money.MustParsePrice("50000.00"), day(t, friday))
+		_, _, err = bk.Write(ctx, tx, holdings.SourceFills, at(t, friday, 17, 0))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	exec := func(q string) {
+		t.Helper()
+		if _, err := h.store.Writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`CREATE TRIGGER fail_once BEFORE INSERT ON holding_suggestions BEGIN SELECT RAISE(ABORT, 'made up'); END`)
+	h.clock.Set(at(t, friday, 17, 30))
+	h.runAt(t, at(t, friday, 17, 30))
+	exec(`DROP TRIGGER fail_once`)
+	h.runAt(t, at(t, friday, 18, 0))
+
+	if got := h.strings(t, `SELECT job_name || ' ' || outcome FROM job_runs WHERE job_name LIKE 'after-close%' ORDER BY id`); strings.Join(got, ",") != "after-close failed,after-close-retry-1 succeeded" {
+		t.Fatalf("runs %q", got)
+	}
+	if n := h.strings(t, `SELECT count(*) FROM fills`); n[0] != "1" {
+		t.Errorf("%s fills, want 1", n[0])
+	}
+	if got := h.strings(t, `SELECT symbol || ' ' || stop FROM holding_suggestions WHERE symbol = 'BBB'`); strings.Join(got, ",") != "BBB 9.00" {
+		t.Errorf("suggestions %q, want BBB with a stop of 9.00", got)
+	}
+}
