@@ -34,10 +34,11 @@ import (
 // The after-close run cannot value a book holding a coin: it comes before
 // the coin's day has closed. The other books are valued again beside them, at
 // the same closes, so that a date's values add up to the whole account even
-// when money has moved between books since the after-close run.
+// when money has moved between books since the after-close run. A stock book
+// with a stock it has no close for is left as the after-close run recorded it.
 //
 // A coin missing from a source at 20:15 leaves its book unvalued, so the job
-// tries once more at 22:00.
+// tries once more at 22:00, for the missing coins only.
 
 // The job's two attempts. Never rename one once it has run.
 const (
@@ -74,10 +75,11 @@ func (a *afterClose) registerCryptoClose(sched *scheduler.Scheduler) error {
 
 func (a *afterClose) registerCryptoAttempt(sched *scheduler.Scheduler, name string, hour, minute int) error {
 	return sched.Register(scheduler.Job{
-		Name:     name,
-		Hour:     hour,
-		Minute:   minute,
-		EveryDay: true,
+		Name:       name,
+		Hour:       hour,
+		Minute:     minute,
+		EveryDay:   true,
+		AlertGroup: cryptoCloseJob,
 		Inputs: func(ctx context.Context, r scheduler.Run) ([]byte, error) {
 			in, err := a.cryptoInputs(ctx, r.Scheduled)
 			if err != nil {
@@ -134,40 +136,62 @@ func coinsIn(set holdings.Set) []string {
 	return out
 }
 
-// cryptoDone reports whether the date's first attempt succeeded with no coin
-// missing from either source, so that a second has nothing to add.
-func (a *afterClose) cryptoDone(ctx context.Context, date string) (bool, error) {
-	var done bool
-	err := a.store.Reader().QueryRowContext(ctx,
-		`SELECT EXISTS (SELECT 1 FROM job_runs WHERE job_name = ? AND trading_date = ? AND outcome = 'succeeded')
-		    AND NOT EXISTS (SELECT 1 FROM crypto_checks WHERE utc_date = ? AND outcome = ?)`,
-		cryptoCloseJob, date, date, string(prices.Missing)).Scan(&done)
-	if err != nil {
-		return false, fmt.Errorf("reading the coins' first check: %w", err)
+// cryptoEarlier reads what earlier attempts did for date: whether one
+// succeeded, and each coin's recorded check.
+func (a *afterClose) cryptoEarlier(ctx context.Context, date string) (succeeded bool, checks map[string]prices.Outcome, err error) {
+	q := a.store.Reader()
+	if err := q.QueryRowContext(ctx,
+		`SELECT EXISTS (SELECT 1 FROM job_runs WHERE job_name IN (?, ?) AND trading_date = ? AND outcome = 'succeeded')`,
+		cryptoCloseJob, cryptoCloseRetryJob, date).Scan(&succeeded); err != nil {
+		return false, nil, fmt.Errorf("reading the coins' earlier attempts: %w", err)
 	}
-	return done, nil
+	rows, err := q.QueryContext(ctx, `SELECT symbol, outcome FROM crypto_checks WHERE utc_date = ?`, date)
+	if err != nil {
+		return false, nil, fmt.Errorf("reading the coins' earlier checks: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	checks = map[string]prices.Outcome{}
+	for rows.Next() {
+		var sym, outcome string
+		if err := rows.Scan(&sym, &outcome); err != nil {
+			return false, nil, fmt.Errorf("reading the coins' earlier checks: %w", err)
+		}
+		checks[sym] = prices.Outcome(outcome)
+	}
+	if err := rows.Err(); err != nil {
+		return false, nil, fmt.Errorf("reading the coins' earlier checks: %w", err)
+	}
+	return succeeded, checks, nil
 }
 
 // cryptoClose stores and checks the UTC day r.TradingDate, then values every
 // book at it.
 func (a *afterClose) cryptoClose(ctx context.Context, r scheduler.Run) error {
 	log := a.log.With("job", r.Job, "trading_date", r.Date(), "input_hash", r.InputHash)
-	if r.Job == cryptoCloseRetryJob {
-		done, err := a.cryptoDone(ctx, r.Date())
-		if err != nil {
-			return err
-		}
-		if done {
-			return scheduler.Skip("the first attempt already checked this date's coins")
-		}
+	succeeded, checks, err := a.cryptoEarlier(ctx, r.Date())
+	if err != nil {
+		return err
 	}
 	in, err := a.cryptoInputs(ctx, r.Scheduled)
 	if err != nil {
 		return err
 	}
+	// A coin with an agreed check keeps it, so a source that has since failed
+	// cannot undo a good price. One whose sources disagreed is left too, once
+	// an attempt has finished: that attempt halted trading for your review,
+	// and checking again would halt it again after you had reset the switch.
+	settled := func(sym string) bool {
+		o, ok := checks[sym]
+		return ok && (o == prices.Agreed || o == prices.Disagreed && succeeded)
+	}
+	held := slices.DeleteFunc(slices.Clone(in.Held), settled)
+	others := slices.DeleteFunc(slices.Concat(in.Coins, in.WasHeld), settled)
+	if succeeded && len(held) == 0 && len(others) == 0 {
+		return scheduler.Skip("an earlier attempt already checked this date's coins")
+	}
 	f := &prices.Fetcher{Primary: a.primary, Check: a.check, Clock: a.clock, Calendar: a.calendar,
 		Store: a.store, Log: log, HistoryDays: signals.DefaultHistoryDays}
-	day, err := f.FetchCryptoDay(ctx, r.TradingDate, prices.Stocks{Held: in.Held, Watched: slices.Concat(in.Coins, in.WasHeld)},
+	day, err := f.FetchCryptoDay(ctx, r.TradingDate, prices.Stocks{Held: held, Watched: others},
 		a.strategy.Limits.PriceCrossCheckTolerance)
 	if err != nil {
 		return err
@@ -184,7 +208,9 @@ func (a *afterClose) cryptoClose(ctx context.Context, r scheduler.Run) error {
 	if err != nil {
 		return err
 	}
-	return a.valueBooks(ctx, log, books.Scope{AsOf: r.Scheduled}, closes, r)
+	return a.valueBooks(ctx, log, books.Scope{AsOf: r.Scheduled, Only: func(b holdings.Books, name string) bool {
+		return holdsCoin(b, name) || !slices.ContainsFunc(b.Holdings(name), func(h holdings.Holding) bool { return closes[h.Symbol].IsZero() })
+	}}, closes, r)
 }
 
 // cryptoDayCloses are the checked closes the books are valued at:

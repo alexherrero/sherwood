@@ -475,8 +475,13 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 	// The crypto-close job runs only when a strategy lists a coin.
 	cryptoClose := len(a.coins()) > 0
 	return a.valueBooks(ctx, log, books.Scope{Only: func(b holdings.Books, name string) bool {
-		return !cryptoClose || !slices.ContainsFunc(b.Holdings(name), func(h holdings.Holding) bool { return coins.IsSymbol(h.Symbol) })
+		return !cryptoClose || !holdsCoin(b, name)
 	}}, closes, r)
+}
+
+// holdsCoin reports whether the book named name holds a coin.
+func holdsCoin(b holdings.Books, name string) bool {
+	return slices.ContainsFunc(b.Holdings(name), func(h holdings.Holding) bool { return coins.IsSymbol(h.Symbol) })
 }
 
 // valueBooks values the scope's books at closes and records them, the record

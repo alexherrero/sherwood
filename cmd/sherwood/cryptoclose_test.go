@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"reflect"
 	"slices"
 	"strings"
@@ -11,12 +12,14 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/holdings/holdingstest"
 	"github.com/alexherrero/sherwood/internal/logging/loggingtest"
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/prices/pricestest"
+	"github.com/alexherrero/sherwood/internal/scheduler"
 )
 
 // newCoinBook is an after-close harness whose test-coin strategy owns half a
@@ -24,15 +27,21 @@ import (
 func newCoinBook(t *testing.T, strategy *config.Strategy, now, asOf time.Time, more ...holdings.Holding) *acHarness {
 	t.Helper()
 	h := newACWith(t, now, 1, strategy)
+	h.registerCrypto(t)
+	h.record(t, asOf, "500.00", append([]holdings.Holding{{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.5"),
+		AverageCost: money.MustParseMoney("1000.00"), Opened: day(t, "2026-11-20")}}, more...)...)
+	return h
+}
+
+// registerCrypto adds the crypto close to the harness's scheduler.
+func (h *acHarness) registerCrypto(t *testing.T) {
+	t.Helper()
 	log, _ := loggingtest.New(t)
-	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: strategy, mode: config.ModePaper,
+	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: h.strategy, mode: config.ModePaper,
 		halts: h.halts, alerts: h.alerts, paper: h.paper, primary: h.primary, check: h.check}
 	if err := a.registerCryptoClose(h.sched); err != nil {
 		t.Fatal(err)
 	}
-	h.record(t, asOf, "500.00", append([]holdings.Holding{{Symbol: "CRYPTO:BTC", Quantity: money.MustParseQuantity("0.5"),
-		AverageCost: money.MustParseMoney("1000.00"), Opened: day(t, "2026-11-20")}}, more...)...)
-	return h
 }
 
 // record imports the holdings and cash as of asOf, all of them test-coin's.
@@ -246,6 +255,97 @@ func TestALateCryptoClosePricesACoinSoldSince(t *testing.T) {
 	h.runAt(t, at(t, "2026-11-22", 12, 0))
 	if got := h.coinValues(t); !slices.Contains(got, "2026-11-21 crypto-close 1100.00 1100.00 ") {
 		t.Errorf("values %q, want Saturday's 1100.00\n%s", got, h.logs.String())
+	}
+}
+
+// twoCoins is cryptoStrategy listing ETH beside BTC.
+func twoCoins(t *testing.T) *config.Strategy {
+	t.Helper()
+	s := cryptoStrategy(t)
+	s.Strategies[0].Stocks = []string{"CRYPTO:BTC", "CRYPTO:ETH"}
+	return s
+}
+
+// The second try is for the missing coin only. A price that agreed stays,
+// though its source has failed since; and a dispute that halted trading does
+// not halt it again after you have reviewed it and reset the switch.
+func TestTheSecondTryLeavesWhatTheFirstSettled(t *testing.T) {
+	for _, tc := range []struct{ name, cross, check, value, halts string }{
+		{"agreed", "1000.00", "agreed", "2026-11-21 crypto-close-retry 1000.00 1000.00 ", "0"},
+		{"disputed", "500.00", "disagreed", "2026-11-21 crypto-close-retry none none no checked close for CRYPTO:BTC", "1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newCoinBook(t, twoCoins(t), at(t, "2026-11-21", 9, 0), at(t, "2026-11-21", 10, 0))
+			h.coin("2026-11-21", "1000.00", tc.cross)
+			h.runAt(t, at(t, "2026-11-21", 20, 15)) // ETH is missing
+			h.clock.Set(at(t, "2026-11-21", 21, 0))
+			if tc.name == "disputed" {
+				if _, err := h.halts.Reset(context.Background(), halt.ResetRequest{Reason: "Reviewed.", Device: "192.0.2.1", Through: 1}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				h.primary.Fail("CRYPTO:BTC", errors.New("made-up outage"))
+			}
+			h.runAt(t, at(t, "2026-11-21", 22, 0))
+			if got := h.strings(t, `SELECT outcome FROM crypto_checks WHERE symbol = 'CRYPTO:BTC' AND utc_date = '2026-11-21'`); !reflect.DeepEqual(got, []string{tc.check}) {
+				t.Errorf("BTC's check %q, want %s", got, tc.check)
+			}
+			if got := h.coinValues(t); len(got) == 0 || got[len(got)-1] != tc.value {
+				t.Errorf("values %q, want the last to be %q", got, tc.value)
+			}
+			if got := h.strings(t, `SELECT count(*) FROM halts`); got[0] != tc.halts {
+				t.Errorf("%s halts, want %s", got[0], tc.halts)
+			}
+		})
+	}
+}
+
+// When the first try fails and the second finishes the date, a restart runs
+// the first again, and it leaves the date alone.
+func TestARestartDoesNotRedoAFinishedCoinDay(t *testing.T) {
+	h := newCoinBook(t, cryptoStrategy(t), at(t, "2026-11-21", 9, 0), at(t, "2026-11-21", 10, 0))
+	h.coin("2026-11-21", "1000.00", "1000.00")
+	h.runAt(t, at(t, "2026-11-21", 22, 0))
+	// As if the first try had failed and the second had done the work.
+	for _, q := range []string{
+		`UPDATE job_runs SET outcome = 'failed', detail = 'Made-up failure.' WHERE job_name = 'crypto-close'`,
+		`UPDATE job_runs SET outcome = 'succeeded', detail = '' WHERE job_name = 'crypto-close-retry'`,
+	} {
+		if _, err := h.store.Writer().Exec(q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := h.coinValues(t)
+	h.primary.Fail("CRYPTO:BTC", errors.New("made-up outage"))
+	h.clock.Set(at(t, "2026-11-22", 9, 0))
+	log, _ := loggingtest.New(t)
+	var err error
+	if h.sched, err = scheduler.New(scheduler.Config{Store: h.store, Clock: h.clock, Calendar: clock.NYSE(), Logger: log, CatchUpDays: 1}); err != nil {
+		t.Fatal(err)
+	}
+	h.registerCrypto(t)
+	h.runAt(t, at(t, "2026-11-22", 9, 0))
+	if got := h.coinValues(t); !reflect.DeepEqual(got, before) {
+		t.Errorf("values %q after the restart, want %q", got, before)
+	}
+	if got := h.strings(t, `SELECT outcome FROM job_runs WHERE job_name = 'crypto-close' AND trading_date = '2026-11-21'`); !reflect.DeepEqual(got, []string{"skipped"}) {
+		t.Errorf("the first try after the restart %q, want skipped", got)
+	}
+}
+
+// A stock book whose stock has no close yet keeps its last value: the
+// crypto close writes no "not valued" row for it.
+func TestTheCryptoCloseLeavesAStockBookItCannotPrice(t *testing.T) {
+	h := newCoinBook(t, mixedStrategy(t), at(t, "2026-11-20", 9, 0), at(t, "2026-11-20", 10, 0))
+	h.inTx(t, func(tx *sql.Tx) error {
+		_, err := holdings.Replace(context.Background(), tx, holdings.SourceFills, at(t, "2026-11-20", 11, 0), []holdings.Holding{{Symbol: "ZZZ",
+			Quantity: money.MustParseQuantity("1"), AverageCost: money.MustParseMoney("10.00"), Opened: day(t, "2026-11-20")}})
+		return err
+	})
+	h.coin("2026-11-20", "1000.00", "1000.00")
+	h.runAt(t, at(t, "2026-11-20", 20, 15))
+	if got := h.strings(t, `SELECT strategy FROM book_values WHERE run = 'crypto-close' ORDER BY id`); !reflect.DeepEqual(got, []string{"test-coin", "test-stock"}) {
+		t.Errorf("the crypto close recorded %q, want no row for the unassigned ZZZ", got)
 	}
 }
 
