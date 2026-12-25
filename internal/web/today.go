@@ -78,6 +78,8 @@ var jobWords = map[string]string{
 	"after-close":         "After-close: check prices and run the rules",
 	"after-close-retry-1": "After-close, second try",
 	"after-close-retry-2": "After-close, last try",
+	"crypto-close":        "Check coin prices and value the strategies",
+	"crypto-close-retry":  "Check coin prices, second try",
 	"reconcile":           "Reconcile holdings with the broker",
 	"send-orders":         "Send orders",
 	"backup":              "Nightly backup",

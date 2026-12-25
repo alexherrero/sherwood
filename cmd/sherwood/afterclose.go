@@ -457,11 +457,10 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 	return nil
 }
 
-// peaks values each book at the date's agreed closes and records it, the
-// record the Strategies page compares (books.RecordValues); then raises each
-// strategy's recorded peak and pauses a strategy whose book has fallen its
-// max_loss_from_peak below its peak (books.CheckPeaks), with an alert. The
-// pause applies to the proposal that follows: its buys are refused.
+// peaks values each book at the date's agreed closes (valueBooks), except one
+// holding a coin, which the crypto-close job values once the coin's day has
+// closed. A pause it makes applies to the proposal that follows: the
+// strategy's buys are refused.
 func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Day, r scheduler.Run) error {
 	bars, err := prices.UsableBars(ctx, a.store.Reader(), day.Date)
 	if err != nil {
@@ -473,7 +472,24 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 			closes[b.Symbol] = b.Close
 		}
 	}
-	values, err := books.RecordValues(ctx, a.store, a.strategy, closes, r.TradingDate, r.Job, a.clock.Now())
+	// The crypto-close job runs only when a strategy lists a coin.
+	cryptoClose := len(a.coins()) > 0
+	return a.valueBooks(ctx, log, books.Scope{Only: func(b holdings.Books, name string) bool {
+		return !cryptoClose || !holdsCoin(b, name)
+	}}, closes, r)
+}
+
+// holdsCoin reports whether the book named name holds a coin.
+func holdsCoin(b holdings.Books, name string) bool {
+	return slices.ContainsFunc(b.Holdings(name), func(h holdings.Holding) bool { return coins.IsSymbol(h.Symbol) })
+}
+
+// valueBooks values the scope's books at closes and records them, the record
+// the Strategies page compares (books.RecordValues); then raises each
+// strategy's recorded peak and pauses a strategy whose book has fallen its
+// max_loss_from_peak below its peak (books.CheckPeaks), with an alert.
+func (a *afterClose) valueBooks(ctx context.Context, log *slog.Logger, scope books.Scope, closes map[string]money.Price, r scheduler.Run) error {
+	values, err := scope.RecordValues(ctx, a.store, a.strategy, closes, r.TradingDate, r.Job, a.clock.Now())
 	if err != nil {
 		return err
 	}
@@ -484,7 +500,7 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 		}
 		log.Info("book valued", "strategy", v.Strategy, "amount", v.Value, "reason", "highest value so far "+v.Peak.String())
 	}
-	made, err := books.CheckPeaks(ctx, a.store, a.strategy, closes, r.TradingDate, a.clock.Now())
+	made, err := scope.CheckPeaks(ctx, a.store, a.strategy, closes, r.TradingDate, a.clock.Now())
 	if err != nil {
 		return err
 	}

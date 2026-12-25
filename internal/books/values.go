@@ -32,7 +32,54 @@ type Value struct {
 	Skipped                     string
 }
 
-// RecordValues values every book at closes after the close of date and
+// Scope picks the books a job values, and the time it reads them as of. The
+// zero Scope is every book as it stands now.
+type Scope struct {
+	// Only reports whether the job values the book named name; nil means it
+	// values them all.
+	Only func(b holdings.Books, name string) bool
+	// AsOf, when set, reads the books as they stood then, so a late run does
+	// not price a day with what was traded since.
+	AsOf time.Time
+}
+
+// books reads the books in the scope's time, or holdings.ErrNone.
+func (sc Scope) books(ctx context.Context, tx *sql.Tx) (holdings.Books, error) {
+	if sc.AsOf.IsZero() {
+		return holdings.CurrentBooks(ctx, tx)
+	}
+	set, err := holdings.AsOf(ctx, tx, sc.AsOf)
+	hasSet := err == nil
+	if err != nil && !errors.Is(err, holdings.ErrNone) {
+		return holdings.Books{}, err
+	}
+	cash, err := holdings.CashAsOf(ctx, tx, sc.AsOf)
+	hasCash := err == nil
+	if err != nil && !errors.Is(err, holdings.ErrNone) {
+		return holdings.Books{}, err
+	}
+	switch {
+	case hasSet && hasCash:
+		return holdings.BooksOf(ctx, tx, &set, &cash)
+	case hasSet:
+		return holdings.BooksOf(ctx, tx, &set, nil)
+	case hasCash:
+		return holdings.BooksOf(ctx, tx, nil, &cash)
+	}
+	return holdings.Books{}, holdings.ErrNone
+}
+
+func (sc Scope) covers(b holdings.Books, name string) bool {
+	return sc.Only == nil || sc.Only(b, name)
+}
+
+// RecordValues is Scope.RecordValues for every book as it stands now.
+func RecordValues(ctx context.Context, s *store.Store, file *config.Strategy,
+	closes map[string]money.Price, date time.Time, run string, at time.Time) ([]Value, error) {
+	return Scope{}.RecordValues(ctx, s, file, closes, date, run, at)
+}
+
+// RecordValues values the scope's books at closes after the close of date and
 // records one row for each, under run: the strategies in the strategy
 // file's order, then any other book that holds shares or cash, then the
 // unassigned book. A book with a holding missing from closes is recorded as
@@ -40,11 +87,11 @@ type Value struct {
 // no books, and nothing is recorded. A book already recorded for the date
 // and run keeps its row, so a run that is tried again adds nothing. It
 // returns the rows it recorded.
-func RecordValues(ctx context.Context, s *store.Store, file *config.Strategy,
+func (sc Scope) RecordValues(ctx context.Context, s *store.Store, file *config.Strategy,
 	closes map[string]money.Price, date time.Time, run string, at time.Time) ([]Value, error) {
 	var made []Value
 	err := inTx(ctx, s, func(tx *sql.Tx) error {
-		b, err := holdings.CurrentBooks(ctx, tx)
+		b, err := sc.books(ctx, tx)
 		if errors.Is(err, holdings.ErrNone) {
 			return nil
 		}
@@ -53,6 +100,9 @@ func RecordValues(ctx context.Context, s *store.Store, file *config.Strategy,
 		}
 		day := date.In(clock.Eastern).Format(clock.DateLayout)
 		for _, name := range valuedBooks(file, b) {
+			if !sc.covers(b, name) {
+				continue
+			}
 			v := Value{Strategy: name, Date: date, Run: run, At: at}
 			if missing := unpriced(b, name, closes); len(missing) > 0 {
 				v.Skipped = "no checked close for " + strings.Join(missing, ", ")
