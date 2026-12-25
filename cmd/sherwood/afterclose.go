@@ -457,8 +457,8 @@ func (a *afterClose) value(ctx context.Context, log *slog.Logger, day *prices.Da
 	return nil
 }
 
-// peaks values each book at the date's agreed closes (valueBooks), except the
-// ones with a coin, which the crypto-close job values once the coin's day has
+// peaks values each book at the date's agreed closes (valueBooks), except one
+// holding a coin, which the crypto-close job values once the coin's day has
 // closed. A pause it makes applies to the proposal that follows: the
 // strategy's buys are refused.
 func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Day, r scheduler.Run) error {
@@ -472,18 +472,11 @@ func (a *afterClose) peaks(ctx context.Context, log *slog.Logger, day *prices.Da
 			closes[b.Symbol] = b.Close
 		}
 	}
-	return a.valueBooks(ctx, log, books.Scope{Only: func(b holdings.Books, name string) bool { return !a.hasCoin(b, name) }}, closes, r)
-}
-
-// hasCoin reports whether the crypto-close job values the book named name:
-// its strategy lists a coin, or it holds one. No book is that job's when no
-// strategy lists a coin, because the job does not run then.
-func (a *afterClose) hasCoin(b holdings.Books, name string) bool {
-	if len(a.coins()) == 0 {
-		return false
-	}
-	return slices.ContainsFunc(a.strategy.Strategies, func(d config.StrategyDef) bool { return d.Name == name && d.HoldsCrypto() }) ||
-		slices.ContainsFunc(b.Holdings(name), func(h holdings.Holding) bool { return coins.IsSymbol(h.Symbol) })
+	// The crypto-close job runs only when a strategy lists a coin.
+	cryptoClose := len(a.coins()) > 0
+	return a.valueBooks(ctx, log, books.Scope{Only: func(b holdings.Books, name string) bool {
+		return !cryptoClose || !slices.ContainsFunc(b.Holdings(name), func(h holdings.Holding) bool { return coins.IsSymbol(h.Symbol) })
+	}}, closes, r)
 }
 
 // valueBooks values the scope's books at closes and records them, the record
