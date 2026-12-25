@@ -258,6 +258,79 @@ func TrailingDividend(r *Research, date time.Time) decimal.Decimal {
 	return t[0]
 }
 
+// DividendYear is a stock's dividends per share over the past year, set out
+// for a page. The filter rules read TrailingDividend instead, which counts
+// special payments.
+type DividendYear struct {
+	// Regular is the year's payments without the special ones (see
+	// regularDividends), and Special those of the past year.
+	Regular, Special decimal.Decimal
+	// New is true when the stock pays now but has done so for under a year,
+	// so there is no year to add up.
+	New bool
+	// Low and High are the least and the most of its regular payments within
+	// recentDays, and Payments how many its record holds.
+	Low, High decimal.Decimal
+	Payments  int
+}
+
+// Uneven reports whether the year's payments say little about the next: one
+// is over twice another, so it may be a one-off that regularDividends could
+// not tell apart, or there is only one on record.
+func (d DividendYear) Uneven() bool {
+	return d.Payments == 1 || d.High.GreaterThan(d.Low.Mul(decimal.NewFromInt(2)))
+}
+
+// PastDividends sets out r's dividends for the year to date.
+func PastDividends(r *Research, date time.Time) DividendYear {
+	var out DividendYear
+	if r == nil {
+		return out
+	}
+	regular, special := regularDividends(r.Dividends)
+	for _, d := range special {
+		if date.Sub(d.ExDate) < days(yearDays) {
+			out.Special = out.Special.Add(d.Amount)
+		}
+	}
+	if !paying(regular, date) {
+		return out
+	}
+	out.Payments = len(regular)
+	for i := len(regular) - 1; i >= 0 && date.Sub(regular[i].ExDate) <= days(recentDays); i-- {
+		a := regular[i].Amount
+		if out.High.IsZero() || a.LessThan(out.Low) {
+			out.Low = a
+		}
+		out.High = decimal.Max(out.High, a)
+	}
+	if t := yearTotals(regular, time.Time{}, date); len(t) > 0 {
+		out.Regular = t[0]
+	} else {
+		out.New = true
+	}
+	return out
+}
+
+// DividendCut looks for a year of the last years whose regular dividends came
+// to at least a hundredth less than the year before, and returns both sums.
+// Smaller drops are left out: payments adjusted for a split are rounded.
+// DividendNoCut allows no drop at all.
+func DividendCut(r *Research, date time.Time, years int) (now, before decimal.Decimal, cut bool) {
+	if r == nil || r.DividendsFrom.IsZero() {
+		return now, before, false
+	}
+	regular, _ := regularDividends(r.Dividends)
+	totals := yearTotals(regular, r.DividendsFrom, date)
+	kept := decimal.RequireFromString("0.99")
+	for k := 0; k < years && k+1 < len(totals); k++ {
+		if totals[k+1].IsPositive() && totals[k].LessThanOrEqual(totals[k+1].Mul(kept)) {
+			return totals[k], totals[k+1], true
+		}
+	}
+	return now, before, false
+}
+
 // YearsPaid is how many years in a row, to date, the stock has paid a
 // dividend at least every recentDays, counted from the first of those
 // payments; 0 when it is not paying now.

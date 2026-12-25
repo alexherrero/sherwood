@@ -75,14 +75,22 @@
 {{if .Left}}<span class="card-subtitle">{{if lt .Going .Left}}{{.Going}} of {{.Left}} can go{{else}}{{.Left}} {{if eq .Left 1}}order{{else}}orders{{end}}{{end}}{{if and (not $.Data.When) .When}} · {{.When}}{{end}}</span>{{end}}
 </div>
 <ul class="order-list">
-{{- range .Cards}}
+{{- range $c := .Cards}}
 <li class="order order--{{.State}}" id="order-{{.ID}}">
 <details>
 <summary>
-{{template "chevron"}}<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{if eq .State "approved"}}<span class="badge badge--passed">{{if .Over}}Sending anyway{{else}}Approved{{end}}</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span></span>
+{{template "chevron"}}<span class="order-text"><span class="order-name"><span class="order-symbol">{{.Symbol}}</span>{{if eq .State "approved"}}<span class="badge badge--passed">{{if .Over}}Sending anyway{{else}}Approved{{end}}</span>{{else if eq .State "declined"}}<span class="badge">Declined</span>{{else if eq .State "refused"}}<span class="badge badge--waiting">Won't go</span>{{else if eq .State "due"}}<span class="badge badge--waiting">Due now</span>{{else if eq .State "late"}}<span class="badge badge--waiting">Too late</span>{{end}}</span><span class="order-sub">{{.Action}}{{with .Amount}} · {{.}}{{end}}</span>{{with .Case}}{{with .Gist}}<span class="order-gist">{{.}}</span>{{end}}{{with .Tally}}<span class="order-gist">{{.}}</span>{{end}}{{end}}</span>
 </summary>
 <div class="order-body">
-<p>{{.Why}}</p>
+<h3 class="field-label">{{.Asked}}</h3>
+<p>{{.Why}}{{with .Case}}{{with .Words}} {{.}}.{{end}}{{end}}</p>
+{{with .Case -}}
+{{if .Tests}}{{template "case-tests" .}}{{end}}
+{{template "case-figures" .}}
+<p class="field-hint">{{.Basis}}</p>
+<p><a href="/stock/{{$c.Symbol}}">Everything on {{$c.Symbol}}</a></p>
+{{- end}}
+<h3 class="field-label">The order</h3>
 <ul class="rows">
 <li class="row"><span class="row-label">Shares</span><span class="row-value">{{.Shares}}</span></li>
 <li class="row"><span class="row-label">Price</span><span class="row-value">{{.Price}}</span></li>
@@ -108,6 +116,10 @@
 <p class="feed-text">{{.Text}}</p>
 <p class="field-hint">Written by an AI, in the feed that arrived {{.Arrived}}. It can be wrong, and it does not change the order.</p>
 {{template "sources" .Sources}}
+{{- end}}
+{{with .Case -}}
+<h3 class="field-label">How its figures are judged</h3>
+<p class="field-hint">{{.Yardsticks}}</p>
 {{- end}}
 <h3 class="field-label">{{.CheckWords}}</h3>
 <ul class="rows">

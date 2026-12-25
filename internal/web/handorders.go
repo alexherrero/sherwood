@@ -24,6 +24,9 @@ import (
 	"github.com/alexherrero/sherwood/internal/signals"
 )
 
+// handReason starts the stored reason of an order placed by hand.
+const handReason = "Placed by hand on the approval device "
+
 // A hand order is one you place yourself for a strategy, from its page on an
 // approval device: a buy of a stock by dollars or shares, or a sell of some
 // or all of a holding. It is an ordinary order with a hand key
@@ -318,7 +321,7 @@ func (s *Server) handOrder(ctx context.Context, tx *sql.Tx, rq handRequest, sess
 	own, _ := books.Find(rq.strategy, rq.symbol)
 	policy := money.PolicyFor(s.strategy.Limits.FractionalShares)
 	n := orders.New{Strategy: rq.strategy, Symbol: rq.symbol, Date: session, StrategyHash: s.strategy.Hash, Hand: rq.token}
-	placed := "Placed by hand on the approval device " + device
+	placed := handReason + device
 
 	if rq.side == "sell" {
 		if own.Quantity.IsZero() {

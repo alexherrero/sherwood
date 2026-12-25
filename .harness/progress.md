@@ -155,3 +155,11 @@ Reviewed twice by the adversarial sub-agent. Fixed: overridden buys could pass t
 ## 2026-12-25: stocks settle after an early close (branch settle-after-early-close)
 
 First half day with a coin strategy running: the Dec 24 settlement stamped stock fills 13:00, after the coin's 16:00 record, and was refused (`holdings.ErrOutOfOrder`), which halted trading. `Book.NotBeforeRead` gives the settlement the newest record's time when it is sherwood's own; figures read from the broker after the close still refuse it. Covers `SettleRun` after downtime too.
+
+PR #214 → 007c48d, v2.16.1 released and deployed to the NAS 2026-12-25. Missing above: PR #201 → b90b0b4, v2.13.0 released 2026-12-23.
+
+## 2026-12-25: each order shows its case (branch order-fundamentals)
+
+Operator asked for the reason a stock is recommended, with its fundamentals first and what makes it attractive or not. `stockcase.go` runs the strategy's filter rules again on the stored figures and sorts the rest against fixed yardsticks into "in its favor" and "worth weighing". Orders shows three figures and a tally on each row, and the case first once opened; Stock Detail leads with a Fundamentals card (the old one is now Results). No AI, and no order depends on it. Tried on the real prices and filings of every listed stock, which showed a one-off dividend read as a 3.4% yield: the pages now use `rules.RegularDividend`. The yield and payout rules still count one-offs, which is the operator's call to change. Looked at in headless Chromium at 320, 390 and 1280 px, light and dark, with made-up orders; not on a phone.
+
+Reviewed once by the adversarial sub-agent: 11 defects, all fixed on the pages (missing data shown as a failed test and the reverse, figures rounded onto a limit, uneven dividends read as a yield, hand orders credited to a strategy). Twelve planted faults are now all caught. Left alone in the rules, since changing them changes what is bought: `min_dividend_yield` and `max_payout_ratio` count one-off dividends, `dividend_no_cut` takes a split's rounding for a cut, `positive_free_cash_flow` counts overlapping twelve-month periods as years, and a payer of under a year reads as paying nothing.

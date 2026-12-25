@@ -2,6 +2,7 @@ package rules
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -9,6 +10,24 @@ import (
 
 	"github.com/alexherrero/sherwood/internal/config"
 )
+
+// findings start the reasons a filter gives when it read the figure and the
+// stock fell short. Any other reason for failing is a gap in the data.
+var findings = []string{
+	"pays no dividend now", "has paid dividends for ", "cut its dividend ", "yields ", "pays out ",
+	"trades at ", "returns ", "had no free cash flow ",
+	"its earnings per share are not above zero", "its shareholders' equity is not above zero",
+}
+
+// Measured reports whether why, a filter's reason for failing a stock, is
+// about the stock rather than about data that is missing or too old. Both
+// fail the stock; a page tells them apart.
+func Measured(why string) bool {
+	if strings.HasPrefix(why, "has ") && strings.Contains(why, " of debt to equity, above ") {
+		return true
+	}
+	return slices.ContainsFunc(findings, func(f string) bool { return strings.HasPrefix(why, f) })
+}
 
 // The filter rules. Each holds back a buy or an add of a stock that does not
 // pass, and gives a short reason either way. A filter whose data is missing

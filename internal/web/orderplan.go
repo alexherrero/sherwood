@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
@@ -147,6 +148,9 @@ type orderCard struct {
 	// Explanation is the research feed's explanation of the order's signal,
 	// matched by its key, or nil when there is none from a fresh upload.
 	Explanation *feedItemView
+	// Case is the case for the stock on its figures, or nil for a coin and a
+	// stock with no stored close. Only Orders works it out.
+	Case *stockCase
 	// Checks is the risk check run again for this page, and CheckWords its
 	// outcome in a few words.
 	Checks     []checkLine
@@ -155,6 +159,7 @@ type orderCard struct {
 	at      time.Time
 	value   money.Money
 	buy     bool
+	hand    bool // placed by hand, so no rule asked for it
 	blocked bool // refused as it was proposed, so it never waited for you
 	// uncounted are the orders you approved that its check here left out: those
 	// a limit has stopped, and those that go after it.
@@ -164,6 +169,18 @@ type orderCard struct {
 // Waits reports whether the order still waits for a decision of yours.
 func (c orderCard) Waits() bool {
 	return c.State == cardGoing || c.State == cardAsking || c.State == cardDue
+}
+
+// Asked heads the case for the order: which strategy asked for it, or you.
+func (c orderCard) Asked() string {
+	switch {
+	case c.hand:
+		return "You placed this order by hand"
+	case c.buy:
+		return "Why " + c.Strategy + " wants to buy it"
+	default:
+		return "Why " + c.Strategy + " wants to sell it"
+	}
 }
 
 // CanDecline reports whether Decline is offered.
@@ -206,6 +223,9 @@ func loadOrders(s *Server, r *http.Request) (any, error) {
 		d.Hand = s.handLinksAll()
 	}
 	if d.orderPlan, err = s.planOrders(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	if err := s.addCases(ctx, tx, &d.orderPlan); err != nil {
 		return nil, err
 	}
 	if at, err := strconv.ParseInt(r.URL.Query().Get(atParam), 10, 64); err == nil && d.Result != nil {
@@ -585,6 +605,7 @@ func (s *Server) card(ctx context.Context, tx *sql.Tx, o orders.Order, now time.
 		Explanation: freshItem(explained, now),
 		at:          at,
 		buy:         o.Side == signals.SideBuy,
+		hand:        strings.HasPrefix(o.Reason, handReason),
 		Over:        len(o.Overrides) > 0,
 		blocked:     o.State == orders.Blocked,
 	}
