@@ -431,3 +431,21 @@ func TestEachFigureMustBeCurrent(t *testing.T) {
 		t.Errorf("positive_free_cash_flow on an old year: %v %q", ok, why)
 	}
 }
+
+// TestRegularDividendLeavesOutSpecials checks a one-off payment counts in the
+// trailing year and not in the regular one.
+func TestRegularDividendLeavesOutSpecials(t *testing.T) {
+	paid, _ := withSpecial(quarterly(12, flat("0.25")), 10, "3.00")
+	r := &Research{Dividends: paid}
+	if got := TrailingDividend(r, fdate); got.String() != "4" {
+		t.Errorf("trailing = %s, want 4", got)
+	}
+	if got := RegularDividend(r, fdate); got.String() != "1" {
+		t.Errorf("regular = %s, want 1", got)
+	}
+	for name, r := range map[string]*Research{"no research": nil, "no dividends": {}} {
+		if got := RegularDividend(r, fdate); !got.IsZero() {
+			t.Errorf("%s: regular = %s, want 0", name, got)
+		}
+	}
+}

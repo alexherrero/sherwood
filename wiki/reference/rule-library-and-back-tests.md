@@ -340,7 +340,7 @@ The rules see the data as it was known on the day they decide: dividends gone ex
 
 Every filter **fails closed**. A stock with no data, data that could not be fetched, or a figure the filter reads for a period that ended more than 15 months ago fails the filter, with the reason in the hold suggestion or on the stock's page. An ETF, a fund or a foreign company has no SEC figures, so it fails every filter that reads them. There is one source for each kind of data, so the price cross-check does not apply to it: a filter only holds a buy back, and never makes an order.
 
-Each stock's page shows the same data in its Dividends and Fundamentals cards.
+Each stock's page shows the same data in its Fundamentals, Results and Dividends cards.
 
 ## Commands that check and test a strategy
 

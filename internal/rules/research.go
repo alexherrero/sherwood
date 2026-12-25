@@ -258,6 +258,21 @@ func TrailingDividend(r *Research, date time.Time) decimal.Decimal {
 	return t[0]
 }
 
+// RegularDividend is TrailingDividend without special payments (see
+// regularDividends): what a year's holding can be expected to pay. A page
+// shows it; the filter rules read TrailingDividend.
+func RegularDividend(r *Research, date time.Time) decimal.Decimal {
+	if r == nil {
+		return decimal.Zero
+	}
+	regular, _ := regularDividends(r.Dividends)
+	t := yearTotals(regular, time.Time{}, date)
+	if len(t) == 0 {
+		return decimal.Zero
+	}
+	return t[0]
+}
+
 // YearsPaid is how many years in a row, to date, the stock has paid a
 // dividend at least every recentDays, counted from the first of those
 // payments; 0 when it is not paying now.

@@ -147,6 +147,9 @@ type orderCard struct {
 	// Explanation is the research feed's explanation of the order's signal,
 	// matched by its key, or nil when there is none from a fresh upload.
 	Explanation *feedItemView
+	// Case is the case for the stock on its figures, or nil for a coin and a
+	// stock with no stored close. Only Orders works it out.
+	Case *stockCase
 	// Checks is the risk check run again for this page, and CheckWords its
 	// outcome in a few words.
 	Checks     []checkLine
@@ -165,6 +168,9 @@ type orderCard struct {
 func (c orderCard) Waits() bool {
 	return c.State == cardGoing || c.State == cardAsking || c.State == cardDue
 }
+
+// Buying reports whether the order buys.
+func (c orderCard) Buying() bool { return c.buy }
 
 // CanDecline reports whether Decline is offered.
 func (c orderCard) CanDecline() bool { return c.State != cardDeclined && !c.blocked }
@@ -206,6 +212,9 @@ func loadOrders(s *Server, r *http.Request) (any, error) {
 		d.Hand = s.handLinksAll()
 	}
 	if d.orderPlan, err = s.planOrders(ctx, tx, now); err != nil {
+		return nil, err
+	}
+	if err := s.addCases(ctx, tx, &d.orderPlan); err != nil {
 		return nil, err
 	}
 	if at, err := strconv.ParseInt(r.URL.Query().Get(atParam), 10, 64); err == nil && d.Result != nil {

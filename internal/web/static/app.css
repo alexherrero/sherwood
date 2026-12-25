@@ -2408,6 +2408,66 @@ figure[role="slider"]:focus-visible {
   font-variant-numeric: tabular-nums lining-nums;
 }
 
+/* A stock's figures before a tap: a line to scan under the amount. */
+.order-gist {
+  color: var(--text);
+  line-height: 1.4;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* The button beside the line ends above these, so they run under it. */
+.order:has(.order-act) .order-gist {
+  margin-right: -5.5rem;
+}
+
+.order-gist + .order-gist {
+  color: var(--muted);
+}
+
+.order-body > .field-label,
+.points + .field-label,
+.case-tests + .field-label,
+.case-none {
+  margin-top: var(--space-4);
+}
+
+.order-body > .field-label:first-child {
+  margin-top: 0;
+}
+
+/* The mark repeats what the heading above says. */
+.points--for,
+.points--weigh {
+  padding-left: 0;
+  list-style: none;
+  font-size: 0.9375rem;
+}
+
+.points--for > li,
+.points--weigh > li {
+  position: relative;
+  padding-left: 1.5rem;
+}
+
+.points--for > li::before,
+.points--weigh > li::before {
+  position: absolute;
+  left: 0.125rem;
+  font-weight: 700;
+}
+
+.points--for > li::before {
+  content: "+" / "";
+  color: var(--gain);
+}
+
+.points--weigh > li::before {
+  content: "!" / "";
+  left: 0.375rem;
+  color: var(--warn);
+}
+
 .order--declined .order-symbol,
 .order--declined .order-sub {
   text-decoration: line-through;

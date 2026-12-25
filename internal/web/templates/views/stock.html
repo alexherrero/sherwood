@@ -81,6 +81,82 @@
 </section>
 </div>
 <div class="col-main">
+{{with .Case -}}
+<section class="card" aria-labelledby="case">
+<div class="card-head">
+<h2 class="card-title" id="case">Fundamentals</h2>
+</div>
+{{template "case-figures" .}}
+{{range $.Data.Tests -}}
+<div class="fit">
+<p class="fit-head"><strong>{{.Strategy}}</strong> <span class="row-meta">{{.Words}}</span></p>
+{{template "case-tests" .}}
+</div>
+{{- end}}
+<details class="info">
+{{template "info" "how these are judged"}}
+<p>{{.Basis}}</p>
+<p>{{.Yardsticks}}</p>
+</details>
+</section>
+{{- end}}
+{{with .Research -}}
+<section class="card" aria-labelledby="fundamentals">
+<div class="card-head">
+<h2 class="card-title" id="fundamentals">Results</h2>
+{{if .PeriodEnd}}<span class="card-subtitle">Twelve months to {{.PeriodEnd}}</span>{{end}}
+</div>
+{{with .Figures -}}
+<dl class="stat-grid">
+{{- range .}}
+<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>
+{{- end}}
+</dl>
+{{- end}}
+{{with .Years -}}
+<table class="year-table">
+<caption class="visually-hidden">Figures by fiscal year</caption>
+<thead><tr><th scope="col">Year to</th><th scope="col">Revenue</th><th scope="col">Net income</th><th scope="col">EPS</th><th scope="col">Free cash</th></tr></thead>
+<tbody>
+{{- range .}}
+<tr><th scope="row">{{.End}}</th><td>{{.Revenue}}</td><td>{{.NetIncome}}</td><td>{{.EPS}}</td><td>{{.FreeCash}}</td></tr>
+{{- end}}
+</tbody>
+</table>
+{{- end}}
+{{if .FiguresNone -}}
+<p class="card-body">{{.FiguresNone}}</p>
+{{- else -}}
+<p class="card-foot field-hint">From {{if .Company}}{{.Company}}'s{{else}}its{{end}} SEC filings, the latest filed {{.Filed}}.</p>
+{{- end}}
+</section>
+<section class="card" aria-labelledby="dividends">
+<div class="card-head">
+<h2 class="card-title" id="dividends">Dividends</h2>
+{{if .Paying}}<span class="card-subtitle">{{if .YearsPaid}}Paid {{.YearsPaid}} {{if eq .YearsPaid 1}}year{{else}}years{{end}} running{{else}}Paying{{end}}</span>{{end}}
+</div>
+{{if .Paying -}}
+<dl class="stat-grid">
+<div><dt>Yield</dt><dd>{{if .Yield}}{{.Yield}}{{else}}Not available{{end}}</dd></div>
+<div><dt>Past year</dt><dd>{{.Trailing}} a share</dd></div>
+</dl>
+{{with .OneOff}}<p class="field-hint">It also paid a one-off {{.}} a share, which these leave out.</p>{{end}}
+{{- else -}}
+<p class="card-body">{{.DividendsNo}}</p>
+{{- end}}
+{{with .Latest -}}
+<ul class="rows" aria-label="Latest dividends">
+{{- range .}}
+<li class="row"><span class="row-label">Ex-date {{.Label}}</span><span>{{.Value}}</span></li>
+{{- end}}
+</ul>
+{{- end}}
+<details class="info">
+{{template "info" "dividends"}}
+<p>Per share, adjusted for later splits, from the primary price source.{{if .RecordFrom}} The record reaches back to {{.RecordFrom}}.{{end}}</p>
+</details>
+</section>
+{{- end}}
 <section class="card" aria-labelledby="rules">
 <div class="card-head">
 <h2 class="card-title" id="rules">Rule suggestion</h2>
@@ -125,62 +201,6 @@
 <p class="field-hint">{{if .FeedStale}}The research feed is out of date, so only the rules' suggestion is shown.{{else}}The latest research feed has no note on {{.Symbol}}.{{end}}</p>
 {{- end}}
 </section>
-{{with .Research -}}
-<section class="card" aria-labelledby="dividends">
-<div class="card-head">
-<h2 class="card-title" id="dividends">Dividends</h2>
-{{if .Paying}}<span class="card-subtitle">{{if .YearsPaid}}Paid {{.YearsPaid}} {{if eq .YearsPaid 1}}year{{else}}years{{end}} running{{else}}Paying{{end}}</span>{{end}}
-</div>
-{{if .Paying -}}
-<dl class="stat-grid">
-<div><dt>Yield</dt><dd>{{if .Yield}}{{.Yield}}{{else}}Not available{{end}}</dd></div>
-<div><dt>Past year</dt><dd>{{.Trailing}} a share</dd></div>
-</dl>
-{{- else -}}
-<p class="card-body">{{.DividendsNo}}</p>
-{{- end}}
-{{with .Latest -}}
-<ul class="rows" aria-label="Latest dividends">
-{{- range .}}
-<li class="row"><span class="row-label">Ex-date {{.Label}}</span><span>{{.Value}}</span></li>
-{{- end}}
-</ul>
-{{- end}}
-<details class="info">
-{{template "info" "dividends"}}
-<p>Per share, adjusted for later splits, from the primary price source.{{if .RecordFrom}} The record reaches back to {{.RecordFrom}}.{{end}}</p>
-</details>
-</section>
-<section class="card" aria-labelledby="fundamentals">
-<div class="card-head">
-<h2 class="card-title" id="fundamentals">Fundamentals</h2>
-{{if .PeriodEnd}}<span class="card-subtitle">Twelve months to {{.PeriodEnd}}</span>{{end}}
-</div>
-{{with .Figures -}}
-<dl class="stat-grid">
-{{- range .}}
-<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>
-{{- end}}
-</dl>
-{{- end}}
-{{with .Years -}}
-<table class="year-table">
-<caption class="visually-hidden">Figures by fiscal year</caption>
-<thead><tr><th scope="col">Year to</th><th scope="col">Revenue</th><th scope="col">Net income</th><th scope="col">EPS</th><th scope="col">Free cash</th></tr></thead>
-<tbody>
-{{- range .}}
-<tr><th scope="row">{{.End}}</th><td>{{.Revenue}}</td><td>{{.NetIncome}}</td><td>{{.EPS}}</td><td>{{.FreeCash}}</td></tr>
-{{- end}}
-</tbody>
-</table>
-{{- end}}
-{{if .FiguresNone -}}
-<p class="card-body">{{.FiguresNone}}</p>
-{{- else -}}
-<p class="card-foot field-hint">From {{if .Company}}{{.Company}}'s{{else}}its{{end}} SEC filings, the latest filed {{.Filed}}.</p>
-{{- end}}
-</section>
-{{- end}}
 </div>
 </div>
 {{- end}}

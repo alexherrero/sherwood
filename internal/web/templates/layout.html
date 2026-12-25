@@ -82,6 +82,46 @@
 {{- end}}
 {{- end}}
 
+{{/* case-tests is how a stock does on one strategy's own tests. */}}
+{{define "case-tests" -}}
+<ul class="rows case-tests">
+{{- range .Tests}}
+<li class="row order-check"><span class="row-label">{{.Name}}<span class="row-meta">{{.Got}}{{with .Need}} · needs {{.}}{{end}}</span></span><span class="badge{{with .Badge}} {{.}}{{end}}">{{.Outcome}}</span></li>
+{{- end}}
+</ul>
+{{- end}}
+
+{{/* case-figures is which of a stock's figures speak for it and which to weigh,
+     then the key ones. */}}
+{{define "case-figures" -}}
+{{with .For -}}
+<h3 class="field-label">{{if $.Tests}}Also in its favor{{else}}In its favor{{end}}</h3>
+<ul class="points points--for">
+{{- range .}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{- end}}
+{{with .Weigh -}}
+<h3 class="field-label">Worth weighing</h3>
+<ul class="points points--weigh">
+{{- range .}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{- end}}
+<h3 class="field-label">Key figures</h3>
+{{with .Figures -}}
+<dl class="stat-grid">
+{{- range .}}
+<div><dt>{{.Label}}</dt><dd>{{.Value}}</dd></div>
+{{- end}}
+</dl>
+{{- end}}
+{{with .None}}<p class="field-hint case-none">{{.}}</p>{{end}}
+{{with .Note}}<p class="field-hint case-none">{{.}}</p>{{end}}
+{{- end}}
+
 {{/* chart draws one line with its shading. */}}
 {{define "chart" -}}
 <svg class="chart-svg" viewBox="{{.ViewBox}}" aria-hidden="true" focusable="false">

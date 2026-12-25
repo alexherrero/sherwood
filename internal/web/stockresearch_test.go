@@ -61,10 +61,10 @@ func TestStockDetailShowsDividendsAndFundamentals(t *testing.T) {
 		// Four quarters of 25 cents on a $21.00 close.
 		"<dt>Yield</dt><dd>4.76%</dd>", "<dt>Past year</dt><dd>$1.00 a share</dd>",
 		"Ex-date Tue 1 Sep 2026", "The record reaches back to Fri 16 Nov 2001.",
-		`<h2 class="card-title" id="fundamentals">Fundamentals</h2>`, "Twelve months to Wed 31 Dec 2025",
+		`<h2 class="card-title" id="fundamentals">Results</h2>`, "Twelve months to Wed 31 Dec 2025",
 		"<dt>Revenue</dt><dd>$2.50B</dd>", "<dt>Net margin</dt><dd>10%</dd>", "<dt>Gross margin</dt><dd>40%</dd>", "<dt>Operating margin</dt><dd>13.6%</dd>",
 		"<dt>Free cash flow</dt><dd>$300.00M</dd>", "<dt>Return on equity</dt><dd>20%</dd>",
-		"<dt>Debt to equity</dt><dd>0.4</dd>", "<dt>Price to earnings</dt><dd>10</dd>",
+		"<dt>Debt to equity</dt><dd>0.4×</dd>", "<dt>Price to earnings</dt><dd>10</dd>",
 		"<dt>Payout ratio</dt><dd>48%</dd>",
 		"From Example Widgets Inc's SEC filings, the latest filed Sun 15 Feb 2026.")
 }

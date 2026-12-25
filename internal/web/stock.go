@@ -122,8 +122,12 @@ type stockData struct {
 	// Watched is true when the stock is on the watchlist; a stock not held
 	// and not watched has a page because a strategy lists it.
 	Watched bool
-	// Research is the Dividends and Fundamentals cards, nil for a coin.
+	// Research is the Dividends and Results cards, nil for a coin.
 	Research *researchView
+	// Case is the case for the stock on its figures, nil for a coin or a stock
+	// with no close, and Tests how it does on each strategy that may buy it.
+	Case  *stockCase
+	Tests []*stockCase
 
 	Suggestions []suggestionView
 	// Note is the AI's latest note on a held stock, or its case for a
@@ -317,6 +321,9 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 			source, date, closing = bar.primary, bar.date, &bar.close
 		}
 		if d.Research, err = researchOf(ctx, tx, sym, source, closing, date); err != nil {
+			return nil, err
+		}
+		if d.Case, d.Tests, err = s.casesOf(ctx, tx, sym, watched); err != nil {
 			return nil, err
 		}
 	}

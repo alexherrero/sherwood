@@ -13,18 +13,20 @@ import (
 	"github.com/alexherrero/sherwood/internal/rules"
 )
 
-// researchView is the Stock Detail view's Dividends and Fundamentals cards.
+// researchView is the Stock Detail view's Dividends and Results cards. The
+// ratios are on its Fundamentals card (see stockcase.go).
 type researchView struct {
 	// Dividends card.
 	Paying      bool
 	Yield       string // "" when there is no close to measure against
 	Trailing    string // per share over the last year
 	YearsPaid   int
+	OneOff      string // special payments in the past year, left out of both
 	RecordFrom  string // how far back the record reaches
 	Latest      []factLine
 	DividendsNo string // why the card is empty, when it is
 
-	// Fundamentals card.
+	// Results card.
 	Figures     []factLine
 	Years       []yearLine
 	PeriodEnd   string
@@ -57,7 +59,10 @@ func researchOf(ctx context.Context, tx *sql.Tx, sym, source string, closing *mo
 		v.RecordFrom = dateOnly(d.DividendsFrom)
 	}
 
-	trailing := rules.TrailingDividend(r, date)
+	trailing := rules.RegularDividend(r, date)
+	if extra := rules.TrailingDividend(r, date).Sub(trailing); extra.IsPositive() {
+		v.OneOff = perShare(extra)
+	}
 	switch {
 	case len(r.Dividends) == 0 && d.Reach.Outcome == research.Failed:
 		v.DividendsNo = sentence("fetching its dividend record failed: " + d.Reach.Detail)
@@ -92,43 +97,19 @@ func researchOf(ctx context.Context, tx *sql.Tx, sym, source string, closing *mo
 			v.Figures = append(v.Figures, factLine{Label: label, Value: show(*val)})
 		}
 	}
-	share := func(a *decimal.Decimal) func(decimal.Decimal) string {
-		return func(b decimal.Decimal) string {
-			if a == nil {
-				return ""
-			}
-			return rules.Percent(*a, b)
-		}
-	}
 	add("Revenue", f.Revenue, bigDollars)
 	add("Net income", f.NetIncome, bigDollars)
 	if f.Revenue != nil && f.Revenue.IsPositive() {
 		for _, m := range []struct {
 			label string
 			val   *decimal.Decimal
-		}{{"Gross margin", f.GrossProfit}, {"Operating margin", f.OperatingIncome}, {"Net margin", f.NetIncome}} {
+		}{{"Gross margin", f.GrossProfit}, {"Operating margin", f.OperatingIncome}} {
 			if m.val != nil {
 				v.Figures = append(v.Figures, factLine{Label: m.label, Value: rules.Percent(*m.val, *f.Revenue)})
 			}
 		}
 	}
-	add("Free cash flow", f.FreeCashFlow, bigDollars)
 	add("Earnings per share", f.EPS, perShare)
-	if f.Equity != nil && f.Equity.IsPositive() {
-		add("Return on equity", f.NetIncome, func(n decimal.Decimal) string { return share(&n)(*f.Equity) })
-	}
-	if eq := f.DebtRatioEquity(); eq != nil && eq.IsPositive() {
-		add("Debt to equity", f.LongTermDebt, func(debt decimal.Decimal) string {
-			return debt.DivRound(*eq, 4).Round(2).String()
-		})
-	}
-	if f.EPS != nil && f.EPS.IsPositive() && closing != nil {
-		v.Figures = append(v.Figures, factLine{Label: "Price to earnings",
-			Value: closing.Decimal().DivRound(*f.EPS, 4).Round(1).String()})
-	}
-	if f.EPS != nil && f.EPS.IsPositive() && trailing.IsPositive() {
-		v.Figures = append(v.Figures, factLine{Label: "Payout ratio", Value: rules.PayoutRatio(trailing, *f.EPS)})
-	}
 	for i := len(f.Years) - 1; i >= 0; i-- {
 		y := f.Years[i]
 		v.Years = append(v.Years, yearLine{End: y.End.Format("Jan 2006"), Revenue: orDash(y.Revenue, bigDollars),
