@@ -15,6 +15,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/holdings"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
+	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/store"
 )
 
@@ -22,7 +23,8 @@ import (
 // the highest value recorded for it. A paused strategy's buys are refused by
 // the risk check; its stops and its other sells carry on, and so do the
 // other strategies. Only you resume it, from Settings on an approval device,
-// with a reason.
+// with a reason. Capital moved in or out of the book is neither a gain nor a
+// loss: it moves the highest value in proportion (movePeak).
 
 // Errors Resume returns.
 var (
@@ -96,7 +98,9 @@ func CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
 // in force (limits.StrategiesInForce: the file's, tightened from the phone
 // app). A strategy already paused, or whose book cannot be
 // valued (a holding with no close) or is worth nothing, is left as it is.
-// It returns the pauses it made.
+// So is one whose capital moved after the scope's AsOf: the peak already
+// counts the move and the book as it stood then may not, so the next run
+// checks it instead. It returns the pauses it made.
 func (sc Scope) CheckPeaks(ctx context.Context, s *store.Store, file *config.Strategy,
 	closes map[string]money.Price, date, at time.Time) ([]Pause, error) {
 	var made []Pause
@@ -120,6 +124,15 @@ func (sc Scope) CheckPeaks(ctx context.Context, s *store.Store, file *config.Str
 		for _, def := range file.Strategies {
 			if _, ok := paused[def.Name]; ok || !sc.covers(b, def.Name) {
 				continue
+			}
+			if !sc.AsOf.IsZero() {
+				moved, err := capitalMovedAfter(ctx, tx, def.Name, sc.AsOf)
+				if err != nil {
+					return err
+				}
+				if moved {
+					continue
+				}
 			}
 			value, ok := bookValue(b, def.Name, closes)
 			if !ok || !value.IsPositive() {
@@ -148,11 +161,21 @@ func (sc Scope) CheckPeaks(ctx context.Context, s *store.Store, file *config.Str
 				continue
 			}
 			fall := peak.Decimal().Sub(value.Decimal()).Div(peak.Decimal())
+			reached, err := time.ParseInLocation(clock.DateLayout, peakDay, clock.Eastern)
+			if err != nil {
+				return fmt.Errorf("books: reading %s's peak: %w", def.Name, err)
+			}
+			counted := ""
+			if moved, err := capitalMovedAfter(ctx, tx, def.Name, reached); err != nil {
+				return err
+			} else if moved {
+				counted = " (counting the capital moved in or out from that day on)"
+			}
 			p := Pause{Strategy: def.Name, At: at, Reason: fmt.Sprintf(
-				"%s's book was worth $%s at the %s close, %s below its highest value of $%s at the %s close, "+
+				"%s's book was worth $%s at the %s close, %s below its highest value of $%s at the %s close%s, "+
 					"which reaches its max_loss_from_peak of %s. Its buys are refused until you resume it in Settings; "+
 					"its stops keep working.",
-				def.Name, value.RoundCents(), day, percent(fall), peak.RoundCents(), peakDay, percent(loss))}
+				def.Name, value.RoundCents(), day, percent(fall), peak.RoundCents(), peakDay, counted, percent(loss))}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO strategy_pauses (strategy, action, at, source, reason) VALUES (?, 'pause', ?, 'nas', ?)`,
 				p.Strategy, store.FormatTime(at), p.Reason); err != nil {
 				return fmt.Errorf("books: pausing %s: %w", def.Name, err)
@@ -165,6 +188,69 @@ func (sc Scope) CheckPeaks(ctx context.Context, s *store.Store, file *config.Str
 		return nil, err
 	}
 	return made, nil
+}
+
+// peakPlaces is how finely a peak moved with its book's capital is kept.
+const peakPlaces = 8
+
+// movePeak moves a strategy's recorded peak in proportion to capital moved
+// into its book, or out of it when moved is negative. The book then stands
+// as far below its peak as it did before, so taking capital out does not
+// read as a loss, and putting capital in does not hide one. b is the book
+// before the move, valued at the newest checked close of each holding, or at
+// its average cost when it has none. A book worth nothing on either side of
+// the move has no proportion to keep, so its peak starts again from the next
+// run's value, even when the book had lost money before it was emptied.
+func movePeak(ctx context.Context, tx *sql.Tx, b holdings.Books, name string, moved money.Money, at time.Time) error {
+	var peak money.Money
+	err := tx.QueryRowContext(ctx, `SELECT value FROM book_peaks WHERE strategy = ?`, name).Scan(&peak)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("books: reading %s's peak: %w", name, err)
+	}
+	closes, err := prices.LatestCloses(ctx, tx, at)
+	if err != nil {
+		return fmt.Errorf("books: %w", err)
+	}
+	before := b.CashOf(name)
+	for _, h := range b.Holdings(name) {
+		if c, ok := closes[h.Symbol]; ok && !c.IsZero() {
+			before = before.Add(h.Value(c))
+		} else {
+			before = before.Add(h.Cost())
+		}
+	}
+	after := before.Add(moved)
+	var next decimal.Decimal
+	if before.IsPositive() && after.IsPositive() {
+		next = peak.Decimal().Mul(after.Decimal()).DivRound(before.Decimal(), peakPlaces)
+	}
+	if !next.IsPositive() {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM book_peaks WHERE strategy = ?`, name); err != nil {
+			return fmt.Errorf("books: clearing %s's peak: %w", name, err)
+		}
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE book_peaks SET value = ? WHERE strategy = ?`,
+		money.FromDecimal(next).String(), name); err != nil {
+		return fmt.Errorf("books: moving %s's peak with its capital: %w", name, err)
+	}
+	return nil
+}
+
+// capitalMovedAfter reports whether the strategy's capital was moved later
+// than t, its first funding included.
+func capitalMovedAfter(ctx context.Context, q Querier, name string, t time.Time) (bool, error) {
+	var moved bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM settings_changes
+		WHERE setting = ? AND changed_at > ?)`,
+		Setting{Strategy: name, Kind: KindCapital}.Name(), store.FormatTime(t)).Scan(&moved)
+	if err != nil {
+		return false, fmt.Errorf("books: reading %s's capital changes: %w", name, err)
+	}
+	return moved, nil
 }
 
 // bookValue is a book's cash plus its shares at closes; false when a share
