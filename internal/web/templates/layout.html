@@ -135,6 +135,13 @@
 </svg>
 {{- end}}
 
+{{/* chart-axis says what the chart's width covers. */}}
+{{define "chart-axis" -}}
+{{if .From}}<p class="chart-axis"><span>{{.From}}</span> <span class="visually-hidden">to</span> <span>{{.To}}</span></p>{{end}}
+{{- end}}
+
 {{/* chart-read is the line under a chart that says the point under your
-     finger. Without the script it stays hidden. */}}
-{{define "chart-read"}}<p class="chart-read" hidden>Touch the chart to read any point.</p>{{end}}
+     finger. Until then it says where the records begin, when that is part way
+     along the chart, in the same one line so the range buttons stay put.
+     Without the script it stays hidden. */}}
+{{define "chart-read"}}<p class="chart-read" hidden>{{with .Since}}Records start {{.}}. Touch to read.{{else}}Touch the chart to read any point.{{end}}</p>{{end}}

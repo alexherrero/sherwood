@@ -51,8 +51,13 @@ func TestAChartCarriesWhatToSayForEachPoint(t *testing.T) {
 	if got := strings.Join(l.Move, "|"); got != "0.0%|+1.3%|"+minus+"1.0%" {
 		t.Errorf("the points' moves are %q", got)
 	}
-	if one.X[0] != 0 || one.X[2] != chartWidth {
+	// Four days of a three-month range, 16 August to 16 November, sit at its
+	// right-hand end; All starts at the first of them.
+	if one.X[0] != 88*chartWidth/92 || one.X[2] != chartWidth {
 		t.Errorf("the points run from %d to %d across", one.X[0], one.X[2])
+	}
+	if all := readOf(t, f.page("/strategies/example-trend?range=all")); all.X[0] != 0 || all.X[1] != chartWidth/4 || all.X[2] != chartWidth {
+		t.Errorf("over the whole record the points are at %v", all.X)
 	}
 
 	// Home: the account leads and says its value; a strategy says its change
