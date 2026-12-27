@@ -14,7 +14,8 @@
 <figure class="chart {{.Trend}}" data-read="{{.Read}}">
 {{template "chart" .}}
 <figcaption class="visually-hidden">{{$.Data.ChartText}}</figcaption>
-{{template "chart-read"}}
+{{template "chart-axis" .Axis}}
+{{template "chart-read" .Axis}}
 </figure>
 {{- else -}}
 <p class="field-hint chart-empty">{{.NoChart}}</p>

@@ -249,6 +249,8 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 		}
 		var closes []money.Price
 		var times []string
+		var dates []time.Time
+		from := bar.date.AddDate(rg.years, rg.months, rg.days)
 		if rg.sessions > 0 {
 			d.NoChart = noDayPrices
 			ps, err := s.stockDay(ctx, tx, sym, rg)
@@ -260,15 +262,15 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 			}
 		} else {
 			d.NoChart = "Not enough price history is stored yet to draw this range."
-			hist, err := prices.History(ctx, tx, bar.primary, sym, bar.date.AddDate(rg.years, rg.months, rg.days), bar.date)
+			hist, err := prices.History(ctx, tx, bar.primary, sym, from, bar.date)
 			if err != nil {
 				return nil, err
 			}
 			for _, b := range hist {
-				closes, times = append(closes, b.Close), append(times, day(b.Date))
+				closes, times, dates = append(closes, b.Close), append(times, day(b.Date)), append(dates, b.Date)
 			}
 			if !c.at.IsZero() {
-				closes, times = append(closes, c.price), append(times, moment(c.at))
+				closes, times, dates = append(closes, c.price), append(times, moment(c.at)), append(dates, c.at)
 			}
 		}
 		var refs []chartRef
@@ -287,7 +289,14 @@ func loadStock(s *Server, r *http.Request) (any, error) {
 			lo, hi := slices.MinFunc(closes, money.Price.Cmp), slices.MaxFunc(closes, money.Price.Cmp)
 			refs = slices.DeleteFunc(refs, func(r chartRef) bool { return r.Price.Cmp(lo) < 0 || r.Price.Cmp(hi) > 0 })
 		}
-		if c, ok := drawChart(closes, refs); ok {
+		dc, ok := drawChartOver(closes, refs, dates, from)
+		if rg.sessions > 0 {
+			if dc, ok = drawChart(closes, refs); ok {
+				dc.Axis = chartAxis{From: times[0], To: times[len(times)-1]}
+			}
+		}
+		if ok {
+			c := dc
 			first, last := closes[0].Money(), closes[len(closes)-1].Money()
 			move := pctOf
 			if rg.sessions > 0 {

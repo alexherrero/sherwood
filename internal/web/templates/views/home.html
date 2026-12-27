@@ -168,7 +168,8 @@
 {{- end}}
 </svg>
 <figcaption class="visually-hidden">{{$.Compare.ChartText}}</figcaption>
-{{template "chart-read"}}
+{{template "chart-axis" .Axis}}
+{{template "chart-read" .Axis}}
 </figure>
 {{- else -}}
 <p class="field-hint chart-empty">{{.NoChart}}</p>

@@ -1502,6 +1502,17 @@ figure[role="slider"]:focus-visible {
   stroke-opacity: 0.55;
 }
 
+/* What the chart's width covers: its first and last date. */
+.chart-axis {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
 .chart-read {
   display: flex;
   flex-wrap: wrap;

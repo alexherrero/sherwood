@@ -118,7 +118,17 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 			}
 			values = append(values, pr)
 		}
-		if c, ok := drawChart(values, nil); ok {
+		dates := make([]time.Time, len(in))
+		for i, p := range in {
+			dates[i] = p.date
+		}
+		c, ok := drawChartOver(values, nil, dates, rg.since(end))
+		if rg.sessions > 0 {
+			if c, ok = drawChart(values, nil); ok {
+				c.Axis = chartAxis{From: say(dates[0]), To: say(dates[len(dates)-1])}
+			}
+		}
+		if ok {
 			var when, worth, moves []string
 			for _, p := range in {
 				when, worth, moves = append(when, say(p.date)), append(worth, cents(p.value)), append(moves, move(p.value, in[0].value))

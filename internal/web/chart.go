@@ -72,6 +72,8 @@ type chartView struct {
 	// Read is the points for the script to read out under a finger (see
 	// chartRead), or "" for a sparkline.
 	Read string
+	// Axis is what the width covers; empty for a sparkline.
+	Axis chartAxis
 
 	points []chartPoint
 }
@@ -86,17 +88,33 @@ func (c chartView) ViewBox() string {
 // its true level. It reports false when there are fewer than two closes,
 // which is not enough to draw a line.
 func drawChart(closes []money.Price, refs []chartRef) (chartView, bool) {
-	return draw(closes, refs, chartWidth, chartHeight, chartPad)
+	return draw(closes, refs, nil, chartWidth, chartHeight, chartPad)
+}
+
+// drawChartOver is drawChart with each close placed by its time, for a range
+// that starts at from (see timeAxis).
+func drawChartOver(closes []money.Price, refs []chartRef, dates []time.Time, from time.Time) (chartView, bool) {
+	xs, axis, ok := timeAxis(dates, from, chartWidth, day)
+	if !ok {
+		return chartView{}, false
+	}
+	v, ok := draw(closes, refs, xs, chartWidth, chartHeight, chartPad)
+	v.Axis = axis
+	return v, ok
 }
 
 // drawSparkline draws the closes, oldest first, small and with no marks.
 func drawSparkline(closes []money.Price) (chartView, bool) {
-	return draw(closes, nil, sparkWidth, sparkHeight, sparkPad)
+	return draw(closes, nil, nil, sparkWidth, sparkHeight, sparkPad)
 }
 
-func draw(closes []money.Price, refs []chartRef, width, height, pad int) (chartView, bool) {
+// draw places each close at its x in xs, or evenly when xs is nil.
+func draw(closes []money.Price, refs []chartRef, xs []int, width, height, pad int) (chartView, bool) {
 	if len(closes) < 2 {
 		return chartView{}, false
+	}
+	if xs == nil {
+		xs = evenAxis(len(closes), width)
 	}
 	c := make([]int64, len(closes))
 	for i, p := range closes {
@@ -120,7 +138,6 @@ func draw(closes []money.Price, refs []chartRef, width, height, pad int) (chartV
 		return pad + int((hi-v)*h/(hi-lo))
 	}
 	last := len(c) - 1
-	x := func(i int) int { return i * width / last }
 
 	v := chartView{Width: width, Height: height, Trend: chartFlat}
 	var b strings.Builder
@@ -130,14 +147,14 @@ func draw(closes []money.Price, refs []chartRef, width, height, pad int) (chartV
 		} else {
 			b.WriteByte('L')
 		}
-		b.WriteString(strconv.Itoa(x(i)))
+		b.WriteString(strconv.Itoa(xs[i]))
 		b.WriteByte(',')
 		b.WriteString(strconv.Itoa(y(cents)))
-		v.points = append(v.points, chartPoint{X: x(i), Y: y(cents)})
+		v.points = append(v.points, chartPoint{X: xs[i], Y: y(cents)})
 	}
 	v.Line = b.String()
-	v.Area = v.Line + "L" + strconv.Itoa(width) + "," + strconv.Itoa(height) + "L0," + strconv.Itoa(height) + "Z"
-	v.Last = chartPoint{X: x(last), Y: y(c[last])}
+	v.Area = v.Line + "L" + strconv.Itoa(xs[last]) + "," + strconv.Itoa(height) + "L" + strconv.Itoa(xs[0]) + "," + strconv.Itoa(height) + "Z"
+	v.Last = chartPoint{X: xs[last], Y: y(c[last])}
 	switch {
 	case c[last] > c[0]:
 		v.Trend = chartUp
@@ -198,6 +215,8 @@ type linesView struct {
 	Lines []lineView
 	// Read is the points for the script to read out under a finger.
 	Read string
+	// Axis is what the width covers.
+	Axis chartAxis
 }
 
 // ViewBox is the SVG viewBox attribute's value.
@@ -211,12 +230,34 @@ var chartSeries = []string{"chart-series--1", "chart-series--2", "chart-series--
 // chartTotal is the whole account's line class.
 const chartTotal = "chart-series--total"
 
-// drawLines draws the lines against dates, the chart's x axis in order. A
-// line missing a date is drawn straight across it. words says each date when
+// chartPlot is the lines chart's width without the pad that keeps the last
+// dot inside.
+const chartPlot = chartWidth - chartPad
+
+// drawLinesOver is drawLines with each date placed by its time, for a range
+// that starts at from (see timeAxis).
+func drawLinesOver(lines []lineSeries, dates []time.Time, from time.Time, words func(time.Time) string) (linesView, bool) {
+	xs, axis, ok := timeAxis(dates, from, chartPlot, words)
+	if !ok {
+		return linesView{}, false
+	}
+	return linesAt(lines, dates, xs, axis, words)
+}
+
+// drawLines draws the lines against dates, evenly spaced, the chart's x axis
+// in order. A line missing a date is drawn straight across it. words says each date when
 // the chart is read under a finger. It reports false when there are fewer than
 // two dates or no line.
 func drawLines(lines []lineSeries, dates []time.Time, words func(time.Time) string) (linesView, bool) {
-	if len(dates) < 2 || len(lines) == 0 {
+	if len(dates) < 2 {
+		return linesView{}, false
+	}
+	return linesAt(lines, dates, evenAxis(len(dates), chartPlot), chartAxis{From: words(dates[0]), To: words(dates[len(dates)-1])}, words)
+}
+
+// linesAt draws the lines with each of dates at its x in xs.
+func linesAt(lines []lineSeries, dates []time.Time, xs []int, axis chartAxis, words func(time.Time) string) (linesView, bool) {
+	if len(lines) == 0 {
 		return linesView{}, false
 	}
 	lo, hi := int64(0), int64(0)
@@ -226,7 +267,6 @@ func drawLines(lines []lineSeries, dates []time.Time, words func(time.Time) stri
 		}
 	}
 	width, height, pad := chartWidth, chartHeight, chartPad
-	plot := int64(width - pad) // the last dot stays inside
 	h := int64(height - 2*pad)
 	y := func(v int64) int {
 		if hi == lo {
@@ -238,10 +278,9 @@ func drawLines(lines []lineSeries, dates []time.Time, words func(time.Time) stri
 	for i, d := range dates {
 		index[d] = i
 	}
-	last := int64(len(dates) - 1)
-	x := func(d time.Time) int { return int(int64(index[d]) * plot / last) }
+	x := func(d time.Time) int { return xs[index[d]] }
 
-	v := linesView{Width: width, Height: height, Zero: y(0)}
+	v := linesView{Width: width, Height: height, Zero: y(0), Axis: axis}
 	var read chartRead
 	for _, d := range dates {
 		read.X = append(read.X, x(d))

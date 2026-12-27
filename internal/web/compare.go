@@ -236,7 +236,11 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 		}
 	}
 	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
-	if c, ok := drawLines(lines, dates, say); ok {
+	c, ok := drawLinesOver(lines, dates, from, say)
+	if rg.sessions > 0 {
+		c, ok = drawLines(lines, dates, say)
+	}
+	if ok {
 		d.Chart = &c
 		for _, l := range c.Lines {
 			for i := range d.Strategies {
