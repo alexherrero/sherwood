@@ -212,6 +212,9 @@ func FundNew(ctx context.Context, s *store.Store, file *config.Strategy, at time
 				out = append(out, f)
 				continue
 			}
+			if err := movePeak(ctx, tx, bk.Books(), def.Name, def.Capital, at); err != nil {
+				return err
+			}
 			if err := bk.MoveCash(holdings.Unassigned, def.Name, def.Capital); err != nil {
 				return err
 			}
@@ -364,7 +367,8 @@ func Plan(b holdings.Books, file *config.Strategy, given map[string]Given) ([]Mo
 
 // Fund makes the moves Plan gives now, which must equal want (the plan you
 // were shown; ErrChanged otherwise), and records each moved strategy's
-// capital given in the settings history.
+// capital given in the settings history. A moved strategy's highest value
+// moves in proportion, so its max_loss_from_peak sees no loss in the move.
 func Fund(ctx context.Context, s *store.Store, file *config.Strategy, want []Move, at time.Time) error {
 	return inTx(ctx, s, func(tx *sql.Tx) error {
 		bk, err := holdings.ReadBook(ctx, tx)
@@ -414,6 +418,9 @@ func Fund(ctx context.Context, s *store.Store, file *config.Strategy, want []Mov
 		for _, m := range moves {
 			if !m.Moved() {
 				continue
+			}
+			if err := movePeak(ctx, tx, b, m.Strategy, m.After.Sub(m.Before), at); err != nil {
+				return err
 			}
 			before := ""
 			if given[m.Strategy].Funded {
