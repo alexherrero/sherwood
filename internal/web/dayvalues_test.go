@@ -1,11 +1,16 @@
 package web
 
 import (
+	"context"
+	"database/sql"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/holdings"
+	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
 )
@@ -203,4 +208,77 @@ func TestTodaysChangeIsNeverTwoDays(t *testing.T) {
 func TestThePaperRecordKeepsToCheckedCloses(t *testing.T) {
 	f, _ := dayFixture(t)
 	wantNotIn(t, f.page("/settings"), "$320.00")
+}
+
+// coinBook holds 0.001 made-up bitcoin in test-coin's book, with $100 of the
+// account's cash in it, as the evening run of Monday 16 November leaves it: the
+// other books valued, and this one skipped because the coin's day has not closed.
+func coinBook(t *testing.T) *fixture {
+	t.Helper()
+	f := newFixtureWith(t, config.ModePaper, func(_ *fixture, cfg *Config) { cfg.Strategy = coinStrategy(t) })
+	f.recordCoinClose("2026-11-15", "CRYPTO:BTC", "50000.00")
+	f.recordHoldings("2026-11-02T14:00:00Z", "300.00", holding(t, "CRYPTO:BTC", "0.001", "50000.00"))
+	f.assignTo("test-coin", "CRYPTO:BTC", "0.001")
+	f.changeBook(func(ctx context.Context, tx *sql.Tx, bk *holdings.Book) error {
+		if err := bk.MoveCash(holdings.Unassigned, "test-coin", money.MustParseMoney("100.00")); err != nil {
+			return err
+		}
+		return bk.WriteMoves(ctx, tx)
+	})
+	f.bookValue("test-coin", "2026-11-13", "125.00", "125.00", "")
+	f.bookValue("test-coin", "2026-11-16", "", "", "no checked close for CRYPTO:BTC")
+	f.bookValue("unassigned", "2026-11-13", "200.00", "200.00", "")
+	f.bookValue("unassigned", "2026-11-16", "200.00", "200.00", "")
+	f.setNow(t, "2026-11-16 18:30")
+	return f
+}
+
+const (
+	coinPath  = strategiesPath + "/test-coin"
+	coinNoWay = "Not valued at the Mon 16 Nov 2026 close: no checked close for CRYPTO:BTC."
+)
+
+func TestAStrategyHoldingACoinIsWorthItsNewestPrice(t *testing.T) {
+	f := coinBook(t)
+	// The newest price is Sunday's: older than the evening it was skipped.
+	for _, path := range []string{"/", strategiesPath, coinPath} {
+		wantIn(t, f.page(path), coinNoWay)
+	}
+	f.dayPrice("CRYPTO:BTC", "2026-11-16T22:55:00Z", "55000.00") // to 18:00 ET
+	wantIn(t, f.page(coinPath), `<span id="book-value">$155.00</span>`, "At 6:00 pm ET, $100.00 of it cash", "24.0%")
+	home := f.page("/")
+	wantIn(t, home, "$155.00", "the whole account &#43;9.2% to Mon 16 Nov 2026", "test-coin &#43;24.0% to Mon 16 Nov 2026")
+	wantIn(t, f.page(strategiesPath), "$155.00")
+	for _, path := range []string{"/", strategiesPath, coinPath} {
+		wantNotIn(t, f.page(path), "Not valued")
+	}
+}
+
+func TestASkippedStrategyThatHasSoldEverythingIsItsCash(t *testing.T) {
+	f := coinBook(t)
+	f.setNow(t, "2026-11-17 10:00")
+	f.changeBook(func(ctx context.Context, tx *sql.Tx, bk *holdings.Book) error {
+		if err := bk.Sell("test-coin", "CRYPTO:BTC", money.MustParseQuantity("0.001"), money.MustParsePrice("48000.00")); err != nil {
+			return err
+		}
+		_, _, err := bk.Write(ctx, tx, holdings.SourcePaper, f.clock.Now())
+		return err
+	})
+	for _, path := range []string{"/", strategiesPath, coinPath} {
+		body := f.page(path)
+		wantIn(t, body, "$148.00")
+		wantNotIn(t, body, "Not valued")
+	}
+	wantIn(t, f.page("/"), "test-coin &#43;18.4% to Mon 16 Nov 2026")
+}
+
+func TestASkippedStrategyWithAnOldCloseStaysNotValued(t *testing.T) {
+	f := newFixture(t)
+	f.recordPrices("2026-11-12", priceCheck{symbol: "AAAA", held: true, outcome: "agreed", close: "20.00"})
+	f.recordHoldings("2026-11-02T14:00:00Z", "100.00", holding(t, "AAAA", "10", "18.00"))
+	f.assignTo("example-trend", "AAAA", "10")
+	f.bookValue("example-trend", "2026-11-12", "200.00", "200.00", "")
+	f.bookValue("example-trend", "2026-11-13", "", "", "no checked close for AAAA")
+	wantIn(t, f.page(strategiesPath+"/example-trend"), `<span id="book-value">Not available</span>`,
+		"Not valued at the Fri 13 Nov 2026 close: no checked close for AAAA.")
 }

@@ -124,8 +124,9 @@ type strategyRow struct {
 	// Line is the class of the strategy's line on the chart, or "" when the
 	// chart does not draw it; the row shows a sample of it.
 	Line string
-	// Valued is false when the strategy's newest record is skipped; Why
-	// then says why. Value and the returns are shown only when valued.
+	// Valued is false when the strategy's newest record is skipped and what
+	// it holds has no newer price; Why then says why. Value and the returns
+	// are shown only when valued.
 	Valued bool
 	Why    string
 	Value  string
@@ -157,6 +158,8 @@ type strategyRow struct {
 	// dates whose newest record was skipped.
 	series []point
 	skips  []time.Time
+	// skippedOn is the date of the newest record when that one was skipped.
+	skippedOn time.Time
 }
 
 // pill is a signed percentage, such as "+4.5%", "−1.3%" or "0.0%", with its
@@ -405,6 +408,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 		case latest == nil:
 			row.Why = "No value recorded yet: the first comes after the next evening run."
 		case latest.Skipped != "":
+			row.skippedOn = latest.Date
 			row.Why = "Not valued at the " + day(latest.Date) + " close: " + latest.Skipped + "."
 		default:
 			row.Valued = true
