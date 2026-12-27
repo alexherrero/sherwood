@@ -266,6 +266,17 @@ func TestOneValueShowsNoReturnAndAPartFilledSellCountsOnce(t *testing.T) {
 // assignTo moves qty of the unassigned shares of symbol to strategy's book.
 func (f *fixture) assignTo(strategy, symbol, qty string) {
 	f.t.Helper()
+	f.changeBook(func(ctx context.Context, tx *sql.Tx, bk *holdings.Book) error {
+		if err := bk.Assign(strategy, symbol, money.MustParseQuantity(qty)); err != nil {
+			return err
+		}
+		return bk.WriteMoves(ctx, tx)
+	})
+}
+
+// changeBook runs change on the newest holdings and cash in one transaction.
+func (f *fixture) changeBook(change func(context.Context, *sql.Tx, *holdings.Book) error) {
+	f.t.Helper()
 	ctx := context.Background()
 	tx, err := f.store.Writer().BeginTx(ctx, nil)
 	if err != nil {
@@ -276,10 +287,7 @@ func (f *fixture) assignTo(strategy, symbol, qty string) {
 	if err != nil {
 		f.t.Fatal(err)
 	}
-	if err := bk.Assign(strategy, symbol, money.MustParseQuantity(qty)); err != nil {
-		f.t.Fatal(err)
-	}
-	if err := bk.WriteMoves(ctx, tx); err != nil {
+	if err := change(ctx, tx, bk); err != nil {
 		f.t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {

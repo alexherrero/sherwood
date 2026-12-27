@@ -257,31 +257,45 @@ func valueOf(hs []holdings.Holding, cash money.Money, price func(sym string) (mo
 	return cash, true
 }
 
-// revalue puts each valued row's worth now on it, and at the end of its line,
-// while a holding has a price during the day.
+// revalue puts each row's worth now on it, and at the end of its line, while
+// a holding has a price during the day. A row whose newest record was skipped
+// is given a worth too, once everything it holds has a price from the skipped
+// date or later: a book holding a coin is skipped every trading evening until
+// the coin's day closes, and one that has since sold everything is its cash.
 func (s *Server) revalue(rows []strategyRow, b holdings.Books, shown map[string]storedClose) {
-	if !b.HasSet || oldestOf(b.Set.Holdings, shown).IsZero() {
+	if !b.HasSet {
 		return
 	}
 	var newest time.Time
-	for _, c := range shown {
-		if c.at.After(newest) {
-			newest = c.at
+	for _, h := range b.Set.Holdings {
+		if at := shown[h.Symbol].at; at.After(newest) {
+			newest = at
 		}
 	}
-	date := clock.DateOf(newest)
 	for i := range rows {
 		row := &rows[i]
-		if !row.Valued {
+		skipped := !row.Valued && !row.skippedOn.IsZero()
+		if !skipped && (!row.Valued || newest.IsZero()) {
 			continue
 		}
 		hs := b.Holdings(row.Name)
 		v, ok := valueOf(hs, b.CashOf(row.Name), func(sym string) (money.Price, bool) {
 			c, ok := shown[sym]
-			return c.price, ok
+			return c.price, ok && (!skipped || !c.day.Before(row.skippedOn))
 		})
 		if !ok {
 			continue
+		}
+		var date time.Time
+		if !newest.IsZero() {
+			date = clock.DateOf(newest)
+		}
+		if skipped {
+			if date.Before(row.skippedOn) {
+				date = row.skippedOn
+			}
+			row.Valued, row.Why = true, ""
+			row.skips = slices.DeleteFunc(row.skips, date.Equal)
 		}
 		if n := len(row.series); n > 0 && row.series[n-1].date.Before(date) {
 			row.series = append(row.series, point{date: date, value: v})

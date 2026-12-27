@@ -46,7 +46,7 @@
 {{- else -}}
 <p>No strategies in the strategy file.</p>
 {{- end}}
-<p class="field-hint">{{if .Recorded}}Values are from the {{.AsOf}} evening run; each percentage is since the strategy's start.{{else}}After each evening run, sherwood records what every strategy's book is worth.{{end}}</p>
+<p class="field-hint">{{if .Recorded}}Values are from the {{.AsOf}} evening run, or later where there is a newer price. Each percentage is since the strategy's start.{{else}}After each evening run, sherwood records what every strategy's book is worth.{{end}}</p>
 <details class="info">
 {{template "info" "strategies"}}
 <p>Each strategy trades only its own money, starting with its capital. It stops for the day when it reaches its daily loss limit.</p>
