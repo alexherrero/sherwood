@@ -68,6 +68,8 @@
 {{if not .Unassigned}}<div><dt>Trades filled</dt><dd>{{.Trades}}</dd></div>
 <div><dt>Win rate</dt><dd>{{.WinRate}} <span class="row-meta">{{.WinOf}}</span></dd></div>{{end}}
 </dl>
+{{if .Moved}}<p class="field-hint">Money moved in or out is not counted as a gain or a loss.</p>
+{{end -}}
 </section>
 <section class="card stock-list" aria-labelledby="holdings">
 <div class="card-head">

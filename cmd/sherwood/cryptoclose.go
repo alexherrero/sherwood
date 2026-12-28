@@ -40,10 +40,10 @@ import (
 // A coin missing from a source at 20:15 leaves its book unvalued, so the job
 // tries once more at 22:00, for the coins not settled yet.
 
-// The job's two attempts. Never rename one once it has run.
+// The job's two attempts; books.CoinRuns has their times.
 const (
-	cryptoCloseJob      = "crypto-close"
-	cryptoCloseRetryJob = "crypto-close-retry"
+	cryptoCloseJob      = books.CryptoCloseJob
+	cryptoCloseRetryJob = books.CryptoCloseRetryJob
 )
 
 // cryptoCloseInputs is what the job reads; its JSON is hashed into the
@@ -67,10 +67,12 @@ func (a *afterClose) registerCryptoClose(sched *scheduler.Scheduler) error {
 	if len(a.coins()) == 0 {
 		return nil
 	}
-	if err := a.registerCryptoAttempt(sched, cryptoCloseJob, 20, 15); err != nil {
-		return err
+	for _, r := range books.CoinRuns {
+		if err := a.registerCryptoAttempt(sched, r.Job, r.Hour, r.Minute); err != nil {
+			return err
+		}
 	}
-	return a.registerCryptoAttempt(sched, cryptoCloseRetryJob, 22, 0)
+	return nil
 }
 
 func (a *afterClose) registerCryptoAttempt(sched *scheduler.Scheduler, name string, hour, minute int) error {

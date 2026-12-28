@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/books"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/coins"
 	"github.com/alexherrero/sherwood/internal/holdings"
@@ -262,7 +263,7 @@ func valueOf(hs []holdings.Holding, cash money.Money, price func(sym string) (mo
 // is given a worth too, once everything it holds has a price from the skipped
 // date or later: a book holding a coin is skipped every trading evening until
 // the coin's day closes, and one that has since sold everything is its cash.
-func (s *Server) revalue(rows []strategyRow, b holdings.Books, shown map[string]storedClose) {
+func (s *Server) revalue(rows []strategyRow, b holdings.Books, shown map[string]storedClose, moves books.CapitalMoves) {
 	if !b.HasSet {
 		return
 	}
@@ -297,18 +298,18 @@ func (s *Server) revalue(rows []strategyRow, b holdings.Books, shown map[string]
 			row.Valued, row.Why = true, ""
 			row.skips = slices.DeleteFunc(row.skips, date.Equal)
 		}
+		// The books as they stand now count every move made.
+		now := books.Value{Strategy: row.Name, Date: date, At: s.clock.Now(), Value: v}
 		if n := len(row.series); n > 0 && row.series[n-1].date.Before(date) {
-			row.series = append(row.series, point{date: date, value: v})
+			row.add(now, moves)
 		} else if n > 0 {
-			row.series[n-1].value = v
+			row.replaceLast(now, moves)
 		}
 		row.Value = cents(v)
 		if at := oldestOf(hs, shown); !at.IsZero() {
 			row.At = asOf(at, s.clock.Now())
 		}
-		if first := firstPositive(row.series); len(first) > 1 {
-			row.Since = pillOf(v, first[0].value)
-		}
+		row.sinceStart()
 	}
 }
 
@@ -437,10 +438,12 @@ type dayLines struct {
 	times []time.Time
 	total []point
 	books map[string][]point
+	// yields are how each book has done at each of its points.
+	yields map[string][]books.Yield
 }
 
 func (s *Server) dayLinesIn(ctx context.Context, tx *sql.Tx, rg stockRange, names []string) (dayLines, error) {
-	d := dayLines{books: map[string][]point{}}
+	d := dayLines{books: map[string][]point{}, yields: map[string][]books.Yield{}}
 	set, err := holdings.Current(ctx, tx)
 	if errors.Is(err, holdings.ErrNone) {
 		return d, nil
@@ -456,7 +459,15 @@ func (s *Server) dayLinesIn(ctx context.Context, tx *sql.Tx, rg stockRange, name
 	if err != nil {
 		return d, err
 	}
+	capital, err := books.ReadCapitalMoves(ctx, tx)
+	if err != nil {
+		return d, err
+	}
 	known := map[string]priced{}
+	given, chains := map[string]money.Money{}, map[string]*books.Chain{}
+	for _, name := range names {
+		chains[name] = &books.Chain{}
+	}
 	var b holdings.Books
 	next := 0
 	for i, t := range d.times {
@@ -474,6 +485,9 @@ func (s *Server) dayLinesIn(ctx context.Context, tx *sql.Tx, rg stockRange, name
 			}
 			if b, err = booksAt(ctx, tx, as); err != nil {
 				return d, err
+			}
+			for _, name := range names {
+				given[name] = capital.Into(name, func(m books.CapitalMove) bool { return !m.Since.After(as) })
 			}
 			for _, h := range b.Set.Holdings {
 				if _, ok := known[h.Symbol]; !ok {
@@ -493,6 +507,7 @@ func (s *Server) dayLinesIn(ctx context.Context, tx *sql.Tx, rg stockRange, name
 		for _, name := range names {
 			if v, ok := valueOf(b.Holdings(name), b.CashOf(name), price); ok {
 				d.books[name] = append(d.books[name], point{date: t, value: v})
+				d.yields[name] = append(d.yields[name], chains[name].Add(v, given[name]))
 			}
 		}
 	}

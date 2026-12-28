@@ -160,6 +160,15 @@ type strategyRow struct {
 	skips  []time.Time
 	// skippedOn is the date of the newest record when that one was skipped.
 	skippedOn time.Time
+	// yields are how the book has done at each of series, and chain measures
+	// the next. stood are the records series came from, which say what
+	// capital each counts.
+	yields []books.Yield
+	chain  books.Chain
+	stood  []books.Value
+	// Moved is true when capital moved after the first value, so the page
+	// says the returns leave it out.
+	Moved bool
 }
 
 // pill is a signed percentage, such as "+4.5%", "−1.3%" or "0.0%", with its
@@ -193,6 +202,10 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	if err != nil {
 		return compareData{}, err
 	}
+	capital, err := books.ReadCapitalMoves(ctx, tx)
+	if err != nil {
+		return compareData{}, err
+	}
 	d := compareData{RangeWords: compareRangeWords[rg.key], RangeShort: compareRangeShort[rg.key], Ranges: rangeLinks(base, rg)}
 	if end.IsZero() {
 		d.Strategies = rows[:len(rows)-1]
@@ -201,7 +214,8 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	d.Recorded = true
 	d.AsOf = day(end)
 	from, say := rg.since(end), day
-	total, series := totalSeries(rows), func(row *strategyRow) []point { return row.series }
+	total, series := totalSeries(rows), func(row *strategyRow) ([]point, []books.Yield) { return row.series, row.yields }
+	evenOut(total, rows, capital)
 	dates := datesOf(rows, from)
 	d.NoChart = "Not enough values are recorded yet to draw " + d.RangeWords + ". Each evening run adds one."
 	if rg.sessions > 0 {
@@ -210,13 +224,13 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 			return compareData{}, err
 		}
 		from, say, dates, total = time.Time{}, moment, dl.times, dl.total
-		series = func(row *strategyRow) []point { return dl.books[row.Name] }
+		series = func(row *strategyRow) ([]point, []books.Yield) { return dl.books[row.Name], dl.yields[row.Name] }
 		d.NoChart = noDayPrices
 	}
 	var lines []lineSeries
 	var words []string
 	if in := inRange(total, from); len(in) > 1 {
-		if l, ok := lineOf(accountLine, in, rg.sessions > 0); ok {
+		if l, ok := lineOf(accountLine, in, plainYields(in), rg.sessions > 0); ok {
 			l.Total = true
 			d.Account = pillOf(in[len(in)-1].value, in[0].value)
 			lines = append(lines, l)
@@ -225,17 +239,19 @@ func (s *Server) compareIn(ctx context.Context, tx *sql.Tx, rg stockRange, base 
 	}
 	for i := range rows {
 		row := &rows[i]
-		in := inRange(series(row), from)
+		all, yields := series(row)
+		in := inRange(all, from)
+		ys := yieldsOf(in, yields)
 		// A return needs two values: one alone measures no time.
 		if len(in) > 1 && row.Valued {
-			row.Range = pillOf(in[len(in)-1].value, in[0].value)
+			row.Range = yieldPill(ys)
 		}
 		if row.Name == holdings.Unassigned {
 			continue
 		}
-		if l, ok := lineOf(row.Name, in, rg.sessions > 0); ok {
+		if l, ok := lineOf(row.Name, in, ys, rg.sessions > 0); ok {
 			lines = append(lines, l)
-			words = append(words, fmt.Sprintf("%s %s to %s", row.Name, pctOf(in[len(in)-1].value, in[0].value), say(in[len(in)-1].date)))
+			words = append(words, fmt.Sprintf("%s %s to %s", row.Name, yieldPct(ys), say(in[len(in)-1].date)))
 		}
 	}
 	d.Strategies, d.Unassigned = rows[:len(rows)-1], &rows[len(rows)-1]
@@ -328,6 +344,10 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 	if err != nil {
 		return nil, time.Time{}, err
 	}
+	moves, err := books.ReadCapitalMoves(ctx, tx)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
 	paused, err := books.Paused(ctx, tx)
 	if err != nil {
 		return nil, time.Time{}, err
@@ -368,7 +388,8 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 			row.InFile, row.MaxHoldings = true, l.MaxHoldings
 		}
 		_, row.Paused = paused[name]
-		var peak, worst decimal.Decimal
+		// every is each value recorded, a date's earlier ones too.
+		var every []books.Yield
 		var latest *books.Value
 		for j := range values {
 			v := &values[j]
@@ -391,18 +412,11 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 				row.skips = row.skips[:n-1]
 			}
 			if n := len(row.series); n > 0 && row.series[n-1].date.Equal(v.Date) {
-				row.series[n-1].value = v.Value
+				row.replaceLast(*v, moves)
 			} else {
-				row.series = append(row.series, point{date: v.Date, value: v.Value})
+				row.add(*v, moves)
 			}
-			if v.Peak.Decimal().GreaterThan(peak) {
-				peak = v.Peak.Decimal()
-			}
-			if peak.IsPositive() {
-				if drop := peak.Sub(v.Value.Decimal()).Div(peak); drop.GreaterThan(worst) {
-					worst = drop
-				}
-			}
+			every = append(every, row.yields[len(row.yields)-1])
 		}
 		switch {
 		case latest == nil:
@@ -413,11 +427,9 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 		default:
 			row.Valued = true
 			row.Value = cents(latest.Value)
-			if first := firstPositive(row.series); len(first) > 1 {
-				row.Since = pillOf(latest.Value, first[0].value)
-			}
 		}
-		row.WorstDrop = dropWords(worst)
+		row.sinceStart()
+		row.WorstDrop = dropWords(books.WorstDrop(every))
 		// A strategy taken out of the file whose record was handed to another
 		// one has nothing left to show.
 		if !row.InFile && name != holdings.Unassigned && row.Holdings == 0 && held.CashOf(name).IsZero() &&
@@ -426,7 +438,7 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 		}
 		rows = append(rows, row)
 	}
-	s.revalue(rows, held, shown)
+	s.revalue(rows, held, shown, moves)
 	return rows, end, nil
 }
 
@@ -552,20 +564,20 @@ func datesOf(rows []strategyRow, from time.Time) []time.Time {
 	return out
 }
 
-// lineOf is a strategy's points as basis points of change from the first,
-// for drawLines, its moves in words as dollars when asked; false with fewer
-// than two points.
-func lineOf(name string, ps []point, inDollars bool) (lineSeries, bool) {
+// lineOf is a strategy's points as basis points of return from the first
+// (ys, from yieldsOf), for drawLines, its moves in words as dollars when
+// asked; false with fewer than two points.
+func lineOf(name string, ps []point, ys []books.Yield, inDollars bool) (lineSeries, bool) {
 	if len(ps) < 2 {
 		return lineSeries{}, false
 	}
-	base := ps[0].value.Decimal()
 	l := lineSeries{Name: name}
-	for _, p := range ps {
-		bp := p.value.Decimal().Sub(base).Mul(decimal.NewFromInt(10000)).Div(base).Round(0).IntPart()
+	for i, p := range ps {
+		base := ys[i].Base.Decimal()
+		bp := ys[i].Value.Decimal().Sub(base).Mul(decimal.NewFromInt(10000)).Div(base).Round(0).IntPart()
 		lp := linePoint{date: p.date, bp: bp, value: cents(p.value)}
 		if inDollars {
-			lp.move = moveWords(p.value, ps[0].value)
+			lp.move = moveWords(p.value, ys[i].Put)
 		}
 		l.points = append(l.points, lp)
 	}

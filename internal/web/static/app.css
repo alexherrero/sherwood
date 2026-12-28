@@ -2114,6 +2114,10 @@ figure[role="slider"]:focus-visible {
   font-variant-numeric: tabular-nums;
 }
 
+.stat-strip + .field-hint {
+  margin-top: var(--space-3);
+}
+
 /* The strategies stay on one line, however many there are, and slide sideways.
    The last one is cut at the screen's edge, so it shows there is more. */
 .book-filter {
