@@ -202,10 +202,12 @@ func Evaluate(in Inputs) (*Plan, error) {
 	excluded := map[string]bool{}
 	for _, def := range in.Strategy.Strategies {
 		own := in.Holdings
+		var capital money.Money
 		if in.Books != nil {
 			own = in.Books.Holdings(def.Name)
+			capital = bookValue(in.Books.CashOf(def.Name), own, in, ds)
 		}
-		err := evaluateDef(plan, def, own, in.Extras, in.Strategy.Hash, date, time.Time{},
+		err := evaluateDef(plan, def, own, capital, in.Extras, in.Strategy.Hash, date, time.Time{},
 			func(sym string) bool { return !in.Day.Excluded(sym) },
 			func(sym string, active bool) ([]rules.Bar, error) { return barsFor(in.Bars[sym], sym, ds, active) },
 			func(sym string, kind Kind) string { return Key(def.Name, sym, kind.Side(), kind, date) },
@@ -218,11 +220,28 @@ func Evaluate(in Inputs) (*Plan, error) {
 	return plan, nil
 }
 
+// bookValue is a book's cash plus its holdings at the closes of date ds, or
+// zero when a holding has no usable close that day. The proposer values the
+// book the same way when it sizes the order.
+func bookValue(cash money.Money, own []holdings.Holding, in Inputs, ds string) money.Money {
+	v := cash
+	for _, h := range own {
+		bars := in.Bars[h.Symbol]
+		i := slices.IndexFunc(bars, func(b prices.Bar) bool { return b.DateString() == ds })
+		if i < 0 || in.Day.Excluded(h.Symbol) {
+			return money.Money{}
+		}
+		v = v.Add(h.Value(bars[i].Close))
+	}
+	return v
+}
+
 // evaluateDef runs one strategy's rules over its stocks and adds its
 // signals and suggestions to plan. active says which stocks have usable
 // prices, bars gives each stock's bars, and key each signal's key; a stock
-// that is not active is added to excluded.
-func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, ex Extras, hash string, date, at time.Time,
+// that is not active is added to excluded. capital is the book's value, or
+// zero when it is not known.
+func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, capital money.Money, ex Extras, hash string, date, at time.Time,
 	active func(string) bool, bars func(string, bool) ([]rules.Bar, error), key func(string, Kind) string,
 	excluded map[string]bool) error {
 	held := make(map[string]*rules.Holding, len(own))
@@ -240,7 +259,7 @@ func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, ex 
 	symbols := slices.Clone(def.Stocks)
 	unlisted := map[string]bool{}
 	if set.HoldsList {
-		// buy_and_hold sells a holding that has left the list.
+		// buy_and_hold and trend_blend sell a holding that has left the list.
 		for _, h := range own {
 			if !slices.Contains(def.Stocks, h.Symbol) {
 				symbols = append(symbols, h.Symbol)
@@ -261,7 +280,7 @@ func evaluateDef(plan *Plan, def config.StrategyDef, own []holdings.Holding, ex 
 			return err
 		}
 		inputs[i] = rules.Input{Symbol: sym, Bars: b, Holding: held[sym], At: at, Unlisted: unlisted[sym],
-			LastSold: ex.LastSold[def.Name][sym]}
+			LastSold: ex.LastSold[def.Name][sym], Capital: capital}
 		if d := ex.Research[sym]; d != nil {
 			inputs[i].Research = d.View(date)
 		}
@@ -340,7 +359,8 @@ func EvaluateRun(in RunInputs) (*Plan, error) {
 	agreed := in.Prices.Agreed()
 	plan := &Plan{Date: date}
 	excluded := map[string]bool{}
-	err := evaluateDef(plan, def, in.Holdings, in.Extras, in.Strategy.Hash, date, in.At,
+	// No rule that reads the capital runs at a scheduled run.
+	err := evaluateDef(plan, def, in.Holdings, money.Money{}, in.Extras, in.Strategy.Hash, date, in.At,
 		func(sym string) bool { _, ok := agreed[sym]; return ok },
 		func(sym string, active bool) ([]rules.Bar, error) {
 			out := make([]rules.Bar, 0, len(in.Bars[sym])+1)

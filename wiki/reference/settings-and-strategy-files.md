@@ -27,7 +27,7 @@ The broker login is in neither file. The broker helper keeps it in its own owner
 Sherwood checks both files every time it starts, settings file first, and **refuses to start if either one fails**. It does not fall back to defaults or skip a bad field. The container log then shows one error that lists every problem it found in that file, so you can fix them all before the next try. The strategy file is checked once the settings file passes. When both pass, the log records the strategy file's hash and the mode.
 
 ```text
-refusing to start: strategy file is invalid: limits.max_order_value is missing; strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk overnight_hold buy_and_hold dividend_history dividend_no_cut min_dividend_yield max_payout_ratio max_pe min_return_on_equity max_debt_to_equity positive_free_cash_flow size_share_of_capital])
+refusing to start: strategy file is invalid: limits.max_order_value is missing; strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk overnight_hold buy_and_hold dividend_history dividend_no_cut min_dividend_yield max_payout_ratio max_pe min_return_on_equity max_debt_to_equity positive_free_cash_flow size_share_of_capital trend_blend])
 ```
 
 Each problem names its field by its path in the file, such as `limits.max_order_value` or `notifications.web_push.contact`. A problem inside a strategy names the strategy, such as `strategy "example-trend": capital is missing; give the dollars the strategy starts with, such as capital: "1000.00"`, or its position, such as `strategies[1].name is missing`, when it has no name yet.
@@ -597,11 +597,12 @@ The rule types are:
 | `max_debt_to_equity` | Filters out stocks with too much debt |
 | `positive_free_cash_flow` | Filters for free cash flow in each recent year |
 | `size_share_of_capital` | Sizes a position as a share of the strategy's capital |
+| `trend_blend` | Holds more of one stock or fund as more of its trends point up, and sizes its own orders |
 
 `settings` holds the rule's own settings, such as `fast_days: 20`. Each value is kept as the exact text you wrote, so a number never becomes a floating-point value. Which settings each rule type takes, the values each accepts and what each one means are in the [rule library reference](rule-library-and-back-tests). The loader confirms here that each setting is a single value, and sherwood then checks every rule's settings against the library before it starts.
 
 - `strategy "example-trend": rules[0].type is missing`
-- `strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk overnight_hold buy_and_hold dividend_history dividend_no_cut min_dividend_yield max_payout_ratio max_pe min_return_on_equity max_debt_to_equity positive_free_cash_flow size_share_of_capital])`
+- `strategy "example-trend": rules[0] has unknown rule type "moon_shot" (known types: [moving_average_cross breakout momentum_ranking pullback fixed_stop trailing_stop size_fixed_amount size_by_risk overnight_hold buy_and_hold dividend_history dividend_no_cut min_dividend_yield max_payout_ratio max_pe min_return_on_equity max_debt_to_equity positive_free_cash_flow size_share_of_capital trend_blend])`
 - `line 24: expected a single value, not a list or a mapping`
 
 ## Related

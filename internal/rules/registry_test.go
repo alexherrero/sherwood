@@ -86,6 +86,7 @@ func TestEveryRuleParsesToItsKind(t *testing.T) {
 		config.RuleMaxDebtToEquity:    {"max", "1.5"},
 		config.RulePositiveFreeCash:   {"years", "5"},
 		config.RuleSizeShareOfCapital: {"share", "0.045"},
+		config.RuleTrendBlend:         {"max_share", "0.50", "volatility", "0.40", "step", "0.05"},
 	}
 	for _, def := range Definitions() {
 		kv, ok := valid[def.Type]

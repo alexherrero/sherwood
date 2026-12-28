@@ -137,6 +137,33 @@ func TestCheckStrategyNotesAStrategyThatCannotBuyOrStop(t *testing.T) {
 	}
 }
 
+// trend_blend sizes its own orders, so its strategy buys without a sizing rule.
+func TestCheckStrategyKnowsTrendBlendSizesItself(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "strategy.yaml")
+	if err := os.WriteFile(path, []byte(`version: 1
+limits: {max_stock_share: 0.60, max_order_value: "900.00", max_orders_per_day: 5, daily_loss_limit: "100.00", max_loss_from_peak: 0.20,
+  max_limit_distance: 0.05, buy_limit_margin: 0.01, fractional_shares: true, price_cross_check_tolerance: 0.02, min_paper_weeks: 4}
+watchlist: []
+strategies:
+  - name: test-blend
+    capital: "1000.00"
+    stocks: [AAA]
+    limits: {max_holdings: 1}
+    rules:
+      - type: trend_blend
+        settings: {max_share: 0.50, volatility: 0.40, step: 0.05}
+`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := runCmd(t, env{}, "check-strategy", "-strategy", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "never buys") || !strings.Contains(out, "note: test-blend has no stop rule") {
+		t.Errorf("output:\n%s", out)
+	}
+}
+
 // The skill's example output must pass the same checks start-up runs.
 func TestSkillExampleStrategyValidates(t *testing.T) {
 	path := filepath.Join(skillDir, "example-strategy.yaml")

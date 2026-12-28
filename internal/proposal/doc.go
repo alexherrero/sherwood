@@ -9,7 +9,10 @@
 //   - a buy or add is a day limit buy at the date's close times
 //     1 + buy_limit_margin, sized by the strategy's sizing rule at that limit
 //     with the initial stop its stop rules give a new holding bought there;
-//   - a trim (half the holding, rounded down by the share policy) or a rule's
+//   - a trend_blend buy, add or trim closes the gap between the holding and
+//     the rule's target, worked out again from the same closes and book, and
+//     waits while an earlier order for the stock has no final result;
+//   - any other trim (half the holding, rounded down by the share policy) or a rule's
 //     exit (the whole holding) is a sell at the next open;
 //   - a protective sell (stop_sell) is a stop order for the whole holding at
 //     the stop its stop rules give, which skips approval.

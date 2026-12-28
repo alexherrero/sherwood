@@ -54,6 +54,7 @@ const (
 	RuleMaxDebtToEquity    = "max_debt_to_equity"
 	RulePositiveFreeCash   = "positive_free_cash_flow"
 	RuleSizeShareOfCapital = "size_share_of_capital"
+	RuleTrendBlend         = "trend_blend"
 )
 
 var ruleTypes = []string{
@@ -76,6 +77,7 @@ var ruleTypes = []string{
 	RuleMaxDebtToEquity,
 	RulePositiveFreeCash,
 	RuleSizeShareOfCapital,
+	RuleTrendBlend,
 }
 
 // RuleTypes returns the known rule type names, in a fixed order.

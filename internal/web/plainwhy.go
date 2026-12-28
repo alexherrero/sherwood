@@ -36,6 +36,11 @@ var plainReasons = map[string]map[signals.Kind]string{
 		signals.KindTrim: "It's no longer one of this strategy's strongest performers.",
 		signals.KindSell: "It has fallen well down this strategy's ranking.",
 	},
+	config.RuleTrendBlend: {
+		signals.KindBuy:  "This strategy holds less of it than its price trends and swings call for.",
+		signals.KindTrim: "This strategy holds more of it than its price trends and swings call for.",
+		signals.KindSell: "Almost none of its price trends point up, or it's no longer on this strategy's list.",
+	},
 	config.RuleOvernightHold: {
 		signals.KindBuy:  "It's time for this strategy's overnight buy.",
 		signals.KindSell: "It's time to sell what this strategy bought to hold overnight.",
@@ -69,6 +74,7 @@ func plainWhy(kind signals.Kind, reason string) string {
 var (
 	sharePart = regexp.MustCompile(`^([\d.]+) \((\S+) of ([\d.]+)\) at ([\d.]+) a share buys (.+)$`)
 	fixedPart = regexp.MustCompile(`^([\d.]+) at ([\d.]+) a share buys (.+)$`)
+	gapPart   = regexp.MustCompile(`^closing the gap of ([\d.]+) at ([\d.]+) a share (buys|sells) (.+)$`)
 	limitPart = regexp.MustCompile(`^limit ([\d.]+) is (the close|the run price) of ([\d.]+) (plus|less) (\S+)$`)
 	stopPart  = regexp.MustCompile(`^initial stop ([\d.]+)$`)
 )
@@ -86,6 +92,8 @@ func reasonParts(reason string) []string {
 			part = m[2] + " of the strategy's " + usd(m[3]) + " is " + usd(m[1]) + ", which buys " + m[5] + " at " + usd(m[4]) + " each"
 		} else if m := fixedPart.FindStringSubmatch(part); m != nil {
 			part = usd(m[1]) + " buys " + m[3] + " at " + usd(m[2]) + " each"
+		} else if m := gapPart.FindStringSubmatch(part); m != nil {
+			part = "to reach that it " + m[3] + " " + m[4] + " at " + usd(m[2]) + " each, " + usd(m[1]) + " worth"
 		} else if m := limitPart.FindStringSubmatch(part); m != nil {
 			part = "the limit of " + usd(m[1]) + " is " + m[2] + ", " + usd(m[3]) + ", " + m[4] + " " + m[5]
 		} else if m := stopPart.FindStringSubmatch(part); m != nil {

@@ -157,6 +157,13 @@ var definitions = []Definition{
 		Settings: sizeShareOfCapitalSettings,
 		build:    newSizeShareOfCapital,
 	},
+	{
+		Type:     config.RuleTrendBlend,
+		Kind:     KindSignal,
+		Summary:  "Holds more of one stock or fund the more of its trends point up, and less when its price swings widely. It sizes its own orders: each day it works out the share of the strategy's capital to hold and trades only the difference.",
+		Settings: trendBlendSettings,
+		build:    newTrendBlend,
+	},
 }
 
 // Definitions returns every rule type, in the same order as
@@ -208,14 +215,15 @@ func Parse(r config.Rule) (Rule, error) {
 
 // Validate parses every rule of every strategy in s and checks the rules of
 // each strategy fit together: at most one sizing rule, a stop rule beside
-// size_by_risk, and a momentum_ranking top below the number of stocks. It
+// size_by_risk, a momentum_ranking top below the number of stocks, and
+// trend_blend alone, over one stock. It
 // returns a *config.ValidationError listing every problem, so errors.Is(err,
 // config.ErrInvalid) is true and sherwood refuses to start on it.
 func Validate(s *config.Strategy) error {
 	var problems []string
 	for _, def := range s.Strategies {
 		var sizing, entries []string
-		hasStop, needsStop, buyHold := false, "", ""
+		hasStop, needsStop, buyHold, blend := false, "", "", ""
 		for i, entry := range def.Rules {
 			where := fmt.Sprintf("strategy %q: rules[%d] (%s)", def.Name, i, entry.Type)
 			rule, err := Parse(entry)
@@ -239,9 +247,12 @@ func Validate(s *config.Strategy) error {
 			case KindStop:
 				hasStop = true
 			case KindSignal:
-				if _, ok := rule.(BuyAndHold); ok {
+				switch rule.(type) {
+				case BuyAndHold:
 					buyHold = where
-				} else {
+				case TrendBlend:
+					blend = where
+				default:
 					entries = append(entries, fmt.Sprintf("rules[%d] (%s)", i, entry.Type))
 				}
 				if o, ok := rule.(OvernightHold); ok {
@@ -265,6 +276,17 @@ func Validate(s *config.Strategy) error {
 		}
 		if buyHold != "" && def.IncludeWatchlist {
 			problems = append(problems, buyHold+": would buy every stock on the watchlist; a strategy using it cannot set include_watchlist")
+		}
+		if blend != "" {
+			if len(def.Rules) > 1 {
+				problems = append(problems, blend+": decides how much to hold by itself, so it must be its strategy's only rule")
+			}
+			if len(def.Stocks) != 1 || def.IncludeWatchlist {
+				problems = append(problems, blend+": holds one stock or fund; the strategy must list exactly one and cannot set include_watchlist")
+			}
+			if def.HoldsCrypto() || def.Scheduled() {
+				problems = append(problems, blend+": decides on a stock or fund's checked daily close, so its strategy cannot hold a coin or set runs")
+			}
 		}
 		if len(sizing) > 1 {
 			problems = append(problems, fmt.Sprintf("strategy %q has %d sizing rules (%s); it may have at most one",

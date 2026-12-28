@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -491,6 +492,18 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	own, _ := in.books.Find(s.Strategy, s.Symbol)
 	held := own.Quantity
 
+	if def.set.Blend != nil {
+		// The rule asks again every day, so an order the broker may have
+		// filled since the book was read would be made twice.
+		open, err := p.unsettled(ctx, s, in.date)
+		if err != nil {
+			return plan{}, "", err
+		}
+		if open {
+			return plan{}, "an earlier order for it has no final result yet; the next after-close run looks again", nil
+		}
+	}
+
 	switch s.Kind {
 	case signals.KindStopSell:
 		if coins.IsSymbol(s.Symbol) {
@@ -516,7 +529,21 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 			return plan{}, "the stock is not held", nil
 		}
 		q := held
-		if s.Kind == signals.KindTrim {
+		switch {
+		case s.Kind == signals.KindTrim && def.set.Blend != nil:
+			closePrice, ok := in.closes[s.Symbol]
+			if !ok {
+				return plan{}, "the stock has no checked close on the signal's date", nil
+			}
+			size, why, err := p.blend(ctx, *def.set.Blend, s, in, closePrice)
+			if err != nil || why != "" {
+				return plan{}, why, err
+			}
+			if q = size.Quantity; q.Cmp(held) > 0 {
+				q = held
+			}
+			pl.order.Reason = fmt.Sprintf("%s; %s", s.Reason, size.Reason)
+		case s.Kind == signals.KindTrim:
 			half, err := p.policyFor(s.Symbol).Round(held.Decimal().Div(decimal.NewFromInt(2)))
 			if err != nil {
 				return plan{}, "", err
@@ -526,7 +553,7 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 			}
 			q = half
 			pl.order.Reason = fmt.Sprintf("%s; sells half the holding, %s of %s shares", s.Reason, q, held)
-		} else {
+		default:
 			pl.order.Reason = fmt.Sprintf("%s; sells all %s shares", s.Reason, q)
 		}
 		pl.order.Quantity = q
@@ -550,7 +577,7 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	}
 
 	// A buy or an add.
-	if def.set.Sizing == nil {
+	if def.set.Sizing == nil && def.set.Blend == nil {
 		return plan{}, "the strategy has no sizing rule", nil
 	}
 	closePrice, ok := in.closes[s.Symbol]
@@ -564,22 +591,20 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	if err != nil {
 		return plan{}, "", err
 	}
-	from := in.date.AddDate(0, 0, -signals.DefaultHistoryDays)
-	through := in.date
-	if in.run != nil {
-		// A run's bars are the days before its date and its own price.
-		through = in.date.AddDate(0, 0, -1)
+	if def.set.Blend != nil {
+		size, why, err := p.blend(ctx, *def.set.Blend, s, in, limit)
+		if err != nil || why != "" {
+			return plan{}, why, err
+		}
+		pl.order.Quantity, pl.order.Price = size.Quantity, &limit
+		pl.order.Reason = fmt.Sprintf("%s; %s; limit %s is the close of %s plus %s", s.Reason, size.Reason, limit,
+			closePrice, percent(p.margin))
+		pl.risk.Kind, pl.risk.Quantity, pl.risk.Price = risk.Buy, size.Quantity, limit
+		return pl, "", nil
 	}
-	stored, err := prices.History(ctx, p.cfg.Store.Reader(), in.primary, s.Symbol, from, through)
+	bars, err := p.bars(ctx, s.Symbol, in, closePrice)
 	if err != nil {
 		return plan{}, "", err
-	}
-	bars := make([]rules.Bar, 0, len(stored)+1)
-	for _, b := range stored {
-		bars = append(bars, rules.Bar{Date: b.Date, High: b.High, Low: b.Low, Close: b.Close})
-	}
-	if in.run != nil {
-		bars = append(bars, rules.Bar{Date: in.date, High: closePrice, Low: closePrice, Close: closePrice})
 	}
 	stop, err := def.set.InitialStop(rules.Input{Symbol: s.Symbol, Bars: bars}, limit)
 	if err != nil {
@@ -618,6 +643,74 @@ func (p *Proposer) plan(ctx context.Context, s signals.Signal, in *inputs, sessi
 	pl.order.Quantity, pl.order.Price, pl.order.Reason = size.Quantity, &limit, reason
 	pl.risk.Kind, pl.risk.Quantity, pl.risk.Price = risk.Buy, size.Quantity, limit
 	return pl, "", nil
+}
+
+// unsettled reports whether the signal's strategy has an order for its stock,
+// for the signal's date or before, that was sent and has no final result.
+func (p *Proposer) unsettled(ctx context.Context, s signals.Signal, date time.Time) (bool, error) {
+	list, err := orders.InState(ctx, p.cfg.Store.Reader(), orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown)
+	if err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(list, func(o orders.Order) bool {
+		return o.Strategy == s.Strategy && o.Symbol == s.Symbol && !clock.DateOf(o.Date).After(date)
+	}), nil
+}
+
+// bars are the bars a signal's rules read: the stock's stored ones through
+// the date, or through the day before and then the run's price at a run.
+func (p *Proposer) bars(ctx context.Context, symbol string, in *inputs, runPrice money.Price) ([]rules.Bar, error) {
+	from := in.date.AddDate(0, 0, -signals.DefaultHistoryDays)
+	through := in.date
+	if in.run != nil {
+		// A run's bars are the days before its date and its own price.
+		through = in.date.AddDate(0, 0, -1)
+	}
+	stored, err := prices.History(ctx, p.cfg.Store.Reader(), in.primary, symbol, from, through)
+	if err != nil {
+		return nil, err
+	}
+	bars := make([]rules.Bar, 0, len(stored)+1)
+	for _, b := range stored {
+		bars = append(bars, rules.Bar{Date: b.Date, High: b.High, Low: b.Low, Close: b.Close})
+	}
+	if in.run != nil {
+		bars = append(bars, rules.Bar{Date: in.date, High: runPrice, Low: runPrice, Close: runPrice})
+	}
+	return bars, nil
+}
+
+// blend sizes a trend_blend signal: the shares that take the holding to the
+// rule's target, worked out again from the closes and the book the signal was
+// made from. why says why it makes no order.
+func (p *Proposer) blend(ctx context.Context, r rules.TrendBlend, s signals.Signal, in *inputs,
+	price money.Price) (size rules.Size, why string, err error) {
+	capital, unvalued := in.bookValue(s.Strategy)
+	if unvalued != "" {
+		return rules.Size{}, unvalued, nil
+	}
+	bars, err := p.bars(ctx, s.Symbol, in, price)
+	if err != nil {
+		return rules.Size{}, "", err
+	}
+	ri := rules.Input{Symbol: s.Symbol, Bars: bars, Capital: capital}
+	if h, ok := in.books.Find(s.Strategy, s.Symbol); ok {
+		ri.Holding = &rules.Holding{Quantity: h.Quantity, Opened: h.Opened}
+	}
+	d, err := r.Decide(ri)
+	if err != nil {
+		return rules.Size{}, "", err
+	}
+	if !strings.HasSuffix(s.Reason, d.Reason) || (d.Outcome == rules.Trim) != (s.Kind == signals.KindTrim) {
+		return rules.Size{}, "its book or prices have changed since the signal, which now reads: " + d.Reason, nil
+	}
+	if size, err = r.Order(ri, price, p.policyFor(s.Symbol)); err != nil {
+		return rules.Size{}, "", err
+	}
+	if size.Quantity.IsZero() {
+		return rules.Size{}, "the gap to its target is under one share: " + size.Reason, nil
+	}
+	return size, "", nil
 }
 
 // percent writes a fraction as a percentage, such as 0.005 as "0.5%".

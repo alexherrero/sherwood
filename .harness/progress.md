@@ -169,3 +169,11 @@ PR #216 → 1173d76, v2.17.0 released and deployed to the NAS 2026-12-26. Missin
 ## 2026-12-27: a strategy holding a coin shows its value (branch coin-strategy-value)
 
 Operator saw btc-overnight as "Not valued ... no checked close for CRYPTO:BTC" while the app had a price. `revalue` left out any strategy whose newest `book_values` row was skipped, which the after-close run writes every trading evening for a book holding a coin. It now values such a row from its cash and the newest prices, provided each is from the skipped date or later, and drops that date's skip so the account's line reaches today. Display only: nothing is recorded, and the pause and paper record are unchanged. Checked against a copy of the NAS data, before and after, including a made-up Monday evening. Five planted faults all caught.
+
+PR #217 → 0cb2d99, v2.17.1 released and deployed to the NAS 2026-12-27. PR #219 → 38f69e9.
+
+## 2026-12-27: a strategy that holds a changing share of one fund (branch trend-blend)
+
+Operator asked for a rule that gives many trend rules an equal say and holds less when the price swings widely. New rule type `trend_blend` (24 checks on daily closes), alone in its strategy over one fund. `signals` now passes each book's value to the rules (`rules.Input.Capital`); the proposer works the target out again and trades only the gap, and makes no order if it no longer matches the signal. The back-test sizes it from the day's value. No strategy file is in the repo or changed on the NAS. Every order of three back-tests (639) matched a separate Python version but one, an exact tie that Python's floats got wrong. No linter on this Mac; CI runs it.
+
+Reviewed once by the adversarial sub-agent: seven defects, all fixed. The worst: in live mode a buy that filled after the last fifteen-minute check was not in the book when the rules ran, so the rule bought the same gap again. The proposer now waits while an earlier order for the stock has no final result. Known limit: in live mode a buy that missed can therefore be tried again a day later than on paper.

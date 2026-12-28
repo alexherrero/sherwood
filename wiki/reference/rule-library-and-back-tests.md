@@ -53,11 +53,11 @@ Like the limits, these are read from the exact text you wrote and never pass thr
 - **Sizing rules** decide how many shares a buy is for. They never decide whether to buy.
 - **Filter rules** read a stock's dividends and SEC figures and let a buy or add through only when the stock passes. They never buy or sell on their own. See [Research data the filters read](#research-data-the-filters-read).
 
-A working strategy usually has at least one signal or ranking rule to say when to buy, one stop rule to protect what it holds, and exactly one sizing rule. A strategy with no sizing rule never buys.
+A working strategy usually has at least one signal or ranking rule to say when to buy, one stop rule to protect what it holds, and exactly one sizing rule. A strategy with no sizing rule never buys. `trend_blend` is the exception: it stands alone and sizes its own orders.
 
 ### When a rule speaks
 
-Signal and ranking rules signal on the day their condition **starts** to hold, not on every day it goes on holding. A run of new highs is one breakout, and a cross is one cross, so a buy you decline on your phone is not proposed again the next day.
+Signal and ranking rules, apart from `buy_and_hold` and `trend_blend`, signal on the day their condition **starts** to hold, not on every day it goes on holding. A run of new highs is one breakout, and a cross is one cross, so a buy you decline on your phone is not proposed again the next day.
 
 Stop rules are different: a stop is a level. A holding that has closed at or below its stop gets a sell on every day it is still held.
 
@@ -89,6 +89,8 @@ Besides each setting's own range, sherwood checks these within each strategy whe
 - `momentum_ranking`'s `exit_rank` must be at least its `top`, and its `top` must be fewer than the strategy's number of stocks, or it could never signal.
 - `buy_and_hold` cannot sit beside another signal or ranking rule, because it already buys the whole list.
 - A strategy with `buy_and_hold` cannot set `include_watchlist`, or it would buy every stock on the watchlist.
+- `trend_blend` must be its strategy's only rule, because it also decides how much to hold. Its strategy lists exactly one stock or fund, with no coin, no `runs` and no `include_watchlist`.
+- `trend_blend`'s `step` must be less than its `max_share`, or it would never buy.
 
 ## Rule types
 
@@ -329,6 +331,35 @@ Sizes each buy to spend at most a fixed share of the strategy's capital, rounded
 
 The strategy's capital is the value of its book, as for `size_by_risk`. The amount is that capital times `share`, rounded to the cent, divided by the buy's limit price and rounded down. Set `share` a little under the strategy's `max_stock_share`, such as `0.045` under `0.05`, so the buy limit's margin above the close does not take a new holding past the limit.
 
+### `trend_blend`
+
+**Kind:** signal rule.
+
+Holds more of one stock or fund the more of its trends point up, and less when its price swings widely. It sizes its own orders: each day it works out the share of the strategy's capital to hold and trades only the difference.
+
+| Setting | Accepted values | Meaning |
+|---|---|---|
+| `max_share` | a fraction above 0 and below 1, such as 0.05 for 5% | the largest share of the strategy's capital to hold, when every trend points up and prices are calm |
+| `volatility` | a fraction above 0 and below 1, such as 0.05 for 5% | the yearly price swings above which it holds less, such as 0.40 |
+| `step` | a fraction above 0 and below 1, such as 0.05 for 5% | how far the holding may sit from its target, as a share of the strategy's capital, before it trades; less than max_share |
+
+It needs 251 days of prices and reads closes only. Each day it asks three yes-or-no questions at each of eight lengths (10, 20, 40, 60, 90, 120, 180 and 250 trading days), 24 in all:
+
+- Is the close above the close that many days ago?
+- Is it above the average of that many closes?
+- Is it in the top half of the range of closes since that day?
+
+The target is the share answered yes, times `max_share`. When the last 30 days' swings, as a yearly rate, are above `volatility`, the target shrinks in proportion: at twice `volatility` it is half. A target under 2% of `max_share` counts as nothing. The lengths are fixed in the code, because the rule's point is that no one length is picked.
+
+It compares the target with what the strategy holds, as a share of its book's value. A gap wider than `step` makes a buy, an add or a trim for the difference, such as `16 of its 24 trend checks point up and its price swings are 52% a year, so it aims to hold 25.6% of the strategy's money and holds 12%`. When the target is nothing it sells whatever is held. It is a level, so an order that does not fill, or that you decline, is worked out again the next day. While an earlier order for the stock has no final result, it makes no new one. A holding that is no longer in the strategy's `stocks` is sold.
+
+It has no stop: it sells down as trends turn. Set the strategy's `max_stock_share` and `max_sector_share` a little above `max_share`, or the risk check refuses its buys. Its sells are ordinary sells, not protective ones, so two limits can hold back an exit too:
+
+- **`max_order_value`** refuses a sell worth more than it. Set it well above the largest holding you expect, growth included.
+- **`daily_loss_limit`** stops the strategy's sells for a session after a day that loses that much. The sell is made again the next day.
+
+A back-test applies neither, so its worst drop assumes every exit goes out.
+
 ## Research data the filters read
 
 The filter rules read two kinds of data sherwood keeps for every stock that is on the watchlist, in a strategy's `stocks` or held. Both come from free sources and cost nothing to run.
@@ -458,7 +489,7 @@ sherwood backtest -strategy <strategy-file> -bars <bars-dir> -trades
 
 - **A buy** is a day limit order at the last close times one plus the strategy file's `buy_limit_margin`, rounded to the cent, sized by the strategy's sizing rule at that price. It fills at the open if the open is at or below the limit. Otherwise it fills at the limit only if the day's low went **below** the limit. A low that only touches the limit is not a fill, because a touch does not prove a seller met the order. A buy that does not fill expires.
 - **A stop** rests from the day after the holding is bought. It fills at the open if the stock opens at or below the stop, and otherwise at the stop if the day's low **reaches** it.
-- **A rule's sell or trim** fills at the next open. A trim sells half the holding, rounded down; a one-share holding under whole shares cannot be trimmed.
+- **A rule's sell or trim** fills at the next open. A trim sells half the holding, rounded down; a one-share holding under whole shares cannot be trimmed. A `trend_blend` trim sells only down to its target.
 
 Fills are all or nothing.
 
@@ -466,7 +497,7 @@ Fills are all or nothing.
 
 ### Limits a back-test applies, and those it does not
 
-Each strategy trades only its own capital, its `capital` from the file or the `-capital` amount, with no margin. That capital does not grow with profits during the run. A buy that would cost more than the cash not yet promised to earlier buys is blocked, and so is a buy of a new stock that would take the strategy past its own `max_holdings`.
+Each strategy trades only its own capital, its `capital` from the file or the `-capital` amount, with no margin. That capital does not grow with profits during the run, except for `trend_blend`, which sizes from the strategy's value that day, as the daily run does. A buy that would cost more than the cash not yet promised to earlier buys is blocked, and so is a buy of a new stock that would take the strategy past its own `max_holdings`.
 
 **The back-test does not apply** `max_order_value`, `max_stock_share`, `max_sector_share`, `max_orders_per_day` or `daily_loss_limit`, whether set at the top level or by a strategy. On the NAS the risk check applies every one of them, against each strategy's own book, so it may refuse orders the back-test filled. In particular, check that every `size_fixed_amount` amount is within `max_order_value` yourself, because the back-test will not warn you.
 
