@@ -93,26 +93,25 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 	d.RangeWords = compareRangeWords[rg.key]
 	d.Ranges = rangeLinks(d.Href, rg)
 	if !end.IsZero() {
-		in, say := inRange(d.series, rg.since(end)), day
+		in, yields, say := inRange(d.series, rg.since(end)), d.yields, day
 		d.NoChart = "Not enough values are recorded yet to draw " + d.RangeWords + ". Each evening run adds one."
 		if rg.sessions > 0 {
 			dl, err := s.dayLinesIn(ctx, tx, rg, []string{name})
 			if err != nil {
 				return nil, err
 			}
-			in, say = inRange(dl.books[name], time.Time{}), moment
+			in, yields, say = inRange(dl.books[name], time.Time{}), dl.yields[name], moment
 			d.NoChart = noDayPrices
 		}
+		ys := yieldsOf(in, yields)
 		if len(in) > 1 && d.Valued {
-			d.Range = pillOf(in[len(in)-1].value, in[0].value)
+			d.Range = yieldPill(ys)
 		}
-		move := pctOf
-		if rg.sessions > 0 {
-			move = moveWords
-		}
+		// The line follows what the strategy made or lost, so money moved in or
+		// out is no step in it.
 		values := make([]money.Price, 0, len(in))
-		for _, p := range in {
-			pr, err := money.RoundPrice(p.value.Decimal())
+		for i := range in {
+			pr, err := money.RoundPrice(drawnAt(ys, i))
 			if err != nil {
 				return nil, err
 			}
@@ -129,15 +128,19 @@ func loadBookPage(s *Server, r *http.Request) (any, error) {
 			}
 		}
 		if ok {
-			var when, worth, moves []string
-			for _, p := range in {
-				when, worth, moves = append(when, say(p.date)), append(worth, cents(p.value)), append(moves, move(p.value, in[0].value))
+			var when, worth, changes []string
+			for i, p := range in {
+				made := pctOf(ys[i].Value, ys[i].Base)
+				if rg.sessions > 0 {
+					made = moveWords(p.value, ys[i].Put)
+				}
+				when, worth, changes = append(when, say(p.date)), append(worth, cents(p.value)), append(changes, made)
 			}
-			c.read(when, worth, moves)
+			c.read(when, worth, changes)
 			d.Chart = &c
 			first, last := in[0], in[len(in)-1]
 			d.ChartText = fmt.Sprintf("Chart of the book's value over %s: %s on %s, %s on %s, %s.", d.RangeWords,
-				cents(first.value), say(first.date), cents(last.value), say(last.date), gainOf(last.value, first.value).Text)
+				cents(first.value), say(first.date), cents(last.value), say(last.date), gainWords(ys))
 		}
 	}
 

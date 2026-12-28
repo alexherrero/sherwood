@@ -183,3 +183,11 @@ PR #220 → 118c7ab. v2.17.2 (PRs #218, #219) released and deployed to the NAS 2
 ## 2026-12-28: a strategy whose record was handed on leaves the lists (branch replace-strategy)
 
 Operator asked to replace one paper strategy with another, with the new one's back-test standing in for the days the old one ran. `book_values` is append-only, so the old one's days are set to nothing by newer rows and the originals stay. A strategy out of the file with nothing in its book and no recorded worth is now left out of Home and Strategies. One still worth something on any day stays listed. Display only.
+
+## 2026-12-28: a capital change is not a return (branch capital-in-return)
+
+Operator took up the follow-up to PR #217. The pages measured a return as the last value against the first, so money moved into or out of a strategy read as a gain or a loss, in the return, the worst drop and the chart. `books.Chain` measures the values one after another and moves the base with the capital; `books.ReadCapitalMoves` reads the moves from the settings history, each with the cash reading whose books it rewrote, because a late crypto-close run and the short ranges read the books as they stood at an earlier time. Home, Strategies, a strategy's page and the unassigned money all use it. Display only: nothing is recorded, and the pause keeps its own peak. Settings shows the whole account, which a move between books does not change.
+
+Reviewed once by the adversarial sub-agent: two wrong numbers, both fixed. A move between a date's two runs was measured from the day before, and Home's account line dipped while only one side of a move had been valued (older than this change). Ten planted faults are caught.
+
+PR #221 → 2205dd9.
