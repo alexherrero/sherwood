@@ -146,7 +146,7 @@ func (r *Runner) loadBars(ctx context.Context, q prices.Querier, in Inputs) (map
 			}
 		}
 	}
-	// A buy_and_hold strategy also decides its holdings that have left its
+	// buy_and_hold and trend_blend also decide holdings that have left their
 	// list.
 	for _, h := range in.Holdings {
 		if err := load(h.Symbol); err != nil {

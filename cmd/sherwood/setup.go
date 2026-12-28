@@ -64,11 +64,12 @@ func runRules(e env, args []string) error {
 		}
 	}
 	fmt.Fprintln(w)
-	fmt.Fprintln(w, "Every setting is required. Within one strategy: at most one sizing rule (a strategy with none never buys),")
+	fmt.Fprintln(w, "Every setting is required. Within one strategy: at most one sizing rule (without one, only trend_blend buys),")
 	fmt.Fprintln(w, "size_by_risk needs a fixed_stop or trailing_stop beside it, slow_days must exceed fast_days,")
 	fmt.Fprintln(w, "exit_rank must be at least top, and momentum_ranking's top must be below the number of stocks.")
 	fmt.Fprintln(w, "buy_and_hold cannot sit beside another signal or ranking rule, and a strategy using it cannot set")
-	fmt.Fprintln(w, "include_watchlist.")
+	fmt.Fprintln(w, "include_watchlist. trend_blend sizes its own orders, so it must be its strategy's only rule, over exactly")
+	fmt.Fprintln(w, "one stock or fund, with no runs.")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Filter rules hold back a buy or add when the stock fails them, and never sell. They read each stock's")
 	fmt.Fprintln(w, "dividend record and SEC figures as known on the day; a stock without them fails. On the NAS the")
@@ -126,7 +127,8 @@ func runCheckStrategy(e env, args []string) error {
 			fmt.Fprintf(w, "  filters: %s buys only stocks that pass its filter rules, read from each stock's dividend record and SEC figures; "+
 				"set research.sec_contact on the NAS so they are fetched.\n", def.Name)
 		}
-		if !kinds[rules.KindSizing] {
+		blend := slices.Contains(types, config.RuleTrendBlend) // it sizes its own orders
+		if !kinds[rules.KindSizing] && !blend {
 			fmt.Fprintf(w, "  note: %s has no sizing rule, so it never buys.\n", def.Name)
 		}
 		if !kinds[rules.KindStop] {

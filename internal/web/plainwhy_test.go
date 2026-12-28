@@ -20,6 +20,9 @@ func TestPlainWhyIsOneSentence(t *testing.T) {
 		{signals.KindAdd, "breakout: closed at 20.00, above its 55-day high of 19.00" + sized, "It closed above its recent high."},
 		{signals.KindTrim, "momentum_ranking: fell to rank 6 of 20 by its 90-day change, out of the top 5; sells half the holding, 1 of 2 shares",
 			"It's no longer one of this strategy's strongest performers."},
+		{signals.KindAdd, "trend_blend: 20 of its 24 trend checks point up and its price swings are 41% a year, so it aims to hold 40% of the strategy's money and holds 12%; closing the gap of 700.00 at 50.50 a share buys 13.861386 shares",
+			"This strategy holds less of it than its price trends and swings call for."},
+		{signals.KindTrim, "trend_blend: made up", "This strategy holds more of it than its price trends and swings call for."},
 		// No words for the rule, or for its kind of order: the reason's own first part.
 		{signals.KindBuy, "new_rule: did something new" + sized, "Did something new."},
 		{signals.KindTrim, "buy_and_hold: made up", "Made up."},
@@ -60,6 +63,11 @@ func TestReasonPartsArePlainSteps(t *testing.T) {
 		"Once bought, its stop starts at $15.00",
 	}
 	if !slices.Equal(got, want) {
+		t.Errorf("reasonParts = %q, want %q", got, want)
+	}
+	got = reasonParts("closing the gap of 1700.00 at 50.50 a share buys 33 shares; closing the gap of 200.00 at 50.00 a share sells 4 shares")
+	if want = []string{"To reach that it buys 33 shares at $50.50 each, $1,700.00 worth",
+		"To reach that it sells 4 shares at $50.00 each, $200.00 worth"}; !slices.Equal(got, want) {
 		t.Errorf("reasonParts = %q, want %q", got, want)
 	}
 	got = reasonParts("500.00 at 20.20 a share buys 24 shares; something new 1.5")

@@ -49,11 +49,16 @@ type Input struct {
 	// trading date, or nil when none were loaded. Filter rules read it.
 	Research *Research
 	// Unlisted is true for a holding that is no longer on its strategy's
-	// list. Only a strategy with buy_and_hold is given such holdings.
+	// list. Only a strategy with buy_and_hold or trend_blend is given such
+	// holdings.
 	Unlisted bool
 	// LastSold is the trading date the strategy last sold the stock, or
 	// zero if it never has. Only its year, month and day are read.
 	LastSold time.Time
+	// Capital is the strategy's book's value: its cash plus its shares at
+	// their latest closes. It is zero when the book could not be valued.
+	// Only trend_blend reads it, to see what share of the book it holds.
+	Capital money.Money
 }
 
 // Outcome is what a rule says to do with a stock today.

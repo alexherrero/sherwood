@@ -653,7 +653,8 @@ func (s *sim) decide(d int) error {
 		if err != nil {
 			return err
 		}
-		in := rules.Input{Symbol: sym, Bars: se.rules[:end+1], Holding: h, LastSold: s.lastSold[sym]}
+		in := rules.Input{Symbol: sym, Bars: se.rules[:end+1], Holding: h, LastSold: s.lastSold[sym],
+			Capital: s.cash.Add(s.holdingsValue(d))}
 		if r := s.cfg.Research[sym]; r != nil && len(s.rules.Filters) > 0 && end >= 0 {
 			in.Research = r.View(se.bars[end].Date)
 		}
@@ -679,6 +680,17 @@ func (s *sim) decide(d int) error {
 			s.pending = append(s.pending, order{symbol: sym, kind: fill.SellAtOpen, qty: s.held[sym].qty,
 				stop: v.Action == rules.ActionStopSell, why: v.Reason})
 		case rules.ActionTrim:
+			if s.rules.Blend != nil {
+				size, err := s.rules.Blend.Order(inputs[slices.Index(s.symbols, sym)], s.lastClose(sym, d), s.policyFor(sym))
+				if err != nil {
+					return err
+				}
+				if !size.Quantity.IsZero() {
+					s.pending = append(s.pending, order{symbol: sym, kind: fill.SellAtOpen, qty: size.Quantity,
+						why: v.Reason + "; " + size.Reason})
+				}
+				continue
+			}
 			half, err := s.policyFor(sym).Round(s.held[sym].qty.Decimal().DivRound(decimal.NewFromInt(2), divPlaces))
 			if err != nil {
 				return err
@@ -710,7 +722,7 @@ func (s *sim) placeBuys(buys []rules.Verdict, inputs []rules.Input, price func(s
 	count := len(s.held)
 	for _, v := range buys {
 		sym := v.Symbol
-		if s.rules.Sizing == nil {
+		if s.rules.Sizing == nil && s.rules.Blend == nil {
 			s.res.NoSizing++
 			continue
 		}
@@ -718,12 +730,7 @@ func (s *sim) placeBuys(buys []rules.Verdict, inputs []rules.Input, price func(s
 		if err != nil {
 			return err
 		}
-		stop, err := s.rules.InitialStop(inputs[slices.Index(s.symbols, sym)], limit)
-		if err != nil {
-			return err
-		}
-		size, err := s.rules.Sizing.Size(rules.SizeInput{Symbol: sym, Price: limit, Stop: stop,
-			Capital: s.res.Capital, Policy: s.policyFor(sym)})
+		size, err := s.size(inputs[slices.Index(s.symbols, sym)], limit)
 		if err != nil {
 			return err
 		}
@@ -753,6 +760,19 @@ func (s *sim) placeBuys(buys []rules.Verdict, inputs []rules.Input, price func(s
 			why: v.Reason + "; " + size.Reason})
 	}
 	return nil
+}
+
+// size gives a buy's share count at limit.
+func (s *sim) size(in rules.Input, limit money.Price) (rules.Size, error) {
+	if s.rules.Blend != nil {
+		return s.rules.Blend.Order(in, limit, s.policyFor(in.Symbol))
+	}
+	stop, err := s.rules.InitialStop(in, limit)
+	if err != nil {
+		return rules.Size{}, err
+	}
+	return s.rules.Sizing.Size(rules.SizeInput{Symbol: in.Symbol, Price: limit, Stop: stop,
+		Capital: s.res.Capital, Policy: s.policyFor(in.Symbol)})
 }
 
 // finish works out the figures.

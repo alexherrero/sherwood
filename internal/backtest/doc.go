@@ -35,7 +35,8 @@
 //  1. A stop rule's sell (the holding closed at or below its stop).
 //  2. Any other rule's sell.
 //  3. Any rule's trim. A trim sells half the holding, rounded down under the
-//     share policy; if that is no shares it does nothing.
+//     share policy; if that is no shares it does nothing. A trend_blend trim
+//     sells only down to the rule's target.
 //  4. Any rule's buy or add.
 //  5. No change.
 //
@@ -53,7 +54,9 @@
 // strategy file's buy_limit_margin, rounded to the cent. It is sized by the
 // strategy's sizing rule at that limit, with the strategy's starting capital
 // (its capital in the strategy file, or the -capital given for every
-// strategy) as Capital.
+// strategy) as Capital. trend_blend has no sizing rule: it buys up to its
+// target share of the strategy's value that day, gains and losses included, as
+// the daily run does.
 // The stop passed to the sizing rule is the one the strategy's stop rules give
 // a holding bought at the limit on D. A strategy with no sizing rule makes no
 // buys.

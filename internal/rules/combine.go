@@ -18,9 +18,13 @@ type Set struct {
 	Sizing SizingRule
 	// Filters are the filter rules, in the file's order.
 	Filters []FilterRule
-	// HoldsList is true when the strategy uses buy_and_hold, so its rules
+	// HoldsList is true when the strategy uses buy_and_hold or trend_blend, so its rules
 	// are also given its holdings that have left its list.
 	HoldsList bool
+	// Blend is the strategy's trend_blend rule, or nil. It sizes its own
+	// orders, so the strategy has no sizing rule, and Validate lets no other
+	// rule sit beside it.
+	Blend *TrendBlend
 }
 
 // ParseSet parses a strategy's rules. It does not run Validate's checks
@@ -41,6 +45,9 @@ func ParseSet(def config.StrategyDef) (Set, error) {
 		case FilterRule:
 			s.Filters = append(s.Filters, x)
 		case BuyAndHold:
+			s.HoldsList = true
+		case TrendBlend:
+			s.Blend = &x
 			s.HoldsList = true
 		}
 	}
