@@ -177,3 +177,9 @@ PR #217 → 0cb2d99, v2.17.1 released and deployed to the NAS 2026-12-27. PR #21
 Operator asked for a rule that gives many trend rules an equal say and holds less when the price swings widely. New rule type `trend_blend` (24 checks on daily closes), alone in its strategy over one fund. `signals` now passes each book's value to the rules (`rules.Input.Capital`); the proposer works the target out again and trades only the gap, and makes no order if it no longer matches the signal. The back-test sizes it from the day's value. No strategy file is in the repo or changed on the NAS. Every order of three back-tests (639) matched a separate Python version but one, an exact tie that Python's floats got wrong. No linter on this Mac; CI runs it.
 
 Reviewed once by the adversarial sub-agent: seven defects, all fixed. The worst: in live mode a buy that filled after the last fifteen-minute check was not in the book when the rules ran, so the rule bought the same gap again. The proposer now waits while an earlier order for the stock has no final result. Known limit: in live mode a buy that missed can therefore be tried again a day later than on paper.
+
+PR #220 → 118c7ab. v2.17.2 (PRs #218, #219) released and deployed to the NAS 2026-12-27.
+
+## 2026-12-28: a strategy whose record was handed on leaves the lists (branch replace-strategy)
+
+Operator asked to replace one paper strategy with another, with the new one's back-test standing in for the days the old one ran. `book_values` is append-only, so the old one's days are set to nothing by newer rows and the originals stay. A strategy out of the file with nothing in its book and no recorded worth is now left out of Home and Strategies. One still worth something on any day stays listed. Display only.

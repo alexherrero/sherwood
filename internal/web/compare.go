@@ -316,8 +316,8 @@ func totalSeries(rows []strategyRow) []point {
 }
 
 // strategyRows reads every book's figures inside tx: the file's strategies,
-// then any other book with a recorded value, then the unassigned book,
-// which is always last. end is the newest date with a recorded value, or
+// then any other book that holds something or was ever worth something, then
+// the unassigned book, which is always last. end is the newest date with a recorded value, or
 // zero when none is recorded.
 func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]storedClose) ([]strategyRow, time.Time, error) {
 	values, err := books.ReadValues(ctx, tx)
@@ -356,8 +356,8 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 	names = append(names, holdings.Unassigned)
 
 	var end time.Time
-	rows := make([]strategyRow, len(names))
-	for i, name := range names {
+	rows := make([]strategyRow, 0, len(names))
+	for _, name := range names {
 		row := strategyRow{Name: name, Href: strategiesPath + "/" + url.PathEscape(name), Holdings: len(held.Holdings(name)),
 			Trades: trades[name], Crypto: crypto[name]}
 		row.WinRate, row.WinOf = winWords(wins[name], sells[name])
@@ -418,7 +418,13 @@ func (s *Server) strategyRows(ctx context.Context, tx *sql.Tx, shown map[string]
 			}
 		}
 		row.WorstDrop = dropWords(worst)
-		rows[i] = row
+		// A strategy taken out of the file whose record was handed to another
+		// one has nothing left to show.
+		if !row.InFile && name != holdings.Unassigned && row.Holdings == 0 && held.CashOf(name).IsZero() &&
+			len(row.skips) == 0 && firstPositive(row.series) == nil {
+			continue
+		}
+		rows = append(rows, row)
 	}
 	s.revalue(rows, held, shown)
 	return rows, end, nil

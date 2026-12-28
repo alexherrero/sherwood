@@ -403,3 +403,26 @@ func TestAStrategysLinksEscapeItsName(t *testing.T) {
 		}
 	}
 }
+
+// A strategy out of the file is still listed while its record is worth
+// something, and leaves once every value of it has been set to nothing.
+func TestAStrategyWhoseRecordWasHandedOnIsNotListed(t *testing.T) {
+	f := newFixture(t)
+	f.bookValue("unassigned", "2026-11-13", "100.00", "100.00", "")
+	f.bookValue("unassigned", "2026-11-16", "100.00", "100.00", "")
+	f.bookValue("test-gone", "2026-11-13", "50.00", "50.00", "")
+	f.bookValue("test-gone", "2026-11-16", "", "", "no checked close for AAA")
+	f.bookValueRun("crypto-close", "test-gone", "2026-11-16", "40.00", "50.00", "")
+	for _, path := range []string{"/", strategiesPath} {
+		wantIn(t, f.page(path), "test-gone", "Not in the file")
+	}
+	wantIn(t, f.page("/"), "the whole account −6.7%")
+
+	f.bookValueRun("replaced", "test-gone", "2026-11-13", "0.00", "0.00", "")
+	wantIn(t, f.page(strategiesPath), "test-gone") // one day of it is still worth something
+	f.bookValueRun("replaced", "test-gone", "2026-11-16", "0.00", "0.00", "")
+	for _, path := range []string{"/", strategiesPath} {
+		wantNotIn(t, f.page(path), "test-gone")
+	}
+	wantIn(t, f.page("/"), "the whole account 0.0%")
+}
