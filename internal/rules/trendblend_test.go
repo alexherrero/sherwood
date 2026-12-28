@@ -136,7 +136,8 @@ func TestTrendBlendMatchesItsDescription(t *testing.T) {
 		}
 		sq := 0.0
 		for i := n - 30; i < n; i++ {
-			sq += math.Pow(c[i]/c[i-1]-1, 2)
+			move := c[i]/c[i-1] - 1
+			sq += move * move
 		}
 		part := float64(up) / 24 * math.Min(1, .40/math.Sqrt(sq/30*252))
 		target := part * .5
