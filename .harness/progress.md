@@ -191,3 +191,7 @@ Operator took up the follow-up to PR #217. The pages measured a return as the la
 Reviewed once by the adversarial sub-agent: two wrong numbers, both fixed. A move between a date's two runs was measured from the day before, and Home's account line dipped while only one side of a move had been valued (older than this change). Ten planted faults are caught.
 
 PR #221 → 2205dd9.
+
+v2.18.0 (PRs #220, #221) released and deployed to the NAS 2026-12-28.
+
+PR #222 → 436c982. v2.18.1 released and deployed to the NAS 2026-12-28. That day's after-close run was the first with a `trend_blend` strategy in the file: skipped at 16:30 ET because one price source had no bars for the day yet, then succeeded at the 18:00 retry, with the fund priced and the strategy valued. It made no signal.
