@@ -7,7 +7,7 @@ parent_part_slug: research-feed
 
 **Status:** done
 **Created:** 2026-11-15 (refined 2026-11-19 against the merged paper-trading code)
-**Roadmap item:** part 5 of 6 of [Sherwood Design](../wiki/designs/sherwood.md); part file [research-feed](../wiki/designs/sherwood/parts/research-feed.md)
+**Roadmap item:** part 5 of 6 of [Sherwood Design](../../wiki/designs/sherwood.md); part file [research-feed](../../wiki/designs/sherwood/parts/research-feed.md)
 **Brief:** Serve the research export, accept uploaded feeds, run the nightly research job on the Mac under your Claude login, and show the feed, holding notes, signal explanations and the watchlist tap in the app.
 
 ## Goal
@@ -88,7 +88,7 @@ CI gates from foundations, plus the schema, escaping, token and import-boundary 
 
 ## How to resume
 
-Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md` and the hand-over notes for research-feed tasks. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/PLAN.archive.YYYYMMDD-research-feed.md`.
+Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md` and the hand-over notes for research-feed tasks. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/archive/PLAN.archive.YYYYMMDD-research-feed.md`.
 
 ## Locked design calls
 
@@ -99,4 +99,4 @@ Read this file's task list and find the first task with `Status: [ ]`, then read
 - **A watchlist addition is run through the rules** of each strategy that opts in to the watchlist (operator, 2026-11-20). Any resulting buy is proposed, risk-checked and waits for approval like any other; the tap itself never creates an order.
 - Feed rows are append-only and kept; the app shows the latest upload's candidates and the latest note per holding.
 - The Mac-side script is a `sherwood` subcommand, so the NAS and the Mac validate with the same code.
-- See the final [Sherwood Design](../wiki/designs/sherwood.md) for the rest: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; broker secrets only in the owner-only settings file on the NAS.
+- See the final [Sherwood Design](../../wiki/designs/sherwood.md) for the rest: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; broker secrets only in the owner-only settings file on the NAS.
