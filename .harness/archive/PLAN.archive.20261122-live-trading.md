@@ -7,7 +7,7 @@ parent_part_slug: live-trading
 
 **Status:** done
 **Created:** 2026-11-15 (refined 2026-11-21 against the merged paper-trading and research-feed code)
-**Roadmap item:** part 6 of 6 of [Sherwood Design](../wiki/designs/sherwood.md); part file [live-trading](../wiki/designs/sherwood/parts/live-trading.md)
+**Roadmap item:** part 6 of 6 of [Sherwood Design](../../wiki/designs/sherwood.md); part file [live-trading](../../wiki/designs/sherwood/parts/live-trading.md)
 **Brief:** Add the broker helper's order calls and the Go Robinhood adapter, wire the execution layer and reconciliation into live mode, add the 15-minute checks with the intraday loss limit and session-expiry handling, gate live mode behind the setting, an in-app confirmation and the minimum paper period, then finish the runbook.
 
 ## Goal
@@ -90,11 +90,11 @@ CI gates from foundations, plus the helper safety test, the adapter conformance 
 
 ## How to resume
 
-Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md` and the hand-over notes for live-trading tasks. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/PLAN.archive.YYYYMMDD-live-trading.md`.
+Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md` and the hand-over notes for live-trading tasks. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/archive/PLAN.archive.YYYYMMDD-live-trading.md`.
 
 ## Locked design calls
 
 - The execution layer, reconciliation and the stop switch are reused as they are; live trading adds an adapter and wiring, not a second send path.
 - The intraday loss check runs every 15 minutes in market hours, from the broker's account value, and halts rather than declines.
 - Live mode needs the setting, the in-app confirmation and the minimum paper period, all three, before the adapter is built.
-- See the final [Sherwood Design](../wiki/designs/sherwood.md) for the rest: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
+- See the final [Sherwood Design](../../wiki/designs/sherwood.md) for the rest: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.

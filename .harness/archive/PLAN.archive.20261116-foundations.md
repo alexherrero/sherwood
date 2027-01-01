@@ -7,7 +7,7 @@ parent_part_slug: foundations
 
 **Status:** done
 **Created:** 2026-11-15
-**Roadmap item:** part 1 of 6 of [Sherwood Design](../wiki/designs/sherwood.md); part file [foundations](../wiki/designs/sherwood/parts/foundations.md)
+**Roadmap item:** part 1 of 6 of [Sherwood Design](../../wiki/designs/sherwood.md); part file [foundations](../../wiki/designs/sherwood/parts/foundations.md)
 **Brief:** Build the base every later part stands on: the Go application and the Python broker helper in one container, SQLite with numbered migrations, exact decimal money, an injected clock and the exchange calendar, the scheduler's job records, validated settings and strategy files, masked secrets, and CI. Nothing in this part trades or talks to a broker.
 
 ## Goal
@@ -103,7 +103,7 @@ Read this file's task list and find the first task with `Status: [ ]`. Then read
 
 ## Locked design calls
 
-These come from the final [Sherwood Design](../wiki/designs/sherwood.md); change them only by amending the design.
+These come from the final [Sherwood Design](../../wiki/designs/sherwood.md); change them only by amending the design.
 
 - Go for the application; Python only in the broker helper, which alone reads the broker secrets.
 - SQLite with numbered, forward-only migrations from the first commit.

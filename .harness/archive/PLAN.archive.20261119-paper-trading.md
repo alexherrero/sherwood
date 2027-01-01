@@ -7,7 +7,7 @@ parent_part_slug: paper-trading
 
 **Status:** done
 **Created:** 2026-11-15 (refined 2026-11-18 against the merged phone-app and prices-and-rules code)
-**Roadmap item:** part 4 of 6 of [Sherwood Design](../wiki/designs/sherwood.md); part file [paper-trading](../wiki/designs/sherwood/parts/paper-trading.md)
+**Roadmap item:** part 4 of 6 of [Sherwood Design](../../wiki/designs/sherwood.md); part file [paper-trading](../../wiki/designs/sherwood/parts/paper-trading.md)
 **Brief:** Turn signals into tracked orders that trade on paper, with the mandatory risk check, approvals, the protective-sell path, the stop switch, automatic halts, reconciliation, notifications and the nightly backup.
 
 ## Goal
@@ -98,11 +98,11 @@ CI gates from foundations, plus the idempotency, no-retry and halt tests named a
 
 ## How to resume
 
-Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md` and the hand-over notes for paper-trading tasks. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/PLAN.archive.YYYYMMDD-paper-trading.md`.
+Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md` and the hand-over notes for paper-trading tasks. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/archive/PLAN.archive.YYYYMMDD-paper-trading.md`.
 
 ## Locked design calls
 
-See the final [Sherwood Design](../wiki/designs/sherwood.md). In short: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
+See the final [Sherwood Design](../../wiki/designs/sherwood.md). In short: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
 
 Refinement calls (2026-11-18):
 - Orders reuse `signals.Key` as their idempotency key, under the orders table's own unique constraint.

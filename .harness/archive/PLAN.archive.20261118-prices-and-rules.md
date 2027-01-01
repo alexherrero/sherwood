@@ -7,7 +7,7 @@ parent_part_slug: prices-and-rules
 
 **Status:** done
 **Created:** 2026-11-15
-**Roadmap item:** part 3 of 6 of [Sherwood Design](../wiki/designs/sherwood.md); part file [prices-and-rules](../wiki/designs/sherwood/parts/prices-and-rules.md)
+**Roadmap item:** part 3 of 6 of [Sherwood Design](../../wiki/designs/sherwood.md); part file [prices-and-rules](../../wiki/designs/sherwood/parts/prices-and-rules.md)
 **Brief:** Fetch free end-of-day prices with a cross-check, build the rule library and the rule runner that turns prices into signals, schedule the 16:30 ET job, build the back-tester, and write the setup skill that generates a strategy file on the Mac.
 
 ## Goal
@@ -81,11 +81,11 @@ CI gates from foundations (task 10), plus determinism tests for the runner and t
 
 ## How to resume
 
-Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md`. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/PLAN.archive.YYYYMMDD-prices-and-rules.md`.
+Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md`. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/archive/PLAN.archive.YYYYMMDD-prices-and-rules.md`.
 
 ## Locked design calls
 
-See the final [Sherwood Design](../wiki/designs/sherwood.md). In short: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
+See the final [Sherwood Design](../../wiki/designs/sherwood.md). In short: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
 
 Refinement calls (2026-11-16):
 - The paper fill model is built here as a pure function, because the back-tester needs it before the paper broker exists; paper-trading wraps it.

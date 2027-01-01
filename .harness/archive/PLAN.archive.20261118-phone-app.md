@@ -7,7 +7,7 @@ parent_part_slug: phone-app
 
 **Status:** done
 **Created:** 2026-11-15
-**Roadmap item:** part 2 of 6 of [Sherwood Design](../wiki/designs/sherwood.md); part file [phone-app](../wiki/designs/sherwood/parts/phone-app.md)
+**Roadmap item:** part 2 of 6 of [Sherwood Design](../../wiki/designs/sherwood.md); part file [phone-app](../../wiki/designs/sherwood/parts/phone-app.md)
 **Brief:** Put sherwood on your phone as an installable web app over Tailscale Serve, with identity, anti-forgery and approval-device checks, the Today and Portfolio views and web push. Add the broker helper's login command and read-only holdings and cash calls, and import holdings read-only.
 
 ## Goal
@@ -85,11 +85,11 @@ CI gates from foundations (task 10), plus handler tests for every route's identi
 
 ## How to resume
 
-Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md`. Prices-and-rules runs alongside this plan and is tracked in place at `.harness/designs/sherwood/queued-plans/prices-and-rules.PLAN.md`. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/PLAN.archive.YYYYMMDD-phone-app.md`.
+Read this file's task list and find the first task with `Status: [ ]`, then read the newest entries in `.harness/progress.md`. Prices-and-rules runs alongside this plan and is tracked in place at `.harness/designs/sherwood/queued-plans/prices-and-rules.PLAN.md`. When the last task lands, close it out: status done, a summary in `progress.md`, and archive this file to `.harness/archive/PLAN.archive.YYYYMMDD-phone-app.md`.
 
 ## Locked design calls
 
-See the final [Sherwood Design](../wiki/designs/sherwood.md). In short: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
+See the final [Sherwood Design](../../wiki/designs/sherwood.md). In short: Go application with Python only in the broker helper; SQLite; decimals; a mandatory risk check on every order; buys wait for approval and only protective sells go through on their own; any broker error halts trading with no retry; the AI never creates or sends an order; broker secrets only in the owner-only settings file on the NAS.
 
 Refinement calls (2026-11-16):
 - The holdings import is a one-shot subcommand that starts the helper only for itself, so the long-running service keeps the design's rule of starting the helper only in live mode.
