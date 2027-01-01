@@ -28,9 +28,10 @@ permissions:
   contents: read
 
 env:
-  # The newest 1.26 patch release, so the standard library carries every fix
+  # The newest 1.27 patch release, so the standard library carries every fix
   # govulncheck knows about. go.mod's `go 1.26.0` is the floor, not the pin.
-  GO_VERSION: "1.26.x"
+  # Keep it in step with the Dockerfile, so the tests run on what ships.
+  GO_VERSION: "1.27.x"
   # The Python minor version the container runs: distroless Debian 13's. Keep
   # it in step with the Dockerfile, so the tests run on what ships.
   PYTHON_VERSION: "3.13"
