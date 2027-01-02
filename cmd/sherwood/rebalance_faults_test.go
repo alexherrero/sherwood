@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
@@ -337,4 +338,151 @@ func TestAStopDuringARebalance(t *testing.T) {
 	h.eq("shares", h.held("test-over")+"; "+h.held("test-hold"), "CCC 38.5, DDD 40; HHH 106.732673")
 	h.eq("outcome", h.outcome(), "finished")
 	h.eq("halts", strings.Join(h.strings(t, `SELECT cause FROM halts`), "|"), "")
+}
+
+// attempt is one try at the evening run, which may come after another.
+func (h *rbHarness) attempt(date string, hour int) error {
+	log, _ := loggingtest.New(h.t)
+	h.clock.Set(at(h.t, date, hour, 0))
+	a := &afterClose{store: h.store, clock: h.clock, calendar: clock.NYSE(), log: log, strategy: h.strategy, mode: config.ModePaper,
+		halts: h.halts, alerts: h.alerts, primary: h.primary, check: h.check, paper: h.paper, exec: h.exec}
+	return a.run(context.Background(), scheduler.Run{Job: "after-close-retry-1", TradingDate: day(h.t, date)}, 1)
+}
+
+// The strategy's own buy asks for more than its cash, so the risk check
+// refuses it every evening. That must not end the rebalance with the money idle.
+func TestABlockedBuyDoesNotKeepCashFromTheTopUp(t *testing.T) {
+	h := newRB(t)
+	text := strings.Replace(rbFile(t), "stocks: [HHH]", "stocks: [HHH, III]", 1)
+	text = strings.Replace(text, "max_holdings: 1\n", "max_holdings: 2\n", 1)
+	text = strings.Replace(text, "share: 0.98", "share: 0.60", 1)
+	h.refile(text)
+	for d := day(t, "2026-11-02"); d.Month() == time.November; d = d.AddDate(0, 0, 1) {
+		if open, _ := clock.NYSE().IsTradingDay(d); open {
+			h.bar("III", d.Format(clock.DateLayout), "10.00")
+		}
+	}
+	h.toTopUp()
+	for _, d := range []string{"2026-11-20", "2026-11-23"} {
+		h.morning(d)
+		h.evening(d)
+	}
+	if got := h.made("2026-11-20"); !strings.Contains(got, "test-hold III buy 65.346534 blocked") || !strings.Contains(got, "test-hold HHH add 16.346534 filled") {
+		t.Errorf("orders %q, want III's buy blocked and HHH topped up", got)
+	}
+	h.eq("outcome", h.outcome(), "finished")
+}
+
+// Two held stocks, the strategy's own cash beside the rebalance's, and a
+// second attempt on the same evening.
+func TestARetrySpendsNoMoreThanTheRebalanceBrought(t *testing.T) {
+	h := newRB(t)
+	text := strings.Replace(rbFile(t), "stocks: [HHH]", "stocks: [HHH, III]", 1)
+	text = strings.Replace(text, "max_holdings: 1\n", "max_holdings: 2\n", 1)
+	text = strings.Replace(text, "share: 0.98", "share: 0.49", 1)
+	h.refile(text)
+	ctx := context.Background()
+	for d := day(t, "2026-11-02"); d.Month() == time.November; d = d.AddDate(0, 0, 1) {
+		if open, _ := clock.NYSE().IsTradingDay(d); open {
+			h.bar("III", d.Format(clock.DateLayout), "10.00")
+		}
+	}
+	// test-hold: 10 HHH, 10 III and 300.00 of its own cash, 500.00 in all.
+	h.clock.Set(at(t, "2026-11-16", 9, 30))
+	h.tx(func(tx *sql.Tx) error {
+		bk, err := holdings.ReadBook(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err := bk.Sell("test-hold", "HHH", money.MustParseQuantity("39"), money.MustParsePrice("10.00")); err != nil {
+			return err
+		}
+		bk.Buy("test-hold", "III", money.MustParseQuantity("10"), money.MustParsePrice("10.00"), day(t, "2026-11-16"))
+		_, _, err = bk.Write(ctx, tx, holdings.SourceFills, h.clock.Now())
+		return err
+	})
+	h.strategy.Strategies[0].Capital = money.MustParseMoney("3000.00") // 50.00 moves
+	h.evening("2026-11-16")
+	p, _ := h.start("2026-11-16")
+	brought := p.Lines[1].Amount
+	sum := func() money.Money {
+		var total money.Money
+		for _, s := range h.strings(t, `SELECT quantity||' '||price FROM orders WHERE kind='add'`) {
+			q, px, _ := strings.Cut(s, " ")
+			total = total.Add(money.MustParsePrice(px).Mul(money.MustParseQuantity(q)))
+		}
+		return total
+	}
+	if err := h.attempt("2026-11-17", 17); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.attempt("2026-11-17", 18); err != nil {
+		t.Fatal(err)
+	}
+	if sum().Cmp(brought) > 0 {
+		t.Errorf("top-ups of %s, but the rebalance brought %s", sum(), brought)
+	}
+}
+
+// A resting stop fills in the last minutes of the day and the price comes
+// back. The fill is recorded only after the top-up is proposed.
+func TestATopUpIsNotSentForAStockTheStopHasSold(t *testing.T) {
+	h := newRB(t)
+	text := strings.Replace(rbFile(t), "capital: \"1000.00\"", "capital: \"3000.00\"", 1)
+	text = strings.Replace(text, "          share: 0.98\n", "          share: 0.98\n      - type: trailing_stop\n        settings:\n          distance: 0.05\n", 1)
+	h.refile(text)
+	h.ohlc("HHH", "2026-11-17", "10.00", "10.00", "9.40", "9.90")
+	h.ohlc("HHH", "2026-11-18", "9.90", "9.90", "9.90", "9.90")
+	h.evening("2026-11-16")
+	h.start("2026-11-16")
+	h.morning("2026-11-17") // places the resting stop
+	h.unsettledEvening("2026-11-17")
+	bars, err := prices.UsableBars(context.Background(), h.store.Reader(), day(t, "2026-11-17"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.paper.Settle(context.Background(), day(t, "2026-11-17"), bars); err != nil {
+		t.Fatal(err)
+	}
+	h.morning("2026-11-18")
+	h.eq("the top-up", h.made("2026-11-18"), "test-hold HHH add 4.42 blocked")
+	h.evening("2026-11-18")
+	h.eq("held after the stop sold it all", h.held("test-hold"), "")
+}
+
+// Sells made and approved on paper must not go out with real money when you
+// switch to live before the morning. Starting sherwood ends the rebalance and
+// declines them, and you cannot take that decline back.
+func TestStartingInLiveModeDeclinesAPaperRebalancesOrders(t *testing.T) {
+	h := newRB(t)
+	ctx := context.Background()
+	h.evening("2026-11-16")
+	h.start("2026-11-16")
+	h.evening("2026-11-17")
+	h.tx(func(tx *sql.Tx) error {
+		_, err := orders.Move(ctx, tx, orderOf(t, tx, "AAA"), orders.Change{To: orders.Approved, Actor: orders.Operator, Reason: "yes", At: h.clock.Now()})
+		return err
+	})
+	if why, err := rebalance.Fit(ctx, h.store, h.strategy, config.ModePaper, h.clock.Now()); err != nil || why != "" {
+		t.Fatalf("Fit in paper mode = %q, %v; want it left alone", why, err)
+	}
+	why, err := rebalance.Fit(ctx, h.store, h.strategy, config.ModeLive, h.clock.Now())
+	if err != nil || why != "the trading mode changed from paper to live" {
+		t.Fatalf("Fit in live mode = %q, %v", why, err)
+	}
+	h.eq("its orders", h.made("2026-11-18"), "test-over AAA trim 12.5 declined\ntest-over BBB trim 12.5 declined\ntest-over CCC trim 12.5 declined")
+	h.eq("who declined them", strings.Join(h.strings(t, `SELECT DISTINCT actor FROM order_history WHERE to_state = 'declined'`), "|"), "proposer")
+	h.eq("outcome", h.outcome(), why)
+	if why, err := rebalance.Fit(ctx, h.store, h.strategy, config.ModeLive, h.clock.Now()); err != nil || why != "" {
+		t.Errorf("Fit with none under way = %q, %v", why, err)
+	}
+}
+
+func orderOf(t *testing.T, tx *sql.Tx, symbol string) int64 {
+	t.Helper()
+	var id int64
+	if err := tx.QueryRow(`SELECT id FROM orders WHERE symbol = ? AND kind = 'trim'`, symbol).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

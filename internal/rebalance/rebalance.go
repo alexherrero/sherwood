@@ -40,9 +40,11 @@ type Book struct {
 	// Sells are the shares still to sell, for a book that has more to give.
 	Sells []Remaining
 	// TopUp is the money a strategy that buys and holds has taken and not
-	// yet spent on a top-up; zero until all the money has moved. ToppedUp
-	// lists the stocks it has bought more of.
+	// yet spent on a top-up; zero until all the money has moved. Ordered is
+	// how much of it top-ups already made may still spend. ToppedUp lists the
+	// stocks it has bought more of.
 	TopUp    money.Money
+	Ordered  money.Money
 	ToppedUp []string
 }
 
@@ -149,21 +151,10 @@ func carryOn(ctx context.Context, tx *sql.Tx, file *config.Strategy, mode config
 	if err != nil {
 		return Status{}, err
 	}
-	if st.Mode != mode {
-		return st, st.end(ctx, tx, fmt.Sprintf("the trading mode changed from %s to %s", st.Mode, mode), at)
-	}
-	defs := map[string]config.StrategyDef{}
-	for _, def := range file.Strategies {
-		defs[def.Name] = def
-	}
-	for _, b := range st.Books {
-		def, ok := defs[b.Strategy]
-		if !ok {
-			return st, st.end(ctx, tx, b.Strategy+" is no longer in the strategy file", at)
-		}
-		if mode == config.ModeLive && def.PaperOnly {
-			return st, st.end(ctx, tx, b.Strategy+" now trades on paper only", at)
-		}
+	defs := byName(file)
+	if why := st.misfit(defs, mode); why != "" {
+		_, err := st.drop(ctx, tx, why, at)
+		return st, err
 	}
 	own, err := holdings.CurrentBooks(ctx, tx)
 	if err != nil {
@@ -211,6 +202,56 @@ func carryOn(ctx context.Context, tx *sql.Tx, file *config.Strategy, mode config
 		return st, st.end(ctx, tx, fmt.Sprintf("%d days passed before every strategy had topped up what it holds", TopUpDays), at)
 	}
 	return st, nil
+}
+
+func byName(file *config.Strategy) map[string]config.StrategyDef {
+	defs := map[string]config.StrategyDef{}
+	for _, def := range file.Strategies {
+		defs[def.Name] = def
+	}
+	return defs
+}
+
+// misfit says why the rebalance no longer fits the strategy file or the
+// trading mode, or is "".
+func (s Status) misfit(defs map[string]config.StrategyDef, mode config.Mode) string {
+	if s.Mode != mode {
+		return fmt.Sprintf("the trading mode changed from %s to %s", s.Mode, mode)
+	}
+	for _, b := range s.Books {
+		def, ok := defs[b.Strategy]
+		if !ok {
+			return b.Strategy + " is no longer in the strategy file"
+		}
+		if mode == config.ModeLive && def.PaperOnly {
+			return b.Strategy + " now trades on paper only"
+		}
+	}
+	return ""
+}
+
+// Fit ends the rebalance under way when it no longer fits the strategy file
+// or the trading mode, and declines its orders that have not been sent. It is
+// for when sherwood starts, which is when either can have changed: an order
+// made for a rebalance on paper must not go out with real money the next
+// morning. It returns what ended it, or "".
+func Fit(ctx context.Context, s *store.Store, file *config.Strategy, mode config.Mode, at time.Time) (string, error) {
+	var why string
+	err := inTx(ctx, s, func(tx *sql.Tx) error {
+		st, err := Current(ctx, tx)
+		if errors.Is(err, ErrNone) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if why = st.misfit(byName(file), mode); why == "" {
+			return nil
+		}
+		_, err = st.drop(ctx, tx, why, at)
+		return err
+	})
+	return why, err
 }
 
 // sold records that the selling is over, so what the strategies took may be
@@ -340,14 +381,10 @@ func Finish(ctx context.Context, s *store.Store, file *config.Strategy, id int64
 			return ErrNone
 		}
 		if st.MovedAt.IsZero() {
-			defs := map[string]config.StrategyDef{}
-			for _, def := range file.Strategies {
-				defs[def.Name] = def
-			}
 			if err := st.sold(ctx, tx, at); err != nil {
 				return err
 			}
-			if more, err := st.topUps(ctx, tx, defs); err != nil || more {
+			if more, err := st.topUps(ctx, tx, byName(file)); err != nil || more {
 				return err
 			}
 		}
@@ -362,27 +399,35 @@ func Stop(ctx context.Context, s *store.Store, at time.Time) (Status, int, error
 	var st Status
 	declined := 0
 	err := inTx(ctx, s, func(tx *sql.Tx) (err error) {
-		declined = 0
 		if st, err = Current(ctx, tx); err != nil {
 			return err
 		}
-		list, err := st.orders(ctx, tx)
-		if err != nil {
-			return err
-		}
-		for _, o := range list {
-			if o.State != orders.AwaitingApproval && o.State != orders.Approved {
-				continue
-			}
-			if _, err := orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Declined, Actor: orders.Operator,
-				Reason: "You stopped the rebalance it was for.", At: at}); err != nil {
-				return err
-			}
-			declined++
-		}
-		return st.end(ctx, tx, Stopped, at)
+		declined, err = st.drop(ctx, tx, Stopped, at)
+		return err
 	})
 	return st, declined, err
+}
+
+// drop ends the rebalance before its time and declines its orders that have
+// not been sent, counting them. It declines them as the proposer that made
+// them, not as you, because a decline of yours can be taken back.
+func (s *Status) drop(ctx context.Context, tx *sql.Tx, why string, at time.Time) (int, error) {
+	list, err := s.orders(ctx, tx)
+	if err != nil {
+		return 0, err
+	}
+	declined := 0
+	for _, o := range list {
+		if o.State != orders.AwaitingApproval && o.State != orders.Approved {
+			continue
+		}
+		if _, err := orders.Move(ctx, tx, o.ID, orders.Change{To: orders.Declined, Actor: orders.Proposer,
+			Reason: "The rebalance it was for ended: " + why + ".", At: at}); err != nil {
+			return 0, err
+		}
+		declined++
+	}
+	return declined, s.end(ctx, tx, why, at)
 }
 
 func (s *Status) end(ctx context.Context, tx *sql.Tx, outcome string, at time.Time) error {
@@ -450,8 +495,8 @@ func (s *Status) readBooks(ctx context.Context, q Querier) error {
 	return nil
 }
 
-// readSells fills in each book's shares still to sell, and the stocks topped
-// up, from the planned sells and what the rebalance's orders have filled.
+// readSells fills in each book's shares still to sell, the stocks topped up
+// and what open top-ups may spend, from the planned sells and what the rebalance's orders have filled.
 func (s *Status) readSells(ctx context.Context, q Querier) error {
 	list, err := s.orders(ctx, q)
 	if err != nil {
@@ -469,12 +514,23 @@ func (s *Status) readSells(ctx context.Context, q Querier) error {
 				sold[k] = sold[k].Add(f.Quantity)
 			}
 		}
-		if o.Side == signals.SideBuy && len(fills) > 0 {
-			for i := range s.Books {
-				if b := &s.Books[i]; b.Strategy == o.Strategy && !slices.Contains(b.ToppedUp, o.Symbol) {
-					b.ToppedUp = append(b.ToppedUp, o.Symbol)
-				}
+		if o.Side != signals.SideBuy {
+			continue
+		}
+		i := slices.IndexFunc(s.Books, func(b Book) bool { return b.Strategy == o.Strategy })
+		if i < 0 {
+			continue
+		}
+		b := &s.Books[i]
+		if len(fills) > 0 && !slices.Contains(b.ToppedUp, o.Symbol) {
+			b.ToppedUp = append(b.ToppedUp, o.Symbol)
+		}
+		if slices.Contains(unsettled, o.State) && o.Price != nil {
+			left, err := unfilled(ctx, q, o)
+			if err != nil {
+				return err
 			}
+			b.Ordered = b.Ordered.Add(o.Price.Mul(left))
 		}
 	}
 	rows, err := q.QueryContext(ctx, `SELECT strategy, symbol, shares FROM rebalance_sells WHERE rebalance_id = ? ORDER BY strategy, symbol`, s.ID)
@@ -534,6 +590,15 @@ func (s Status) orders(ctx context.Context, q Querier) ([]orders.Order, error) {
 		out = append(out, o)
 	}
 	return out, nil
+}
+
+// Ordered reports whether the order was made for a rebalance.
+func Ordered(ctx context.Context, q Querier, orderID int64) (bool, error) {
+	var is bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM rebalance_orders WHERE order_id = ?)`, orderID).Scan(&is); err != nil {
+		return false, fmt.Errorf("rebalance: reading whether order %d is for one: %w", orderID, err)
+	}
+	return is, nil
 }
 
 // Link records that an order just made is for the rebalance id.

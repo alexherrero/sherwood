@@ -79,8 +79,16 @@ func (p *Proposer) rebalance(ctx context.Context, log *slog.Logger, d Day, in *i
 		r.count(o.Strategy, o.Symbol, o.Kind, o.Quantity, o.Price)
 	}
 	for _, pl := range from {
-		if o := pl.order; !keys[o.Key()] {
-			r.count(o.Strategy, o.Symbol, o.Kind, o.Quantity, o.Price)
+		o := pl.order
+		if keys[o.Key()] {
+			continue
+		}
+		had := r.buying[o.Strategy]
+		r.count(o.Strategy, o.Symbol, o.Kind, o.Quantity, o.Price)
+		if o.Kind.Side() == signals.SideBuy && r.buying[o.Strategy].Cmp(in.books.CashOf(o.Strategy)) > 0 {
+			// The risk check refuses a buy the cash does not cover, so it
+			// keeps none from the top-ups.
+			r.buying[o.Strategy] = had
 		}
 	}
 	if err := r.readSent(ctx, q); err != nil {
@@ -306,7 +314,10 @@ func (r *rebalancer) topUp(ctx context.Context, b rebalance.Book) error {
 		}
 	}
 	slices.SortStableFunc(gaps, func(x, y gap) int { return y.shortBy.Cmp(x.shortBy) })
-	budget := b.TopUp
+	// What top-ups already made may still spend is not spent twice, and the
+	// rebalance waits for how they end.
+	r.left = r.left || b.Ordered.IsPositive()
+	budget := b.TopUp.Sub(b.Ordered)
 	if free := r.in.books.CashOf(b.Strategy).Sub(r.buying[b.Strategy]); free.Cmp(budget) < 0 {
 		budget = free
 	}
@@ -316,6 +327,9 @@ func (r *rebalancer) topUp(ctx context.Context, b rebalance.Book) error {
 			continue
 		}
 		if !budget.IsPositive() {
+			if r.buying[b.Strategy].IsPositive() {
+				r.wait(b, g.symbol, "other buys may spend the cash")
+			}
 			return nil
 		}
 		q, err := r.within(b.Strategy, g.symbol, g.short, budget, g.limit)

@@ -50,6 +50,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/notify/webpush"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/rebalance"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/rules"
 	"github.com/alexherrero/sherwood/internal/scheduler"
@@ -250,6 +251,13 @@ func run(ctx context.Context, e env) (err error) {
 	} else if wrote {
 		logger.Info("mode recorded", "mode", mode, "change_source", string(limits.NAS),
 			"reason", "a confirmation of live mode given before this change no longer holds")
+	}
+	// Before any order is sent, a rebalance the new file or mode no longer
+	// fits ends, and its orders with it.
+	if why, err := rebalance.Fit(ctx, db, strategy, settings.Mode, e.clock.Now()); err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
+	} else if why != "" {
+		logger.Info("rebalance ended", "reason", why)
 	}
 
 	push := newPush(settings, db, e.clock, logger)
