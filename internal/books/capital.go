@@ -30,8 +30,9 @@ const (
 // CoinRuns are the crypto-close job's attempts, in order.
 var CoinRuns = []CoinRun{{CryptoCloseJob, 20, 15}, {CryptoCloseRetryJob, 22, 0}}
 
-// CapitalMove is cash moved between the unassigned book and a strategy's as
-// that strategy's capital.
+// CapitalMove is cash moved into or out of a strategy's book other than by its
+// trading: its capital, from or to the unassigned book, or a rebalance's move,
+// from or to the other strategies.
 type CapitalMove struct {
 	Strategy string
 	// Amount went into the strategy's book, or out of it when negative.

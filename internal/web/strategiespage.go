@@ -3,10 +3,13 @@ package web
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 
 	"github.com/alexherrero/sherwood/internal/feed"
+	"github.com/alexherrero/sherwood/internal/rebalance"
 )
 
 // strategiesPage is the Strategies segment of Holdings: every strategy with
@@ -27,6 +30,8 @@ type strategiesPage struct {
 	// Waiting says why a strategy never given its capital still waits, or is
 	// "" when none does.
 	Waiting string
+	// Rebalance says how far a rebalance under way has got, or is "".
+	Rebalance string
 }
 
 // strategyEntry is one strategy's row: its figures, and its capital and pause
@@ -81,7 +86,27 @@ func loadStrategiesPage(s *Server, r *http.Request) (any, error) {
 		}
 	}
 	d.Unassigned = rows[last]
-	return d, nil
+	d.Rebalance, err = rebalanceNote(ctx, tx)
+	return d, err
+}
+
+// rebalanceNote says how far the rebalance under way has got, or "" when none
+// is.
+func rebalanceNote(ctx context.Context, tx *sql.Tx) (string, error) {
+	st, err := rebalance.Current(ctx, tx)
+	if errors.Is(err, rebalance.ErrNone) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	amount, moved := st.Totals()
+	if !st.MovedAt.IsZero() {
+		return fmt.Sprintf("%s has moved between your strategies since %s. Those that buy and hold are now buying more of what they own.",
+			cents(moved), day(st.Started)), nil
+	}
+	return fmt.Sprintf("%s of %s has moved between your strategies since %s. The rest moves at the evening runs, as its sells fill",
+		cents(moved), cents(amount), day(st.Started)) + ". Its sells are with your other orders.", nil
 }
 
 // showStrategies marks the Strategies segment, which has an address of its

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -156,13 +157,20 @@ type New struct {
 	// the form twice finds the first order, and a hand order never takes the
 	// key of a rule's order for the same stock and day.
 	Hand string
+	// Rebalance is the id of the rebalance the order is for, or 0. Its key
+	// is then a rebalance key (RebalanceKey), so running a day again finds
+	// the order and it never takes the key of a rule's.
+	Rebalance int64
 }
 
-// Key is the order's idempotency key: its signal's key, or for an order
-// placed by hand its hand key.
+// Key is the order's idempotency key: its signal's key, or the hand or
+// rebalance key of an order no signal made.
 func (n New) Key() string {
 	if n.Hand != "" {
 		return HandKey(n.Strategy, n.Symbol, n.Kind, n.Date, n.Hand)
+	}
+	if n.Rebalance != 0 {
+		return RebalanceKey(n.Strategy, n.Symbol, n.Kind, n.Date, n.Rebalance)
 	}
 	if n.Run != nil {
 		return signals.RunKey(n.Strategy, n.Symbol, n.Kind.Side(), n.Kind, n.Date, *n.Run)
@@ -174,7 +182,17 @@ func (n New) Key() string {
 // strategy, stock, side, kind and trading date, and the form's one-time
 // token.
 func HandKey(strategy, symbol string, kind signals.Kind, date time.Time, token string) string {
-	b, err := json.Marshal([]string{"hand", strategy, symbol, string(kind.Side()), string(kind),
+	return keyOf("hand", strategy, symbol, kind, date, token)
+}
+
+// RebalanceKey is the key of an order made for a rebalance: as HandKey, over
+// "rebalance" and the rebalance's id.
+func RebalanceKey(strategy, symbol string, kind signals.Kind, date time.Time, id int64) string {
+	return keyOf("rebalance", strategy, symbol, kind, date, strconv.FormatInt(id, 10))
+}
+
+func keyOf(source, strategy, symbol string, kind signals.Kind, date time.Time, token string) string {
+	b, err := json.Marshal([]string{source, strategy, symbol, string(kind.Side()), string(kind),
 		clock.DateOf(date).Format(clock.DateLayout), token})
 	if err != nil {
 		panic("orders: encoding a key: " + err.Error()) // a slice of strings always encodes
@@ -233,6 +251,9 @@ func (n New) check() error {
 	}
 	if n.Hand != "" && n.SendAt != nil {
 		return fmt.Errorf("%w: an order placed by hand goes out at the 09:35 send", ErrInvalid)
+	}
+	if n.Rebalance != 0 && (n.Hand != "" || n.SendAt != nil) {
+		return fmt.Errorf("%w: a rebalance's order goes out at the 09:35 send, and is not placed by hand", ErrInvalid)
 	}
 	if (n.SendAt == nil) != (n.Run == nil) {
 		return fmt.Errorf("%w: a scheduled order needs both the run that made it and the run it goes out at", ErrInvalid)

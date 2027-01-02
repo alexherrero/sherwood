@@ -24,6 +24,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/rebalance"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/rules"
 	"github.com/alexherrero/sherwood/internal/signals"
@@ -121,6 +122,9 @@ type Day struct {
 	// cash reading had been recorded.
 	Holdings holdings.Set
 	Cash     *holdings.Cash
+	// Rebalance is the rebalance under way, as rebalance.Continue left it,
+	// or nil. Its orders go with the signals' ones.
+	Rebalance *rebalance.Status
 }
 
 // Result says what a proposal did.
@@ -141,12 +145,17 @@ type Result struct {
 	Existing int
 	// Skipped says, for each signal that made no order, why.
 	Skipped []string
+	// RebalanceLeft is true when the step a rebalance is at, selling or
+	// topping up, may have more to do at a later run.
+	RebalanceLeft bool
 }
 
 // plan is one order to make, before it is created.
 type plan struct {
 	order orders.New
 	risk  risk.Order
+	// rebalance is the rebalance it is for, or 0.
+	rebalance int64
 }
 
 // Propose turns the date's recorded signals into orders for the next
@@ -169,7 +178,7 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if len(in.signals) == 0 {
+	if len(in.signals) == 0 && d.Rebalance == nil {
 		log.Info("no orders proposed", "reason", "no signals were recorded for "+date.Format(clock.DateLayout))
 		return res, nil
 	}
@@ -194,6 +203,15 @@ func (p *Proposer) Propose(ctx context.Context, d Day) (Result, error) {
 			continue
 		}
 		plans = append(plans, pl)
+	}
+	if d.Rebalance != nil && !opened {
+		more, left, err := p.rebalance(ctx, log, d, in, plans, sessionDate)
+		if err != nil {
+			return res, err
+		}
+		plans, res.RebalanceLeft = append(plans, more...), left
+	} else if d.Rebalance != nil {
+		res.RebalanceLeft = true // the next run on time looks again
 	}
 	return p.commit(ctx, log, res, plans, in, sessionDate, now)
 }
@@ -234,7 +252,17 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 		if err != nil {
 			return err
 		}
+		// You may have stopped the rebalance since its orders were planned.
+		moving := false
+		if i := slices.IndexFunc(plans, func(pl plan) bool { return pl.rebalance != 0 }); i >= 0 {
+			if moving, err = rebalance.Running(ctx, tx, plans[i].rebalance); err != nil {
+				return err
+			}
+		}
 		for _, pl := range plans {
+			if pl.rebalance != 0 && !moving {
+				continue
+			}
 			o, created, err := orders.Create(ctx, tx, pl.order, orders.Proposer, now)
 			if err != nil {
 				return err
@@ -242,6 +270,11 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 			if !created {
 				res.Existing++
 				continue
+			}
+			if pl.rebalance != 0 {
+				if err := rebalance.Link(ctx, tx, pl.rebalance, o.ID); err != nil {
+					return err
+				}
 			}
 			day, err := orders.ForDate(ctx, tx, sessionDate)
 			if err != nil {
@@ -344,6 +377,7 @@ type inputs struct {
 	books   holdings.Books                   // each strategy's book, for sizing sells
 	bought  map[string]map[string][]risk.Lot // each strategy's coins bought since prior
 	paused  map[string]string                // each paused strategy's reason
+	lists   map[string][]string              // each strategy's own stocks, for a rebalance's top-ups
 	cash    money.Money
 	date    time.Time
 	// run is set for a scheduled run's proposal: closes are then the run's
@@ -381,7 +415,10 @@ func stopKey(strategy, symbol string) string { return strategy + "\x00" + symbol
 func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, error) {
 	q := p.cfg.Store.Reader()
 	in := &inputs{date: date, stops: map[string]*money.Price{}, closes: map[string]money.Price{},
-		held: map[string]money.Quantity{}}
+		held: map[string]money.Quantity{}, lists: map[string][]string{}}
+	for _, def := range p.cfg.Strategy.Strategies {
+		in.lists[def.Name] = def.Stocks
+	}
 	all, err := signals.Load(ctx, q, date)
 	if err != nil {
 		return nil, err
@@ -392,7 +429,7 @@ func (p *Proposer) read(ctx context.Context, date time.Time, d Day) (*inputs, er
 			in.signals = append(in.signals, sig)
 		}
 	}
-	if len(in.signals) == 0 {
+	if len(in.signals) == 0 && d.Rebalance == nil {
 		return in, nil
 	}
 	sugg, err := signals.LoadSuggestions(ctx, q, date)

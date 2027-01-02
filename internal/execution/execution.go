@@ -21,6 +21,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/money"
 	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/prices"
+	"github.com/alexherrero/sherwood/internal/rebalance"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/signals"
 	"github.com/alexherrero/sherwood/internal/store"
@@ -701,6 +702,18 @@ func (r *run) sell(ctx context.Context, o orders.Order, auto bool) error {
 // buy sends one buy.
 func (r *run) buy(ctx context.Context, o orders.Order) error {
 	v := r.check(o, o.Quantity)
+	if r.owned[bookOf(o)].IsZero() {
+		// A rebalance only adds to what the strategy owns. Its stop may have
+		// sold the stock since the order was made.
+		topUp, err := rebalance.Ordered(ctx, r.e.store.Reader(), o.ID)
+		if err != nil {
+			return fmt.Errorf("execution: %w", err)
+		}
+		if topUp {
+			v.Results = append(v.Results, risk.Result{Check: risk.CheckSharesHeld,
+				Detail: fmt.Sprintf("%s no longer holds %s, and a rebalance only buys more of what it holds", o.Strategy, o.Symbol)})
+		}
+	}
 	if !v.Passed() {
 		return r.block(ctx, o, v)
 	}
