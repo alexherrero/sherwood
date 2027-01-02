@@ -76,6 +76,8 @@ const (
 	Reconciliation Actor = "reconciliation"
 	// Expiry: the end of a trading day.
 	Expiry Actor = "expiry"
+	// ModeChange: a start in another trading mode than the order was made in.
+	ModeChange Actor = "mode_change"
 )
 
 var actorText = regexp.MustCompile(`^[a-z][a-z_]{0,31}$`)

@@ -58,7 +58,7 @@ Do this outside market hours, the evening or weekend before the first live day.
    docker compose restart sherwood
    ```
 
-3. Check the log with `docker logs sherwood`. You should see `sherwood started` with `"mode":"live"`, then a warning, `orders are not sent`, with the reasons. Live trading is still off, so nothing is sent yet.
+3. Check the log with `docker logs sherwood`. You should see `sherwood started` with `"mode":"live"`, then a warning, `orders are not sent`, with the reasons. Live trading is still off, so nothing is sent yet. Each buy or ordinary sell still waiting from paper mode is declined, with a line in the log, so none of them goes out with real money. Protective stops are not: see the note on them in step 1.
 4. Open Home. The banner says "Live trading is off" and why. Open Settings and find the **Live mode** card. It lists the conditions:
    - **The settings file names live mode:** Yes.
    - **Confirmed in the app:** No.

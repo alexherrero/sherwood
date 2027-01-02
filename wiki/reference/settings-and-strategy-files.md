@@ -152,6 +152,8 @@ Whether orders go to the paper ledger or to the broker. Sherwood starts in `pape
 
 `live` alone sends nothing. Orders go to the broker only when sherwood starts with all four of these: `mode: live`, live mode confirmed on Settings from an approval device, a paper record at least [`min_paper_weeks`](#limits) long, and no [paper deposit](#strategy-books) newer than the newest import from the broker. A new strategy file or a change of mode ends the confirmation. [Run the first live session](../how-to/run-the-first-live-session) walks through it, and the [runbook](../operational/runbook#going-back-to-paper-mode) covers going back to paper.
 
+Starting in another mode than last time declines every buy and ordinary sell not yet sent, so none approved on paper goes out with real money. In live mode, changing a strategy's `paper_only` does the same for that strategy's orders. Protective stops are not declined: the next 09:35 send places one for each holding its stop rules give one to, so import your real holdings before you go live. A declined order is not made again that evening; approve new ones after the next evening run, or [place one by hand](../how-to/place-an-order-by-hand).
+
 A strategy with [`paper_only: true`](#crypto-in-a-strategy) stays on paper in live mode: its orders go to the paper ledger beside the live strategies' real ones, and never reach the broker. A strategy holding crypto must set it before sherwood starts in live mode.
 
 - `mode is missing; set it to "paper" or "live"`

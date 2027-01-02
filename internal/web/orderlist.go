@@ -86,6 +86,7 @@ var actors = map[orders.Actor]string{
 	orders.Broker:         "the broker",
 	orders.Reconciliation: "reconciliation",
 	orders.Expiry:         "expiry",
+	orders.ModeChange:     "the change of trading mode",
 }
 
 func actorOf(a orders.Actor) string {

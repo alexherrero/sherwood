@@ -21,8 +21,8 @@ const (
 	// or it is a protective sell that passed the risk check; it waits for the
 	// next send window.
 	Approved State = "approved"
-	// Declined: you declined it, the stop switch declined it, or it expired
-	// unapproved at the end of its trading day. Only Restore, which takes back
+	// Declined: you declined it, the stop switch or a change of trading mode
+	// declined it, or it expired unapproved at the end of its trading day. Only Restore, which takes back
 	// your own decline, leaves it.
 	Declined State = "declined"
 	// Blocked: the risk check refused it; the reason is stored.

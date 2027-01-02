@@ -39,11 +39,13 @@ import (
 	"path/filepath"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/alexherrero/sherwood/internal/broker"
 	"github.com/alexherrero/sherwood/internal/broker/robinhood"
 	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
+	"github.com/alexherrero/sherwood/internal/execution"
 	"github.com/alexherrero/sherwood/internal/halt"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/logging"
@@ -236,21 +238,8 @@ func run(ctx context.Context, e env) (err error) {
 		}
 	}()
 	logger.Info("database ready", "migrations", len(db.Migrated()))
-	// A new strategy file is recorded with its limits; from then on the
-	// limits tightened from the phone app under the old file no longer apply.
-	if wrote, err := limits.Record(ctx, db, strategy, e.clock.Now()); err != nil {
-		return fmt.Errorf("refusing to start: recording the strategy file: %w", err)
-	} else if wrote {
-		logger.Info("strategy file recorded", "strategy_hash", strategy.Hash, "change_source", string(limits.NAS),
-			"reason", "its hash and changed limits are recorded; limits tightened from the phone app under an earlier file no longer apply")
-	}
-	// A new mode is recorded too; a confirmation of live mode given before
-	// it, or before a new strategy file, no longer holds.
-	if wrote, err := limits.RecordMode(ctx, db, settings.Mode, e.clock.Now()); err != nil {
-		return fmt.Errorf("refusing to start: recording the mode: %w", err)
-	} else if wrote {
-		logger.Info("mode recorded", "mode", mode, "change_source", string(limits.NAS),
-			"reason", "a confirmation of live mode given before this change no longer holds")
+	if err := recordStart(ctx, db, strategy, settings.Mode, e.clock.Now(), logger); err != nil {
+		return fmt.Errorf("refusing to start: %w", err)
 	}
 	// Before any order is sent, a rebalance the new file or mode no longer
 	// fits ends, and its orders with it.
@@ -390,6 +379,39 @@ func run(ctx context.Context, e env) (err error) {
 	}
 	logger.Error("scheduler halted", "error", err)
 	return fmt.Errorf("scheduler halted: %w", err)
+}
+
+// recordStart records the strategy file and the mode this start names, before
+// anything that sends an order is built, and declines the orders not yet sent
+// that were made for other trading than this start's.
+func recordStart(ctx context.Context, db *store.Store, strategy *config.Strategy, mode config.Mode, at time.Time, logger *slog.Logger) error {
+	// First, because it compares this start with what the last one recorded.
+	declined, err := execution.DeclineOutdated(ctx, db, strategy, mode, at)
+	if err != nil {
+		return err
+	}
+	for _, o := range declined {
+		logger.Warn("order declined at start-up", "order_key", o.Key, "strategy", o.Strategy, "symbol", o.Symbol,
+			"side", string(o.Side), "state", string(o.State),
+			"reason", "it was made before the trading mode or its strategy's paper_only setting changed")
+	}
+	// A new strategy file is recorded with its limits; from then on the
+	// limits tightened from the phone app under the old file no longer apply.
+	if wrote, err := limits.Record(ctx, db, strategy, at); err != nil {
+		return fmt.Errorf("recording the strategy file: %w", err)
+	} else if wrote {
+		logger.Info("strategy file recorded", "strategy_hash", strategy.Hash, "change_source", string(limits.NAS),
+			"reason", "its hash and changed limits are recorded; limits tightened from the phone app under an earlier file no longer apply")
+	}
+	// A new mode is recorded too; a confirmation of live mode given before
+	// it, or before a new strategy file, no longer holds.
+	if wrote, err := limits.RecordMode(ctx, db, mode, at); err != nil {
+		return fmt.Errorf("recording the mode: %w", err)
+	} else if wrote {
+		logger.Info("mode recorded", "mode", string(mode), "change_source", string(limits.NAS),
+			"reason", "a confirmation of live mode given before this change no longer holds")
+	}
+	return nil
 }
 
 // newPush builds the web push channel from the settings file's VAPID keys.

@@ -324,14 +324,14 @@ func (s *Server) upcoming(ctx context.Context, tx *sql.Tx, now time.Time) ([]ord
 }
 
 // reopens reports whether you could still send an order the risk check refused:
-// one refused as it was proposed, with no halt since.
+// one refused as it was proposed, with no halt or change of trading mode since.
 func reopens(ctx context.Context, tx *sql.Tx, o orders.Order) (bool, error) {
 	ok, err := orders.Reopens(ctx, tx, o)
 	if err != nil || !ok {
 		return false, err
 	}
-	halted, err := haltedSince(ctx, tx, o.Updated)
-	return !halted, err
+	past, err := overtaken(ctx, tx, o.Updated)
+	return !past, err
 }
 
 // find is the card of the order with this id.
