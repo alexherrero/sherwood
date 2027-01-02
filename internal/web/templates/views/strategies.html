@@ -22,6 +22,12 @@
 <p>{{.}}.</p>
 </section>
 {{- end}}
+{{with .Rebalance -}}
+<section class="notice notice--info" aria-label="Rebalance under way">
+<p class="notice-title"><strong>A rebalance is under way.</strong></p>
+<p>{{.}}</p>
+</section>
+{{- end}}
 <section class="stock-list" aria-label="Strategies">
 {{if .Rows -}}
 <ul class="stock-rows">
@@ -51,6 +57,7 @@
 {{template "info" "strategies"}}
 <p>Each strategy trades only its own money, starting with its capital. It stops for the day when it reaches its daily loss limit.</p>
 <p>It pauses when its value falls too far below its highest: its buys are refused, its stops keep working, and only you resume it, from its page. When its capital in the strategy file changes, <code>sherwood fund-books</code> on the NAS moves the difference.</p>
+<p>To bring the strategies back to their shares of the money, run <code>sherwood rebalance</code> on the NAS. It happens once each time you run it, never on its own.</p>
 <p>The limits every strategy starts from are in <a href="/settings#limits">Settings</a>.</p>
 </details>
 </section>

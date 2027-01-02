@@ -23,6 +23,7 @@ import (
 	"github.com/alexherrero/sherwood/internal/notify"
 	"github.com/alexherrero/sherwood/internal/prices"
 	"github.com/alexherrero/sherwood/internal/proposal"
+	"github.com/alexherrero/sherwood/internal/rebalance"
 	"github.com/alexherrero/sherwood/internal/risk"
 	"github.com/alexherrero/sherwood/internal/scheduler"
 	"github.com/alexherrero/sherwood/internal/signals"
@@ -331,6 +332,10 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 	if err := a.fundNew(ctx, log, in); err != nil {
 		return err
 	}
+	moving, err := a.rebalance(ctx, log, r, in)
+	if err != nil {
+		return err
+	}
 	if err := a.peaks(ctx, log, day, r); err != nil {
 		return err
 	}
@@ -343,8 +348,16 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 	if res.Missing != "" {
 		return fmt.Errorf("the rules found the prices missing after they were checked: %s", res.Missing)
 	}
-	if _, err = prop.Propose(ctx, proposal.Day{Date: r.TradingDate, CatchUp: r.CatchUp, Holdings: in.set, Cash: in.cash}); err != nil {
+	made, err := prop.Propose(ctx, proposal.Day{Date: r.TradingDate, CatchUp: r.CatchUp, Holdings: in.set, Cash: in.cash, Rebalance: moving})
+	if err != nil {
 		return err
+	}
+	if moving != nil && !moving.MovedAt.IsZero() && !made.RebalanceLeft {
+		done, err := rebalance.Finish(ctx, a.store, moving.ID, a.clock.Now())
+		if err != nil {
+			return err
+		}
+		log.Info("rebalance ended", "reason", done.Outcome)
 	}
 	// The attempt's work is done: reconcile with the broker after the
 	// close. A failure here fails the attempt, and a later attempt for the
@@ -539,10 +552,48 @@ func (a *afterClose) fundNew(ctx context.Context, log *slog.Logger, in *afterClo
 	if !moved {
 		return nil
 	}
+	return a.rereadBooks(ctx, in)
+}
+
+// rereadBooks reads the books the rules use again, after cash moved between
+// them.
+func (a *afterClose) rereadBooks(ctx context.Context, in *afterCloseInputs) (err error) {
 	var set *holdings.Set
 	if in.SnapshotID != 0 {
 		set = &in.set
 	}
 	in.books, err = holdings.BooksOf(ctx, a.store.Reader(), set, in.cash)
 	return err
+}
+
+// rebalance carries the rebalance under way on (rebalance.Continue): the cash
+// its sells have brought in moves between the books, before the books are
+// valued and the rules run. It returns the rebalance for the proposal to make
+// orders for, or nil when none is under way. A run that catches up an earlier
+// date leaves it for the next run on time.
+func (a *afterClose) rebalance(ctx context.Context, log *slog.Logger, r scheduler.Run, in *afterCloseInputs) (*rebalance.Status, error) {
+	if r.CatchUp {
+		return nil, nil
+	}
+	st, err := rebalance.Continue(ctx, a.store, a.strategy, a.mode, a.clock.Now())
+	if errors.Is(err, rebalance.ErrNone) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range st.Moves {
+		log.Info("rebalance moved cash", "strategy", m.Strategy, "amount", m.Amount,
+			"reason", "recorded in the settings history; above zero is into the strategy's book")
+	}
+	if len(st.Moves) > 0 {
+		if err := a.rereadBooks(ctx, in); err != nil {
+			return nil, err
+		}
+	}
+	if !st.Open() {
+		log.Info("rebalance ended", "reason", st.Outcome)
+		return nil, nil
+	}
+	return &st, nil
 }

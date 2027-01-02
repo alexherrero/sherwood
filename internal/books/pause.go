@@ -240,13 +240,14 @@ func movePeak(ctx context.Context, tx *sql.Tx, b holdings.Books, name string, mo
 	return nil
 }
 
-// capitalMovedAfter reports whether the strategy's capital was moved later
-// than t, its first funding included.
+// capitalMovedAfter reports whether cash was moved into or out of the
+// strategy's book later than t, as its capital or by a rebalance, its first
+// funding included.
 func capitalMovedAfter(ctx context.Context, q Querier, name string, t time.Time) (bool, error) {
 	var moved bool
 	err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM settings_changes
-		WHERE setting = ? AND changed_at > ?)`,
-		Setting{Strategy: name, Kind: KindCapital}.Name(), store.FormatTime(t)).Scan(&moved)
+		WHERE setting IN (?, ?) AND changed_at > ?)`, Setting{Strategy: name, Kind: KindCapital}.Name(),
+		Setting{Strategy: name, Kind: KindRebalanced}.Name(), store.FormatTime(t)).Scan(&moved)
 	if err != nil {
 		return false, fmt.Errorf("books: reading %s's capital changes: %w", name, err)
 	}

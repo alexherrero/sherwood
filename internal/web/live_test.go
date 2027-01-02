@@ -138,6 +138,9 @@ func TestSettingsShowsBookMovesInTheHistory(t *testing.T) {
 		{"books.made-up-steady.shares.AAA", "", "6"},
 		{"books.made-up-steady.shares.AAA", "6", "10"},
 		{"books.made-up-swing.cash", "200.00", "600.00"},
+		{"books.made-up-steady.capital", "", "800.00"},
+		{"books.made-up-swing.capital", "800.00", "900.00"},
+		{"books.made-up-swing.rebalanced", "0.00", "-40.00"},
 	} {
 		var old any
 		if row[1] != "" {
@@ -152,7 +155,10 @@ func TestSettingsShowsBookMovesInTheHistory(t *testing.T) {
 		"made-up-steady&#39;s starting cash set to $800.00",
 		"made-up-steady&#39;s AAA shares set to 6, assigned from the unassigned book",
 		"made-up-steady&#39;s AAA shares: 6 to 10",
-		"made-up-swing&#39;s cash: $200.00 to $600.00")
+		"made-up-swing&#39;s cash: $200.00 to $600.00",
+		"made-up-steady&#39;s capital set to $800.00",
+		"made-up-swing&#39;s capital: $800.00 to $900.00",
+		"Cash moved into made-up-swing by rebalances, in all: $0.00 to -$40.00")
 }
 
 // In live mode a paper_only strategy keeps the paper setting, so Settings

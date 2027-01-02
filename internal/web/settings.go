@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/shopspring/decimal"
 
@@ -246,6 +247,19 @@ func bookChange(s books.Setting, oldV, newV string) (setting, from, to string) {
 		return s.Strategy + "'s starting cash", "", "set to " + dollars(newV)
 	case books.KindCash:
 		return s.Strategy + "'s cash", dollars(oldV), dollars(newV)
+	case books.KindCapital:
+		if oldV == "" {
+			return s.Strategy + "'s capital", "", "set to " + dollars(newV)
+		}
+		return s.Strategy + "'s capital", dollars(oldV), dollars(newV)
+	case books.KindRebalanced:
+		signed := func(v string) string {
+			if rest, below := strings.CutPrefix(v, "-"); below {
+				return "-$" + rest
+			}
+			return "$" + v
+		}
+		return "Cash moved into " + s.Strategy + " by rebalances, in all", signed(oldV), signed(newV)
 	default:
 		shares := s.Strategy + "'s " + s.Symbol + " shares"
 		if oldV == "" {

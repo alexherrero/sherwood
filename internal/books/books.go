@@ -34,6 +34,10 @@ const (
 	KindStartingCash = "starting_cash" // books.<strategy>.starting_cash
 	KindCash         = "cash"          // books.<strategy>.cash
 	KindShares       = "shares"        // books.<strategy>.shares.<SYMBOL>
+	// KindRebalanced records the cash rebalances have moved into a
+	// strategy's book in all, below zero for out of it (Transfer):
+	// books.<strategy>.rebalanced. It is not part of the capital given.
+	KindRebalanced = "rebalanced"
 )
 
 const prefix = "books."
@@ -60,7 +64,7 @@ func ParseSetting(name string) (s Setting, ok bool) {
 	if i := strings.LastIndex(rest, "."+KindShares+"."); i > 0 {
 		return Setting{Strategy: rest[:i], Kind: KindShares, Symbol: rest[i+len(KindShares)+2:]}, true
 	}
-	for _, k := range []string{KindCapital, KindStartingCash, KindCash} {
+	for _, k := range []string{KindCapital, KindStartingCash, KindCash, KindRebalanced} {
 		if strategy, found := strings.CutSuffix(rest, "."+k); found && strategy != "" {
 			return Setting{Strategy: strategy, Kind: k}, true
 		}
