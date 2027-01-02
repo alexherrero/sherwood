@@ -352,12 +352,17 @@ func (a *afterClose) run(ctx context.Context, r scheduler.Run, attempt int) erro
 	if err != nil {
 		return err
 	}
-	if moving != nil && !moving.MovedAt.IsZero() && !made.RebalanceLeft {
-		done, err := rebalance.Finish(ctx, a.store, moving.ID, a.clock.Now())
-		if err != nil {
+	if moving != nil && !made.RebalanceLeft {
+		done, err := rebalance.Finish(ctx, a.store, a.strategy, moving.ID, a.clock.Now())
+		switch {
+		case errors.Is(err, rebalance.ErrNone): // you stopped it during the run
+		case err != nil:
 			return err
+		case done.Open():
+			log.Info("rebalance has nothing more to sell", "reason", "the next after-close run tops up what it can")
+		default:
+			log.Info("rebalance ended", "reason", done.Outcome)
 		}
-		log.Info("rebalance ended", "reason", done.Outcome)
 	}
 	// The attempt's work is done: reconcile with the broker after the
 	// close. A failure here fails the attempt, and a later attempt for the
@@ -586,11 +591,20 @@ func (a *afterClose) rebalance(ctx context.Context, log *slog.Logger, r schedule
 		log.Info("rebalance moved cash", "strategy", m.Strategy, "amount", m.Amount,
 			"reason", "recorded in the settings history; above zero is into the strategy's book")
 	}
-	if len(st.Moves) > 0 {
-		if err := a.rereadBooks(ctx, in); err != nil {
-			return nil, err
-		}
+	// Its figures come from the newest holdings and cash, which a retry may
+	// find later than the ones it gathered as of the run's time. The rest of
+	// the attempt has to see the same ones.
+	now, err := holdings.CurrentBooks(ctx, a.store.Reader())
+	if err != nil {
+		return nil, err
 	}
+	if now.HasSet {
+		in.set, in.SnapshotID = now.Set, now.Set.ID
+	}
+	if now.HasCash {
+		in.cash, in.CashID, in.Cash = &now.Cash, now.Cash.ID, &now.Cash.Amount
+	}
+	in.books = now
 	if !st.Open() {
 		log.Info("rebalance ended", "reason", st.Outcome)
 		return nil, nil

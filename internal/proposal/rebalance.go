@@ -10,6 +10,7 @@ import (
 
 	"github.com/shopspring/decimal"
 
+	"github.com/alexherrero/sherwood/internal/clock"
 	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/money"
@@ -41,7 +42,8 @@ type rebalancer struct {
 	// in and may spend.
 	selling, buying map[string]money.Money
 	plans           []plan
-	// left is true when something may still be topped up at a later run.
+	// left is true when something may still be sold or topped up at a later
+	// run.
 	left bool
 	log  *slog.Logger
 }
@@ -50,8 +52,8 @@ type rebalancer struct {
 // make: part of each holding of the strategies that have more to give, or,
 // once the money has moved, top-ups for those that buy and hold. It keeps
 // inside each strategy's own daily order count and largest order, so a
-// rebalance may take several evenings. left reports whether a top-up has
-// still to be made.
+// rebalance may take several evenings. left reports whether the step it is at,
+// selling or topping up, has more to do.
 func (p *Proposer) rebalance(ctx context.Context, log *slog.Logger, d Day, in *inputs, from []plan, session time.Time) (plans []plan, left bool, err error) {
 	q := p.cfg.Store.Reader()
 	r := &rebalancer{p: p, in: in, st: *d.Rebalance, session: session, log: log, orders: map[string]int{},
@@ -74,14 +76,15 @@ func (p *Proposer) rebalance(ctx context.Context, log *slog.Logger, d Day, in *i
 			r.busy[stopKey(o.Strategy, o.Symbol)] = r.busy[stopKey(o.Strategy, o.Symbol)] || !o.Protective()
 			continue
 		}
-		if !o.Protective() {
-			r.count(o.Strategy, o.Symbol, o.Side, o.Quantity, o.Price)
-		}
+		r.count(o.Strategy, o.Symbol, o.Kind, o.Quantity, o.Price)
 	}
 	for _, pl := range from {
-		if o := pl.order; !keys[o.Key()] && o.Kind != signals.KindStopSell {
-			r.count(o.Strategy, o.Symbol, o.Kind.Side(), o.Quantity, o.Price)
+		if o := pl.order; !keys[o.Key()] {
+			r.count(o.Strategy, o.Symbol, o.Kind, o.Quantity, o.Price)
 		}
+	}
+	if err := r.readSent(ctx, q); err != nil {
+		return nil, false, err
 	}
 	for _, b := range r.st.Books {
 		if len(b.Sells) > 0 {
@@ -98,14 +101,52 @@ func (p *Proposer) rebalance(ctx context.Context, log *slog.Logger, d Day, in *i
 	return r.plans, r.left, nil
 }
 
-// count takes an order for the session into account.
-func (r *rebalancer) count(strategy, symbol string, side signals.Side, q money.Quantity, price *money.Price) {
-	r.orders[strategy]++
+// readSent takes into account the orders of earlier sessions that were sent
+// and have no final result. One may have filled since the books were read, so
+// asking for its stock again could trade the same shares twice. A protective
+// stop is left out: one rests on most holdings until the day's last
+// reconciliation, and the risk check at the send sees what it sold.
+func (r *rebalancer) readSent(ctx context.Context, q orders.Querier) error {
+	sent, err := orders.InState(ctx, q, orders.Submitted, orders.Accepted, orders.PartiallyFilled, orders.Unknown)
+	if err != nil {
+		return err
+	}
+	for _, o := range sent {
+		if o.Protective() || !clock.DateOf(o.Date).Before(clock.DateOf(r.session)) {
+			continue
+		}
+		left := o.Quantity
+		fills, err := orders.Fills(ctx, q, o.ID)
+		if err != nil {
+			return err
+		}
+		for _, f := range fills {
+			if left, err = left.Sub(f.Quantity); err != nil {
+				return err
+			}
+		}
+		r.busy[stopKey(o.Strategy, o.Symbol)] = true
+		r.money(o.Strategy, o.Symbol, o.Side, left, o.Price)
+	}
+	return nil
+}
+
+// count takes an order for the session into account. A protective sell is not
+// one of the strategy's daily orders.
+func (r *rebalancer) count(strategy, symbol string, kind signals.Kind, q money.Quantity, price *money.Price) {
+	if kind != signals.KindStopSell {
+		r.orders[strategy]++
+	}
 	r.busy[stopKey(strategy, symbol)] = true
 	if r.sides[symbol] == nil {
 		r.sides[symbol] = map[signals.Side]bool{}
 	}
-	r.sides[symbol][side] = true
+	r.sides[symbol][kind.Side()] = true
+	r.money(strategy, symbol, kind.Side(), q, price)
+}
+
+// money adds what an open order brings in or may spend.
+func (r *rebalancer) money(strategy, symbol string, side signals.Side, q money.Quantity, price *money.Price) {
 	at := r.in.closes[symbol]
 	if price != nil {
 		at = *price
@@ -126,7 +167,7 @@ func (r *rebalancer) room(strategy, symbol string, side signals.Side) (bool, str
 	}
 	switch {
 	case r.busy[stopKey(strategy, symbol)]:
-		return false, "it already has an order for the session"
+		return false, "it already has an order, for the session or sent earlier with no final result yet"
 	case r.sides[symbol][other]:
 		return false, "another order trades it the other way in the same session"
 	case r.orders[strategy] >= r.limits[strategy].MaxOrdersPerDay:
@@ -136,6 +177,7 @@ func (r *rebalancer) room(strategy, symbol string, side signals.Side) (bool, str
 }
 
 func (r *rebalancer) wait(b rebalance.Book, symbol, why string) {
+	r.left = true
 	r.log.Info("rebalance order waits for a later run", "strategy", b.Strategy, "symbol", symbol, "reason", why)
 }
 
@@ -143,6 +185,7 @@ func (r *rebalancer) wait(b rebalance.Book, symbol, why string) {
 // what the strategy has still to give.
 func (r *rebalancer) sell(b rebalance.Book) error {
 	need := b.Left().Sub(r.selling[b.Strategy])
+	r.left = r.left || r.selling[b.Strategy].IsPositive()
 	for _, s := range b.Sells {
 		if need.Cmp(rebalance.Smallest) < 0 {
 			return nil
@@ -177,6 +220,7 @@ func (r *rebalancer) sell(b rebalance.Book) error {
 			RebalanceReason, q, held.Quantity, value.RoundCents(), b.Left())
 		pl.risk.Kind = risk.Sell
 		r.add(pl, nil)
+		r.left = true
 		need = need.Sub(value)
 	}
 	return nil
@@ -207,8 +251,12 @@ func (r *rebalancer) plan(strategy, symbol string, kind signals.Kind, q money.Qu
 
 func (r *rebalancer) add(pl plan, price *money.Price) {
 	r.plans = append(r.plans, pl)
-	r.count(pl.order.Strategy, pl.order.Symbol, pl.order.Kind.Side(), pl.order.Quantity, price)
+	r.count(pl.order.Strategy, pl.order.Symbol, pl.order.Kind, pl.order.Quantity, price)
 }
+
+// closeEnough is how far below its size a stock already topped up may stay, as
+// a share of that size.
+var closeEnough = decimal.RequireFromString("0.02")
 
 // gap is a holding worth less than its sizing rule would buy now.
 type gap struct {
@@ -221,32 +269,37 @@ type gap struct {
 }
 
 // topUp plans buys that take b's holdings up to the size its sizing rule gives
-// them in the book it now has, the furthest below first. Each stock is topped
-// up once, and together they spend no more than the rebalance brought in.
+// them in the book it now has, the furthest below first. Together they spend
+// no more than the rebalance brought in. A top-up cut short, by a partial fill
+// or the strategy's largest order, carries on at the next run; a stock already
+// bought is done once it is within closeEnough of its size, so a price that
+// moves a little makes no more orders.
 func (r *rebalancer) topUp(ctx context.Context, b rebalance.Book) error {
 	set := r.p.defs[b.Strategy].set
 	if set.Sizing == nil {
 		return nil
 	}
 	if why := r.in.paused[b.Strategy]; why != "" {
-		r.left = true
 		r.wait(b, "", "the strategy is paused, so it buys nothing")
 		return nil
 	}
 	capital, unvalued := r.in.bookValue(b.Strategy)
 	if unvalued != "" {
-		r.left = true
 		r.wait(b, "", unvalued)
 		return nil
 	}
 	var gaps []gap
 	for _, h := range r.in.books.Holdings(b.Strategy) {
-		if slices.Contains(b.ToppedUp, h.Symbol) || !slices.Contains(r.in.lists[b.Strategy], h.Symbol) {
+		if !slices.Contains(r.in.lists[b.Strategy], h.Symbol) {
 			continue
 		}
 		g, err := r.gapOf(ctx, set, h.Symbol, h.Quantity, capital)
 		if err != nil {
 			return err
+		}
+		near := money.FromDecimal(g.limit.Mul(g.target).Decimal().Mul(closeEnough))
+		if slices.Contains(b.ToppedUp, h.Symbol) && g.shortBy.Cmp(near) < 0 {
+			continue
 		}
 		if g.shortBy.Cmp(rebalance.Smallest) >= 0 {
 			gaps = append(gaps, g)
@@ -259,7 +312,6 @@ func (r *rebalancer) topUp(ctx context.Context, b rebalance.Book) error {
 	}
 	for _, g := range gaps {
 		if ok, why := r.room(b.Strategy, g.symbol, signals.SideBuy); !ok {
-			r.left = true
 			r.wait(b, g.symbol, why)
 			continue
 		}

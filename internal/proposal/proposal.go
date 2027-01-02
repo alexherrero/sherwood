@@ -145,8 +145,8 @@ type Result struct {
 	Existing int
 	// Skipped says, for each signal that made no order, why.
 	Skipped []string
-	// RebalanceLeft is true when a rebalance's top-ups are not all made yet,
-	// so it must not end.
+	// RebalanceLeft is true when the step a rebalance is at, selling or
+	// topping up, may have more to do at a later run.
 	RebalanceLeft bool
 }
 
@@ -252,7 +252,17 @@ func (p *Proposer) commit(ctx context.Context, log *slog.Logger, res Result, pla
 		if err != nil {
 			return err
 		}
+		// You may have stopped the rebalance since its orders were planned.
+		moving := false
+		if i := slices.IndexFunc(plans, func(pl plan) bool { return pl.rebalance != 0 }); i >= 0 {
+			if moving, err = rebalance.Running(ctx, tx, plans[i].rebalance); err != nil {
+				return err
+			}
+		}
 		for _, pl := range plans {
+			if pl.rebalance != 0 && !moving {
+				continue
+			}
 			o, created, err := orders.Create(ctx, tx, pl.order, orders.Proposer, now)
 			if err != nil {
 				return err

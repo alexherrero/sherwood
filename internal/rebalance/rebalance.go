@@ -157,8 +157,12 @@ func carryOn(ctx context.Context, tx *sql.Tx, file *config.Strategy, mode config
 		defs[def.Name] = def
 	}
 	for _, b := range st.Books {
-		if _, ok := defs[b.Strategy]; !ok {
+		def, ok := defs[b.Strategy]
+		if !ok {
 			return st, st.end(ctx, tx, b.Strategy+" is no longer in the strategy file", at)
+		}
+		if mode == config.ModeLive && def.PaperOnly {
+			return st, st.end(ctx, tx, b.Strategy+" now trades on paper only", at)
 		}
 	}
 	own, err := holdings.CurrentBooks(ctx, tx)
@@ -193,23 +197,14 @@ func carryOn(ctx context.Context, tx *sql.Tx, file *config.Strategy, mode config
 		if left && at.Before(st.Started.AddDate(0, 0, SellDays)) {
 			return st, nil
 		}
-		for i := range st.Books {
-			st.Books[i].Sells = nil
-		}
-		st.MovedAt = at
-		if _, err := tx.ExecContext(ctx, `UPDATE rebalances SET moved_at = ? WHERE id = ?`, store.FormatTime(at), st.ID); err != nil {
-			return st, fmt.Errorf("rebalance: recording that the money has moved: %w", err)
-		}
-	}
-	topUps := false
-	for i := range st.Books {
-		b := &st.Books[i]
-		if b.TopUp, err = st.toSpend(ctx, tx, *b, defs[b.Strategy]); err != nil {
+		if err := st.sold(ctx, tx, at); err != nil {
 			return st, err
 		}
-		topUps = topUps || b.TopUp.Cmp(Smallest) >= 0
 	}
+	topUps, err := st.topUps(ctx, tx, defs)
 	switch {
+	case err != nil:
+		return st, err
 	case !topUps:
 		return st, st.end(ctx, tx, st.finish(), at)
 	case !at.Before(st.MovedAt.AddDate(0, 0, TopUpDays)):
@@ -218,10 +213,38 @@ func carryOn(ctx context.Context, tx *sql.Tx, file *config.Strategy, mode config
 	return st, nil
 }
 
+// sold records that the selling is over, so what the strategies took may be
+// spent.
+func (s *Status) sold(ctx context.Context, tx *sql.Tx, at time.Time) error {
+	for i := range s.Books {
+		s.Books[i].Sells = nil
+	}
+	s.MovedAt = at
+	if _, err := tx.ExecContext(ctx, `UPDATE rebalances SET moved_at = ? WHERE id = ?`, store.FormatTime(at), s.ID); err != nil {
+		return fmt.Errorf("rebalance: recording that the money has moved: %w", err)
+	}
+	return nil
+}
+
+// topUps works out each book's money to top up with, and reports whether any
+// has some.
+func (s *Status) topUps(ctx context.Context, q Querier, defs map[string]config.StrategyDef) (bool, error) {
+	some := false
+	for i := range s.Books {
+		b := &s.Books[i]
+		var err error
+		if b.TopUp, err = s.toSpend(ctx, q, *b, defs[b.Strategy]); err != nil {
+			return false, err
+		}
+		some = some || b.TopUp.Cmp(Smallest) >= 0
+	}
+	return some, nil
+}
+
 // finish words an end that leaves nothing to do.
 func (s Status) finish() string {
 	if amount, moved := s.Totals(); amount.Sub(moved).Cmp(Smallest) >= 0 {
-		return fmt.Sprintf("it moved %s of the %s planned, and has nothing more to sell or its %d days to sell in passed", moved, amount, SellDays)
+		return fmt.Sprintf("it moved %s of the %s planned; the rest could not be sold within the strategies' limits, or in %d days", moved, amount, SellDays)
 	}
 	return Finished
 }
@@ -303,8 +326,11 @@ func (s Status) toSpend(ctx context.Context, q Querier, b Book, def config.Strat
 	return atLeastZero(left), nil
 }
 
-// Finish ends the rebalance id, which has nothing left to top up.
-func Finish(ctx context.Context, s *store.Store, id int64, at time.Time) (Status, error) {
+// Finish says that the step the rebalance id is at has no more to do. Done
+// selling, such as when less than one whole share is left to sell, it goes on
+// to the top-ups at the next evening run, or ends when there are none. Done
+// topping up, it ends. It returns ErrNone when id has already ended.
+func Finish(ctx context.Context, s *store.Store, file *config.Strategy, id int64, at time.Time) (Status, error) {
 	var st Status
 	err := inTx(ctx, s, func(tx *sql.Tx) (err error) {
 		if st, err = Current(ctx, tx); err != nil {
@@ -312,6 +338,18 @@ func Finish(ctx context.Context, s *store.Store, id int64, at time.Time) (Status
 		}
 		if st.ID != id {
 			return ErrNone
+		}
+		if st.MovedAt.IsZero() {
+			defs := map[string]config.StrategyDef{}
+			for _, def := range file.Strategies {
+				defs[def.Name] = def
+			}
+			if err := st.sold(ctx, tx, at); err != nil {
+				return err
+			}
+			if more, err := st.topUps(ctx, tx, defs); err != nil || more {
+				return err
+			}
 		}
 		return st.end(ctx, tx, st.finish(), at)
 	})
@@ -354,6 +392,15 @@ func (s *Status) end(ctx context.Context, tx *sql.Tx, outcome string, at time.Ti
 		return fmt.Errorf("rebalance: ending: %w", err)
 	}
 	return nil
+}
+
+// Running reports whether the rebalance id is still under way.
+func Running(ctx context.Context, q Querier, id int64) (bool, error) {
+	var on bool
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM rebalances WHERE id = ? AND ended_at IS NULL)`, id).Scan(&on); err != nil {
+		return false, fmt.Errorf("rebalance: reading whether it is under way: %w", err)
+	}
+	return on, nil
 }
 
 // Current reads the rebalance under way, or ErrNone.

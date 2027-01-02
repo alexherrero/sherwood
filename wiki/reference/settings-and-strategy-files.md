@@ -550,6 +550,32 @@ Type yes to make these moves:
 
 It refuses when no cash has been recorded and when the books change between the plan and your `yes`. Each move is recorded in Settings' recent changes, as `books.<strategy>.capital`. The old `rebalance-books` command is refused with a message naming `fund-books`.
 
+**Rebalancing between strategies.** Each strategy keeps its own money, so one that does well grows into a larger share of the whole. `rebalance` brings them back to the shares their capital gives them: four strategies with the same `capital` go back to 25% each. It happens once, when you run it, and never on its own.
+
+```sh
+docker exec -it sherwood sherwood rebalance
+```
+
+```text
+The strategies are worth 1750.00 together, at the newest checked closes.
+example-trend: worth 1400.00 (80%), its share is 1166.67. Gives 233.33: 100.00 of free cash now, the rest by selling:
+  0.683762 of 6.666666 AAPL, about 133.33
+example-pullback: worth 350.00 (20%), its share is 583.33. Takes 233.33.
+The sells go out as orders after the next evening run, within each strategy's daily order limit, so they can take a few days.
+Type yes to rebalance:
+```
+
+- **A strategy over its share** gives its free cash first. Only for the rest does it sell, and then the same part of every stock it holds. Cash that a waiting buy may still spend is not free.
+- **The amounts and the shares to sell are fixed when you type `yes`.** Free cash moves at once. The sells are proposed at the next evening run and go the way every order does: the risk check, then your approval or your automatic orders. One that does not go out is proposed again the next evening. Their cash moves at the evening run after they fill.
+- **A strategy under its share** uses the cash at its next signals. One that buys and holds never adds to a stock by itself, so the evening run proposes a top-up for each stock it holds, up to the size its sizing rule gives, spending no more than the rebalance brought in. One cut short by a partial fill or `max_order_value` carries on the next evening.
+- **It ends by itself** when that is done. Selling has 14 days and topping up has 7 more, because the amounts are from the day you started. With whole shares, what is left can be worth less than one share, and a share that costs more than `max_order_value` cannot be sold at all; it then moves what it can and says how much. It also ends if the trading mode changes, or if a strategy it moves money for leaves the strategy file or, in live mode, becomes `paper_only`.
+
+Run `rebalance` again to see how far it has got; the Strategies page says so too. `rebalance -stop` ends it: money already moved stays, and its orders not yet sent are declined. Only one runs at a time.
+
+It refuses when a strategy has not been given its capital, or holds a stock with no checked price in the last 7 days. A strategy with its own `runs` gives free cash only. In live mode, a `paper_only` strategy takes no part. With real money, selling at a gain can be taxed.
+
+Rebalanced cash is recorded in Settings' recent changes as `books.<strategy>.rebalanced`, apart from the strategy's capital, so `fund-books` never moves it back. Returns count it as money put in or taken out, and the highest value `max_loss_from_peak` is measured from moves with it in proportion.
+
 **Paper cash without a broker.** In paper mode you can deposit cash to trade with instead of importing your real account. `paper-deposit` adds the amount to the account's cash, keeps the holdings and every strategy's book as they are, and puts the new cash in the unassigned book. It prints what it will record and records it only when you type `yes`.
 
 ```sh
