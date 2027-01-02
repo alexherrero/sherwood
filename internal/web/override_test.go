@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/alexherrero/sherwood/internal/config"
 	"github.com/alexherrero/sherwood/internal/halt"
+	"github.com/alexherrero/sherwood/internal/limits"
 	"github.com/alexherrero/sherwood/internal/orders"
 	"github.com/alexherrero/sherwood/internal/risk"
 )
@@ -46,6 +48,31 @@ func (f *fixture) waits(o orders.Order) {
 		return err
 	}); err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+// An order refused before sherwood moved between paper and live can't be sent
+// anyway after it, as one refused before a halt can't.
+func TestARefusalFromBeforeAModeChangeStands(t *testing.T) {
+	f := overFixture(t)
+	ctx := context.Background()
+	if _, err := limits.RecordMode(ctx, f.store, config.ModePaper, f.clock.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	o := f.fourth("1")
+	over := shownLimits(f.phonePage("/approvals"))
+	if len(over) == 0 {
+		t.Fatal("the page does not offer to send the refused order anyway")
+	}
+	if _, err := limits.RecordMode(ctx, f.store, config.ModeLive, f.clock.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got := shownLimits(f.phonePage("/approvals")); len(got) != 0 {
+		t.Errorf("the page still offers to go over %q", got)
+	}
+	f.sendAnyway(o.ID, over...)
+	if got := f.order(o.ID); got.State != orders.Blocked {
+		t.Errorf("the order is %s, want blocked", got.State)
 	}
 }
 

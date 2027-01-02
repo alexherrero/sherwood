@@ -302,7 +302,7 @@ Orders resting at the broker stay there when you switch. Paper mode builds no br
    docker compose restart sherwood
    ```
 
-5. Check the log for `sherwood started` with `"mode":"paper"`, and Home for the PAPER pill in the header. The live jobs and checks no longer run.
+5. Check the log for `sherwood started` with `"mode":"paper"`, and Home for the PAPER pill in the header. The live jobs and checks no longer run, and the buys and ordinary sells not yet sent are declined.
 6. Reset the switch with a reason such as "Back to paper mode". In paper mode the next 09:35 send places paper stops in the paper book, not at the broker.
 
 If sherwood can't start in live mode, or live trading was never on, the stop switch can't cancel at the broker: cancel every open order in the broker's app before you switch instead.

@@ -74,7 +74,7 @@ var approvalResults = map[string]notice{
 		Body: "It won't be sent. You can undo this until its send time."},
 	"undone": {Class: "notice--info", Title: "Decline undone.", Body: "The order is waiting again."},
 	"stays": {Class: "notice--warning", Title: "That order stays declined.",
-		Body: "Only an order you declined can come back, and only before its send time, with trading not halted since."},
+		Body: "Only an order you declined can come back, and only before its send time, with no halt or change of trading mode since."},
 	"late": {Class: "notice--warning", Title: "Too late to change it.",
 		Body: "Its send time has passed. Activity shows what happened to it."},
 	"expired": {Class: "notice--warning", Title: "That order has expired.",
@@ -476,11 +476,11 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return err
 		}
-		halted, err := haltedSince(ctx, tx, o.Updated)
+		past, err := overtaken(ctx, tx, o.Updated)
 		if err != nil {
 			return err
 		}
-		if st.On() || halted {
+		if st.On() || past {
 			return errStop
 		}
 		if now.Before(o.Updated) {
@@ -505,14 +505,19 @@ func (s *Server) undo(w http.ResponseWriter, r *http.Request) {
 	backToApprovals(w, r, outcome)
 }
 
-// haltedSince reports whether trading has halted since t. The switch declines
-// what waits, so an order set aside before a halt does not come back after it.
-func haltedSince(ctx context.Context, tx *sql.Tx, t time.Time) (bool, error) {
-	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM halts WHERE at >= ?`, store.FormatTime(t)).Scan(&n); err != nil {
-		return false, fmt.Errorf("web: reading the halts since an order was set aside: %w", err)
+// overtaken reports whether trading has halted, or the mode or the list of
+// paper_only strategies has changed, since t. Those decline what waits, so an
+// order set aside before one does not come back after it. A change to another
+// strategy's paper_only counts too: you can place the order by hand instead.
+func overtaken(ctx context.Context, tx *sql.Tx, t time.Time) (bool, error) {
+	var yes bool
+	at := store.FormatTime(t)
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM halts WHERE at >= ?)
+		OR EXISTS (SELECT 1 FROM settings_changes WHERE setting IN (?, ?) AND changed_at >= ?)`,
+		at, limits.ModeSetting, limits.PaperOnlySetting, at).Scan(&yes); err != nil {
+		return false, fmt.Errorf("web: reading what has changed since an order was set aside: %w", err)
 	}
-	return n > 0, nil
+	return yes, nil
 }
 
 // maxApproveAll is the most orders one Approve all takes.

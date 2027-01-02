@@ -428,6 +428,42 @@ func TestADeclineCanBeUndoneBeforeTheSend(t *testing.T) {
 	wantApprovals(t, f.act(undoPath, 999, fromAddr(phoneAddr)), "gone")
 }
 
+// A change between paper and live declines every waiting order, so a
+// decline from before it cannot be taken back after it.
+func TestADeclineStaysAfterAModeChange(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := limits.RecordMode(ctx, f.store, config.ModePaper, f.clock.Now().Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	f.act(declinePath, o.ID, fromAddr(phoneAddr))
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "undone")
+	f.act(declinePath, o.ID, fromAddr(phoneAddr))
+	if _, err := limits.RecordMode(ctx, f.store, config.ModeLive, f.clock.Now().Add(time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "stays")
+	if got := f.order(o.ID); got.State != orders.Declined {
+		t.Errorf("the order is %s", got.State)
+	}
+}
+
+// The first record of the paper_only strategies has nothing before it to
+// compare with, so a decline from before it stays too.
+func TestADeclineStaysAfterPaperOnlyIsFirstRecorded(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	o := f.propose(signals.KindBuy, "AAA", "10", "12.00")
+	f.act(declinePath, o.ID, fromAddr(phoneAddr))
+	if err := orders.Update(ctx, f.store, func(tx *sql.Tx) error {
+		return limits.RecordPaperOnly(ctx, tx, &config.Strategy{}, f.clock.Now().Add(time.Minute))
+	}); err != nil {
+		t.Fatal(err)
+	}
+	wantApprovals(t, f.act(undoPath, o.ID, fromAddr(phoneAddr)), "stays")
+}
+
 // A halt declines every waiting order, so a decline from before it cannot be
 // taken back, even after the switch is reset.
 func TestADeclineStaysAfterAHalt(t *testing.T) {
